@@ -236,6 +236,13 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 }
 #mediaPreviewPanel{margin-bottom:10px}
 .subtitle-action-view{grid-column:1/-1;margin:0;overflow-wrap:anywhere}
+.subtitle-import-header{position:sticky;top:0;z-index:1;display:grid;gap:8px;padding:8px 0;background:var(--surface);border-bottom:1px solid var(--border)}
+.subtitle-import-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px}
+#subtitleRows .subtitle-import-header :is(button,select){margin:0}
+.subtitle-import-actions button[aria-pressed=true]{background:var(--tint);border-color:var(--accent)}
+.subtitle-import-actions button[data-subtitle-focus=import-confirm]:not(:disabled){background:var(--button);border-color:var(--button);color:var(--button-text)}
+.subtitle-action-view .subtitle-result details{margin-top:4px;font-size:14px}
+.subtitle-action-view .subtitle-result details>summary{margin:0}
 #subtitleRows>.sync-item{padding:12px}
 .merged-media .tool-list-heading{flex-wrap:wrap;gap:6px}.merged-media #allowWithoutSubtitles{margin:0;display:flex;align-items:center;gap:5px;white-space:nowrap}.merged-media #allowWithoutSubtitles input{width:auto;margin:0}
 .merged-media #subtitleRows .panel-actions{margin:6px 0 0}.merged-media #mediaPreviewPanel{overflow:visible}

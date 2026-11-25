@@ -311,7 +311,14 @@ async function planSubtitleImport({ entries, language, confirmed, assignments },
         } catch (error) {
             check();
             if (error.stop) throw error;
-            planned.push({ ...entry, row, target, state: 'invalid', reason: error.message });
+            planned.push({
+                ...entry,
+                row,
+                target,
+                state: 'invalid',
+                reason: error.message,
+                dependsOnVideo: error.dependsOnVideo,
+            });
         }
     }
     for (const matches of groupBatch(
@@ -807,15 +814,19 @@ function initSubtitles(flow) {
     const selectAll = ui.get('selectAllSubtitleDeletes');
     const results = ui.get('subtitleResults'),
         host = ui.get('subtitleRows');
+    /** Renders the import controls above the subtitle list and pairs row actions with their entries. */
     const showImport = (trackFocus, addButton) => {
         const draft = importDraft;
         const box = document.createElement('section');
         box.className = 'sync-item subtitle-action-view';
-        const footer = document.createElement('div');
-        footer.className = 'subtitle-action-footer';
+        const header = document.createElement('header');
+        header.className = 'subtitle-import-header';
+        const actions = document.createElement('div');
+        actions.className = 'subtitle-import-actions';
         const heading = document.createElement('h5');
         heading.textContent = draft.online ? '在线字幕补齐预览' : '本地字幕导入预览';
-        box.append(heading);
+        header.append(heading);
+        box.append(header);
         if (!draft.online) {
             const target = document.createElement('select');
             target.setAttribute?.('aria-label', '选择导入目标');
@@ -856,60 +867,82 @@ function initSubtitles(flow) {
                 draft.confirmed.clear();
                 draft.assignments.clear();
                 draft.assigning = null;
-                draft.showIssues = false;
+                draft.view = 'ready';
                 reviewImport();
                 render();
             };
-            box.append(target);
+            header.append(target);
         }
         const action = draft.online ? '补齐' : '导入';
-        addButton(footer, '取消' + action, 'import-cancel', () => {
+        const { plan } = draft;
+        const label = { ready: '可' + action, unmatched: '待匹配', invalid: '检测失败', skip: '已跳过' };
+        const byState = { ready: [], unmatched: [], invalid: [], skip: [] };
+        let ignored = 0;
+        for (const entry of plan || []) {
+            if (entry.ignored) ignored++;
+            else byState[entry.state].push(entry);
+        }
+        const count = byState.ready.length;
+        const confirm = addButton(actions, '确认' + action + ' ' + count + ' 项', 'import-confirm', () =>
+            commitSubtitlePreview(draft, plan)
+        );
+        confirm.disabled = busy || !count;
+        addButton(actions, '取消' + action, 'import-cancel', () => {
             importDraft = null;
             status('已取消' + action);
             render();
             ui.get(draft.online ? 'fillSubtitles' : 'importSubtitles').focus?.();
         });
-        if (draft.plan) {
-            const label = { ready: '可' + action, skip: '已跳过', invalid: '检测失败', unmatched: '待匹配' };
-            const summary = document.createElement('p');
-            summary.textContent = Object.entries(label)
-                .map(([state, text]) => {
-                    const found = draft.plan.filter((entry) => entry.state === state && !entry.ignored);
-                    const range = subtitleEpisodeRangeSummary(
-                        found.filter((entry) => entry.row).map((entry) => entry.row)
-                    );
-                    return text + ' ' + found.length + ' 项' + (range ? '（' + range + '）' : '');
-                })
-                .join(' · ');
-            const ignored = draft.plan.filter((entry) => entry.ignored).length;
-            if (ignored) summary.textContent += ' · 已忽略包内无关字幕 ' + ignored + ' 项';
-            summary.className = 'subtitle-action-summary';
-            footer.prepend(summary);
-            const count = draft.plan.filter((entry) => entry.state === 'ready').length;
-            const plan = draft.plan;
-            if (count)
-                addButton(footer, '确认' + action + ' ' + count + ' 项', 'import-confirm', () =>
-                    commitSubtitlePreview(draft, plan)
-                );
-            if (draft.plan.some((entry) => entry.state === 'unmatched' || entry.state === 'invalid')) {
-                addButton(
-                    footer,
-                    draft.showIssues
-                        ? '查看可' + action + '项'
-                        : draft.online
-                          ? '查看检测失败项'
-                          : '处理待匹配与失败项',
-                    'import-issues',
+        header.append(actions);
+        if (plan) {
+            const filters = document.createElement('div');
+            filters.className = 'subtitle-import-actions';
+            filters.setAttribute('role', 'group');
+            filters.setAttribute('aria-label', '按字幕检测结果筛选');
+            const view = byState[draft.view].length
+                ? draft.view
+                : Object.keys(label).find((state) => byState[state].length);
+            for (const [state, title] of Object.entries(label)) {
+                const entries = byState[state];
+                const button = addButton(
+                    filters,
+                    title + ' ' + entries.length,
+                    'import-view-' + state,
                     () => {
-                        draft.showIssues = !draft.showIssues;
+                        draft.view = state;
+                        draft.assigning = null;
                         render();
                     }
                 );
+                button.disabled = busy || !entries.length;
+                button.setAttribute('aria-pressed', String(state === view));
             }
-            for (const [index, entry] of draft.plan.entries()) {
-                if (entry.ignored) continue;
-                const issue = entry.state === 'unmatched' || entry.state === 'invalid';
-                if (issue !== draft.showIssues) continue;
+            header.append(filters);
+            const visible = byState[view] || [];
+            const range = subtitleEpisodeRangeSummary(
+                visible.filter((entry) => entry.row).map((entry) => entry.row)
+            );
+            if (range || ignored) {
+                const summary = document.createElement('p');
+                summary.className = 'subtitle-action-summary';
+                summary.textContent = [range, ignored ? '已忽略包内无关字幕 ' + ignored + ' 项' : '']
+                    .filter(Boolean)
+                    .join(' · ');
+                header.append(summary);
+            }
+            const videos = draft.online
+                ? []
+                : draft.groups[draft.target].filter(
+                      (row) =>
+                          !subtitleCovered(row) &&
+                          !row.writeBlocked &&
+                          (row.parsed.endEpisode == null || row.parsed.endEpisode === row.parsed.episode)
+                  );
+            for (const [index, entry] of plan.entries()) {
+                if (entry.ignored || entry.state !== view) continue;
+                const item = document.createElement('div');
+                item.className = 'subtitle-result';
+                box.append(item);
                 const detail = document.createElement('p');
                 const timing =
                     entry.state === 'ready' ? subtitleVerificationMessage(entry.verification) : entry.reason;
@@ -928,20 +961,37 @@ function initSubtitles(flow) {
                         pairing +
                         (entry.state === 'ready' && entry.releaseWarning ? ' · ' + entry.releaseWarning : '')
                 );
-                box.append(detail);
+                item.append(detail);
                 if (draft.online) continue;
                 const original = draft.entries[index];
                 if (entry.needsIdentity)
-                    addButton(footer, '确认文件归属', 'import-identity-' + index, () => {
+                    addButton(item, '确认文件归属', 'import-identity-' + index, () => {
                         draft.confirmed.add(original);
                         reviewImport();
                         render();
                     });
-                if (entry.state === 'unmatched' || entry.state === 'ready' || entry.target) {
+                const assigned = draft.assignments.has(original);
+                const canAssign = videos.some((row) => row !== entry.row);
+                if (
+                    (entry.state === 'unmatched' && (videos.length || assigned)) ||
+                    (entry.state === 'ready' && (canAssign || assigned)) ||
+                    (entry.state === 'invalid' && entry.dependsOnVideo && (canAssign || assigned)) ||
+                    (entry.state === 'skip' && assigned)
+                ) {
+                    let controls = item;
+                    if (entry.state === 'ready') {
+                        const details = document.createElement('details');
+                        const summary = document.createElement('summary');
+                        summary.textContent = '调整配对';
+                        details.open = draft.assigning === original;
+                        details.append(summary);
+                        item.append(details);
+                        controls = details;
+                    }
                     if (draft.assigning !== original) {
                         addButton(
-                            footer,
-                            entry.target ? '更换目标视频' : '指定视频',
+                            controls,
+                            entry.state === 'ready' || assigned ? '更换目标视频' : '指定视频',
                             'import-assign-' + index,
                             () => {
                                 draft.assigning = original;
@@ -959,29 +1009,24 @@ function initSubtitles(flow) {
                     select.disabled = busy;
                     select.add(new Option('选择视频文件', '', true, true));
                     select.options[0].disabled = true;
-                    const rows = draft.groups[draft.target];
-                    for (const [videoIndex, row] of rows.entries()) {
-                        if (subtitleCovered(row) || row.writeBlocked) continue;
-                        const { episode, endEpisode } = row.parsed;
-                        if (endEpisode != null && endEpisode !== episode) continue;
+                    for (const [videoIndex, row] of videos.entries()) {
                         const video = new Option(row.node.name, String(videoIndex));
                         video.title = row.path;
                         select.add(video);
                     }
-                    if (entry.target) {
-                        select.add(new Option('恢复自动匹配', 'auto'));
-                        select.value = String(rows.indexOf(entry.target));
-                    }
+                    if (assigned) select.add(new Option('恢复自动匹配', 'auto'));
+                    const currentIndex = videos.indexOf(entry.row);
+                    if (assigned && currentIndex >= 0) select.value = String(currentIndex);
                     select.onchange = () => {
                         if (busy) return;
                         if (select.value === 'auto') draft.assignments.delete(original);
-                        else draft.assignments.set(original, rows[Number(select.value)]);
+                        else draft.assignments.set(original, videos[Number(select.value)]);
                         draft.confirmed.delete(original);
                         draft.assigning = null;
                         reviewImport();
                         render();
                     };
-                    footer.append(select);
+                    controls.append(select);
                 }
             }
         } else
@@ -990,7 +1035,6 @@ function initSubtitles(flow) {
                 line.textContent = safeDiagnostic(entry.label + ' · ' + entry.error);
                 box.append(line);
             }
-        if (footer.childElementCount) box.append(footer);
         host.append(box);
     };
     const render = () => {
@@ -1088,6 +1132,7 @@ function initSubtitles(flow) {
             button.disabled = busy;
             button.onclick = click;
             box.append(button);
+            return button;
         };
         const appendActionSummary = (footer, messages) => {
             if (!messages.length) return;
@@ -1539,9 +1584,6 @@ function initSubtitles(flow) {
                 const plan = await planSubtitleImport(draft, rows, diag, verify);
                 verify();
                 draft.plan = plan;
-                draft.showIssues =
-                    (draft.showIssues || !plan.some((entry) => entry.state === 'ready')) &&
-                    plan.some((entry) => entry.state === 'unmatched' || entry.state === 'invalid');
                 for (const entry of plan) {
                     if (entry.ignored) continue;
                     const outcome =
@@ -1626,12 +1668,12 @@ function initSubtitles(flow) {
                     confirmed: new Set(),
                     assignments: new Map(),
                     assigning: null,
-                    showIssues: false,
+                    view: 'ready',
                     plan: null,
                 };
                 for (const entry of entries)
                     if (entry.error) diag('导入读取失败', entry.label + ' · ' + entry.error);
-                results.scrollTop = 0;
+                results.closest('.tool-surface')?.scrollTo(0, 0);
                 status('请选择导入目标。待匹配的字幕可手动指定视频。');
             } catch (error) {
                 status('导入检测结束 · ' + error.message);
@@ -2849,7 +2891,7 @@ function initSubtitles(flow) {
                     throw new Error('检查范围已改变，请重新检查目录');
                 draft.plan = plan;
                 const ready = plan.filter((entry) => entry.state === 'ready').length;
-                draft.showIssues = ready === 0;
+                draft.view = 'ready';
                 importDraft = draft;
                 status('补齐预览 · 可补齐 ' + ready + ' 项 · 检测失败 ' + (plan.length - ready) + ' 项');
                 results.closest('.tool-surface')?.scrollTo(0, 0);

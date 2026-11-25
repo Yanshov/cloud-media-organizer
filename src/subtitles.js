@@ -742,8 +742,8 @@ function subtitleCheckDuration(row, timeline, log) {
             (visualEnd > end ? ' · 绘图或排版延伸到 ' + visualEnd.toFixed(1) + ' 秒，不计入对白范围' : '') +
             (counts ? ' · 异常 ' + counts : '')
     );
-    const uncertain = (reason, identityClueAllowed = false) =>
-        Object.assign(new Error(reason), { timingUnconfirmed: true, identityClueAllowed });
+    const uncertain = (reason, identityClueAllowed = false, dependsOnVideo = false) =>
+        Object.assign(new Error(reason), { timingUnconfirmed: true, identityClueAllowed, dependsOnVideo });
     if (Object.keys(invalid).length) throw uncertain('字幕时间轴异常：' + counts + '，待确认');
     if (!timeline.dialogue.length) throw uncertain('字幕时间轴没有可用的对白，待确认');
     // Work metadata is advisory. Extreme ranges and isolated hour-scale gaps still need review.
@@ -753,11 +753,19 @@ function subtitleCheckDuration(row, timeline, log) {
         (priorEnd > 0 && end - priorEnd > 3600 && end > priorEnd * 3);
     if (extreme) throw uncertain('字幕时间轴存在极端对白范围，待确认');
     if (driveSeconds && end > driveSeconds + Math.max(30, driveSeconds * 0.1))
-        throw uncertain('字幕时间轴与视频文件时长冲突，待确认');
+        throw uncertain('字幕时间轴与视频文件时长冲突，待确认', false, true);
     if (driveSeconds && end < driveSeconds * 0.5)
-        throw uncertain('字幕不完整：对白只到 ' + end.toFixed(1) + ' 秒（' + source + '），待确认');
+        throw uncertain(
+            '字幕不完整：对白只到 ' + end.toFixed(1) + ' 秒（' + source + '），待确认',
+            false,
+            true
+        );
     if (!driveSeconds && runtimeReference >= 1200 && end <= Math.min(480, runtimeReference * 0.2))
-        throw uncertain('字幕不完整：对白只到 ' + end.toFixed(1) + ' 秒（' + source + '），待确认', true);
+        throw uncertain(
+            '字幕不完整：对白只到 ' + end.toFixed(1) + ' 秒（' + source + '），待确认',
+            true,
+            true
+        );
     const ordinaryEpisode =
         parsed.tv &&
         parsed.season > 0 &&
@@ -784,7 +792,7 @@ function subtitleCheckDuration(row, timeline, log) {
                     end.toFixed(1) +
                     ' 秒'
             ),
-            { subtitleSuspicious: true }
+            { subtitleSuspicious: true, dependsOnVideo: true }
         );
     const evidence = driveSeconds
         ? 'file'
