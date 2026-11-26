@@ -12,23 +12,25 @@ const body = modules
     .join('\n');
 
 /** Loads the userscript's matching functions with isolated settings. */
-function loadMatcher(storage = new Map(), fetchRequest = fetch, binaryRequest) {
+function loadMatcher(storage = new Map(), fetchRequest = fetch, binaryRequest, environment = {}) {
     return vm.runInNewContext(
         '(() => {\n' +
             body +
-            '\nreturn { subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, mediaOrganizerWriter, mediaSubtitleLinks, mediaFileHistory, inspectExistingSubtitles, subtitleCoverageState, subtitleCanSupplement, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, mediaCanonicalResolver, findMovieForImport };\n})()',
+            '\nreturn { subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, mediaOrganizerWriter, mediaSubtitleLinks, mediaFileHistory, inspectExistingSubtitles, subtitleCoverageState, subtitleCanSupplement, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, mediaCanonicalResolver, findMovieForImport, initMovieSearch };\n})()',
         {
             window: { fetch: fetchRequest },
             AbortController,
             TextDecoder,
             TextEncoder,
             URL,
+            URLSearchParams,
             location: { host: 'www.guangyapan.com' },
             setTimeout,
             clearTimeout,
             GM_getValue: (key, fallback) => storage.get(key) ?? fallback,
             GM_setValue: (key, value) => storage.set(key, value),
             GM_xmlhttpRequest: binaryRequest,
+            ...environment,
         }
     );
 }
@@ -70,6 +72,137 @@ test('movie search accepts a unique numbered title before its subtitle and prese
         ).id,
         blade.id
     );
+});
+
+test('movie import logs outcomes and searches the next distinct candidate after code 353', async () => {
+    for (const outcome of ['resolve-rejected', 'create-rejected', 'submitted', 'uncertain', 'other-error']) {
+        const filename = 'Example.2018.2160p.BluRay.REMUX.mkv';
+        const nextFilename = 'Example.2018.2160p.BluRay.REMUX.Other.mkv';
+        const calls = [];
+        const logs = [];
+        let catalogReads = 0;
+        let rejectResource = true;
+        let exhaustCatalog = false;
+        const matcher = loadMatcher(
+            new Map(),
+            async (url, options) => {
+                const pathname = new URL(url).pathname;
+                calls.push(pathname);
+                if (pathname === '/3/search/multi')
+                    return Response.json({ results: [{ id: 1, title: 'Example', media_type: 'movie' }] });
+                if (pathname === '/3/movie/1') return Response.json({ imdb_id: 'tt1234567' });
+                if (pathname === '/v1/user/me') return Response.json({ sub: 'test-account' });
+                if (pathname === '/cloudcollection/v1/resolve_res')
+                    return Response.json(
+                        rejectResource && outcome === 'resolve-rejected'
+                            ? { code: 353, msg: '文件违规' }
+                            : {
+                                  code: 0,
+                                  data: {
+                                      btResInfo: {
+                                          subfiles: [
+                                              {
+                                                  fileName: JSON.parse(options.body).url.includes(
+                                                      'b'.repeat(40)
+                                                  )
+                                                      ? nextFilename
+                                                      : filename,
+                                                  fileIndex: 7,
+                                              },
+                                          ],
+                                      },
+                                  },
+                              }
+                    );
+                if (pathname === '/userres/v1/file/get_file_list')
+                    return Response.json({ code: 0, data: { list: [] } });
+                assert.equal(pathname, '/cloudcollection/v1/create_task');
+                if (outcome === 'uncertain') throw new Error('请求超时');
+                if (outcome === 'other-error') return Response.json({ code: 500, msg: '服务繁忙' });
+                return Response.json(
+                    rejectResource && outcome === 'create-rejected'
+                        ? { code: 353, msg: '文件违规' }
+                        : { code: 0, data: { taskId: 'test-task' } }
+                );
+            },
+            ({ url, onload }) => {
+                assert.ok(url.endsWith('/tt1234567.json'));
+                catalogReads++;
+                const streams = [
+                    { infoHash: 'A'.repeat(40), behaviorHints: { filename }, title: '💾 80 GB' },
+                    {
+                        infoHash: 'b'.repeat(40),
+                        behaviorHints: { filename: nextFilename },
+                        title: '💾 70 GB',
+                    },
+                ];
+                onload({
+                    status: 200,
+                    response: { streams: exhaustCatalog ? streams.slice(0, 1) : streams },
+                });
+            },
+            { location: { href: 'https://www.guangyapan.com/#/home/all/42-Movies' } }
+        );
+        matcher.capture.token = 'test-token';
+        const controls = new Map([
+            ['#movieSearchQuery', { value: 'Example' }],
+            ['#movieSearchSize', { toggleAttribute() {} }],
+            ['#movieImport', {}],
+            ['#movieNext', { disabled: true, hidden: true }],
+            ['button[type=submit]', {}],
+        ]);
+        const form = { querySelector: (selector) => controls.get(selector) };
+        matcher.initMovieSearch({ movieSearch: form, get: () => ({ value: 'test-key' }) }, (line) =>
+            logs.push(line)
+        );
+        await form.onsubmit({ preventDefault() {} });
+        const button = controls.get('#movieImport');
+        const next = controls.get('#movieNext');
+        assert.equal(button.disabled, false);
+        await button.onclick();
+        const text = logs.join('\n');
+        assert.match(text, /入库开始/);
+        assert.match(text, /解析磁力 · resolve_res/);
+        assert.ok(!text.includes('test-token'));
+        if (outcome.endsWith('-rejected')) {
+            const stage = outcome === 'resolve-rejected' ? '解析磁力' : '创建云添加任务';
+            assert.ok(text.includes('入库失败 · ' + stage + '返回码 353：文件违规'));
+            if (outcome === 'resolve-rejected') assert.ok(!calls.includes('/cloudcollection/v1/create_task'));
+            assert.equal(next.disabled, false);
+            assert.equal(next.hidden, false);
+            assert.equal(button.disabled, true);
+            const previousRequests = calls.length;
+            exhaustCatalog = true;
+            await next.onclick();
+            assert.equal(controls.get('#movieSearchSize').textContent, '暂无其他符合规则的 MKV');
+            assert.equal(button.disabled, true);
+            assert.equal(next.disabled, false);
+            exhaustCatalog = false;
+            await next.onclick();
+            assert.equal(catalogReads, 3);
+            assert.equal(calls.length, previousRequests);
+            assert.equal(controls.get('#movieSearchSize').textContent, '70 GB');
+            assert.ok(controls.get('#movieSearchSize').title.includes(nextFilename));
+            assert.equal(button.disabled, false);
+            assert.equal(next.disabled, true);
+            rejectResource = false;
+            await button.onclick();
+            assert.ok(logs.some((line) => line.includes('入库已提交 · 任务号 test-task')));
+            assert.equal(button.disabled, true);
+            assert.equal(next.disabled, true);
+            controls.get('#movieSearchQuery').oninput();
+            assert.equal(next.hidden, true);
+            assert.equal(next.disabled, true);
+        } else {
+            assert.match(text, /确认正片.*文件编号 7/);
+            assert.match(text, /提交云添加任务 · create_task/);
+            if (outcome === 'submitted') assert.match(text, /入库已提交 · 任务号 test-task/);
+            if (outcome === 'uncertain') assert.match(text, /入库结果待确认/);
+            if (outcome === 'other-error') assert.match(text, /入库失败 · 创建云添加任务返回码 500/);
+            assert.equal(button.disabled, outcome !== 'other-error');
+            assert.equal(next.disabled, true);
+        }
+    }
 });
 
 test('directory scans distinguish unavailable subtitles from checked subtitles with no matching language', async () => {
