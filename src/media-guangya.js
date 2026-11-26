@@ -187,7 +187,14 @@ function installHooks() {
     };
     const captureHeaders = (headers) => {
         const auth = headers.get('authorization');
-        if (auth && /^Bearer\s+\S+/i.test(auth)) capture.token = auth.replace(/^Bearer\s+/i, '').trim();
+        if (!auth || !/^Bearer\s+\S+/i.test(auth)) return;
+        const token = auth.replace(/^Bearer\s+/i, '').trim();
+        if (token !== capture.token) capture.cloudHeaders = {};
+        capture.token = token;
+        for (const name of ['did', 'smid']) {
+            const value = headers.get(name);
+            if (value) (capture.cloudHeaders ??= {})[name] = value;
+        }
     };
     page.fetch = function (input, init) {
         try {

@@ -2,7 +2,7 @@
 
 在光鸭网盘网页里整理影视文件、补齐字幕。
 
-**当前版本 v1.0.20** · [安装脚本](https://raw.githubusercontent.com/Yanshov/cloud-media-organizer/main/cloud-media-organizer-v3.user.js) · [GitHub 发布页](https://github.com/Yanshov/cloud-media-organizer/releases)
+**当前版本 v1.0.21** · [安装脚本](https://raw.githubusercontent.com/Yanshov/cloud-media-organizer/main/cloud-media-organizer-v3.user.js) · [GitHub 发布页](https://github.com/Yanshov/cloud-media-organizer/releases)
 
 | 功能 | 光鸭网盘 |
 | --- | --- |
@@ -19,6 +19,7 @@
 
 ## 使用
 
+- **搜索电影入库**。在「影视整理」右侧输入电影名，必要时加上年份。正片需要是 MKV，优先 2160p，同分辨率优先 REMUX，同档显示体积最大的候选。点「入库」把正片提交到光鸭当前打开的目录，下载进度可在光鸭「云添加」查看。
 - **影视整理**。配置 TMDB 后勾选视频或文件夹，点击「识别并检查」。在作品卡里核对片名、季集和字幕覆盖。剧名目录使用「剧名.年份」，季目录使用 `Season 01`、`Season 02` 等格式。从原文件名识别出的分辨率会写入视频和关联字幕名称。生成预览后核对原路径和目标路径，再点「确认执行」。需要处理缺字幕的视频时，可勾选「允许无字幕整理」。
 - **清理文件**。选择清理规则后点击「识别并检查清理范围」。「仅空文件夹」会在回收前再次确认目录为空。按命名清理时会用 TMDB 识别作品，所选整文件夹包含全部内容。核对范围后再确认移入回收站。
 - **补搬旧目录里的字幕**。在共同的上级目录勾选旧目录和视频所在目录，点击「识别并检查」，再生成整理预览。已就位的视频会略过，仍需改名或移动的已配对字幕会列入计划。预览会注明仍未配对的字幕。

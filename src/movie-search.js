@@ -1,0 +1,249 @@
+/** Resolves a film title and optional year to an unambiguous TMDB movie. */
+async function findMovieForImport(client, input) {
+    const query = input.normalize('NFKC').trim();
+    const suffix = query.match(/\s*\(((?:19|20)\d{2})\)$|\s+((?:19|20)\d{2})$/);
+    const year = Number(suffix?.[1] || suffix?.[2]) <= new Date().getFullYear() + 1 ? suffix : null;
+    const title = year ? query.slice(0, year.index).trim() : query;
+    const results = await client.search(title);
+    const candidates = results.filter(
+        (movie) =>
+            movie.media_type === 'movie' && (!year || movie.release_date?.startsWith(year[1] || year[2]))
+    );
+    const exact = candidates.filter((movie) =>
+        [movie.title, movie.original_title, ...(movie.titleAliases || [])].some(
+            (alias) => titleKey(alias) === titleKey(title)
+        )
+    );
+    if (exact.length === 1) return exact[0];
+    if (candidates.length === 1) return candidates[0];
+    if (!candidates.length) throw new Error('TMDB 未找到电影，请检查片名和年份');
+    const examples = (exact.length ? exact : candidates)
+        .slice(0, 3)
+        .map((movie) => [movie.title, movie.release_date?.slice(0, 4)].filter(Boolean).join(' '));
+    throw new Error('请补充完整片名或年份 · ' + examples.join(' / '));
+}
+
+/** Picks the largest MKV in the highest available Blu-ray quality tier. */
+function selectMovieRelease(streams) {
+    let best;
+    for (const entry of streams) {
+        const hash = entry?.infoHash;
+        const filename = entry?.behaviorHints?.filename;
+        if (typeof hash !== 'string' || !/^[a-f0-9]{40}$/i.test(hash)) continue;
+        if (typeof filename !== 'string' || !/\.mkv$/i.test(filename) || mediaBonusName(filename)) continue;
+        const details = [entry.title, entry.description]
+            .filter((value) => typeof value === 'string')
+            .join('\n');
+        const size = details.match(/💾\s*(\d+(?:\.\d+)?)\s*(GB|MB|TB)\b/i);
+        const label = [entry.name, details.split('\n')[0], filename].join(' ');
+        const resolution = /\b(?:2160p|4k|uhd)\b/i.test(label) ? 2160 : /\b1080p\b/i.test(label) ? 1080 : 0;
+        const remux = /\b(?:bd)?remux\b/i.test(label);
+        if (!size || !resolution || (!remux && !/\b(?:blu[ ._-]?ray|b[dr]rip)\b/i.test(label))) continue;
+        const unit = size[2].toUpperCase();
+        const bytes = Number(size[1]) * { MB: 1024 ** 2, GB: 1024 ** 3, TB: 1024 ** 4 }[unit];
+        if (!Number.isFinite(bytes) || bytes <= 0) continue;
+        const rank = (resolution === 2160 ? 2 : 0) + Number(remux);
+        if (best && (rank < best.rank || (rank === best.rank && bytes <= best.bytes))) continue;
+        const params = new URLSearchParams({ dn: filename });
+        for (const source of Array.isArray(entry.sources) ? entry.sources : []) {
+            if (typeof source === 'string' && /^tracker:(?:udp|https?):\/\//i.test(source))
+                params.append('tr', source.slice('tracker:'.length));
+        }
+        best = {
+            filename,
+            hash: hash.toLowerCase(),
+            bytes,
+            label: size[1] + ' ' + unit,
+            resolution,
+            remux,
+            rank,
+            magnet: 'magnet:?xt=urn:btih:' + hash.toLowerCase() + '&' + params,
+        };
+    }
+    return best;
+}
+
+/** Reads a Torrentio movie catalog without sending browser credentials. */
+function searchTorrentioMovie(imdbId) {
+    if (typeof imdbId !== 'string' || !/^tt\d{5,12}$/.test(imdbId)) throw new Error('TMDB 未提供 IMDb 编号');
+    return new Promise((resolve, reject) =>
+        GM_xmlhttpRequest({
+            method: 'GET',
+            url: 'https://torrentio.strem.fun/stream/movie/' + imdbId + '.json',
+            anonymous: true,
+            timeout: 14000,
+            responseType: 'json',
+            onload: (response) => {
+                if (response.status < 200 || response.status >= 300)
+                    return reject(new Error('Torrentio HTTP ' + response.status));
+                if (!Array.isArray(response.response?.streams))
+                    return reject(new Error('Torrentio 返回的候选格式异常'));
+                resolve(response.response.streams);
+            },
+            onerror: () => reject(new Error('无法连接 Torrentio')),
+            ontimeout: () => reject(new Error('Torrentio 搜索超时，请重试')),
+            onabort: () => reject(new Error('Torrentio 搜索已中断')),
+        })
+    );
+}
+
+/** Finds the exact MKV in the cloud service's resolved torrent file list. */
+function resolveMovieFile(data, filename) {
+    const info = data?.btResInfo;
+    const list = info?.subfiles;
+    const basename = (value) => value.split(/[\\/]/).at(-1);
+    const key = (value) => basename(value).normalize('NFC').toLowerCase();
+    if (!list?.length) {
+        if (
+            Number(info?.subfilesNum ?? 0) <= 1 &&
+            typeof info?.fileName === 'string' &&
+            key(info.fileName) === key(filename)
+        )
+            return { index: null, name: basename(info.fileName) };
+        throw new Error('光鸭未返回种子文件清单');
+    }
+    if (!Array.isArray(list)) throw new Error('光鸭返回的种子文件清单格式异常');
+    const matches = list
+        .map((file, index) => ({ file, index }))
+        .filter(({ file }) => typeof file?.fileName === 'string' && key(file.fileName) === key(filename));
+    if (matches.length !== 1) throw new Error('光鸭未能唯一确认所选正片 MKV');
+    const { file, index } = matches[0];
+    const fileIndex = nonNegativeInteger(file.fileIndex ?? index);
+    if (fileIndex == null) throw new Error('光鸭返回的正片编号有误');
+    return { index: fileIndex, name: basename(file.fileName) };
+}
+
+/** Submits only the selected film file to the current Guangya directory. */
+async function importMovieRelease(release, folder, session, request = requestJson) {
+    let createSent = false;
+    const post = async (action, body) => {
+        const token = await session.getToken();
+        if (currentGuangyaFolder()?.id !== folder.id) throw new Error('光鸭目录已变化，请重新点击入库');
+        if (action === 'create_task') createSent = true;
+        return request(
+            'https://api.guangyapan.com/cloudcollection/v1/' + action,
+            {
+                method: 'POST',
+                headers: { ...guangyaAuthHeaders(token), ...capture.cloudHeaders },
+                body: JSON.stringify(body),
+            },
+            18000
+        );
+    };
+    const resolved = await post('resolve_res', { url: release.magnet });
+    if (guangyaCode(resolved) !== 0) throw apiError('解析磁力', resolved);
+    const file = resolveMovieFile(resolved.data, release.filename);
+    const existing = await guangyaSource(session).children(folder);
+    if (
+        existing.some(
+            (node) => node.name.normalize('NFC').toLowerCase() === file.name.normalize('NFC').toLowerCase()
+        )
+    )
+        throw new Error('当前目录已有同名项目');
+    let created;
+    try {
+        created = await post('create_task', {
+            url: release.magnet,
+            parentId: folder.id === '0' ? '' : folder.id,
+            ...(file.index == null ? {} : { fileIndexes: [file.index] }),
+            newName: file.name,
+        });
+    } catch (error) {
+        if (!createSent || (error.status >= 400 && error.status < 500)) throw error;
+        throw Object.assign(new Error('提交结果待确认，请在光鸭「云添加」查看任务'), { uncertain: true });
+    }
+    if (guangyaCode(created) !== 0) throw apiError('创建云添加任务', created);
+    const taskId = taskIdOf(created.data) || taskIdOf(created);
+    if (!taskId) throw Object.assign(new Error('光鸭未返回任务号，请在「云添加」核对'), { uncertain: true });
+    return taskId;
+}
+
+/** Connects the title search and single-film import to the workspace header. */
+function initMovieSearch(ui) {
+    const form = ui.movieSearch;
+    const input = form.querySelector('#movieSearchQuery');
+    const output = form.querySelector('#movieSearchSize');
+    const importButton = form.querySelector('#movieImport');
+    const searchButton = form.querySelector('button[type=submit]');
+    const submitted = new Map();
+    let release;
+    let queryRevision = 0;
+    const display = (message, details = message, found = false) => {
+        output.textContent = message;
+        output.title = details;
+        output.toggleAttribute('data-found', found);
+    };
+    const reset = () => {
+        release = undefined;
+        display('');
+        importButton.disabled = true;
+    };
+    input.oninput = () => {
+        queryRevision++;
+        reset();
+    };
+    form.onsubmit = async (event) => {
+        event.preventDefault();
+        if (searchButton.disabled) return;
+        reset();
+        const revision = queryRevision;
+        const query = input.value.trim();
+        if (!query) return;
+        const credential = ui.get('tmdbKey').value.trim();
+        if (!credential) {
+            ui.openSettings('mediaSettings');
+            return;
+        }
+        searchButton.disabled = true;
+        display('搜索中…');
+        try {
+            const client = tmdbClient(credential);
+            const movie = await findMovieForImport(client, query);
+            const detail = await client.get('/movie/' + movie.id);
+            if (revision !== queryRevision) return;
+            const candidate = selectMovieRelease(await searchTorrentioMovie(detail.imdb_id));
+            if (revision !== queryRevision) return;
+            if (!candidate) return display('无符合规则的 MKV');
+            release = candidate;
+            const quality = candidate.resolution + 'p ' + (candidate.remux ? 'REMUX' : 'BluRay');
+            display(candidate.label, movie.title + '\n' + quality + '\n' + candidate.filename, true);
+            importButton.title = '保存到光鸭当前打开的目录';
+            importButton.disabled = false;
+        } catch (error) {
+            if (revision === queryRevision) display(error.message);
+        } finally {
+            searchButton.disabled = false;
+        }
+    };
+    importButton.onclick = async () => {
+        if (!release || importButton.disabled) return;
+        const folder = currentGuangyaFolder();
+        const token = capture.token;
+        if (!folder || !token) return display('请先打开光鸭的目标文件夹');
+        const candidate = release;
+        const session = createGuangyaSession(token, folder.id);
+        let key;
+        importButton.disabled = searchButton.disabled = input.disabled = true;
+        display('光鸭解析中…', '保存到 ' + folder.path);
+        try {
+            const account = await guangyaAccount(token);
+            if (!account) throw new Error('无法核对光鸭账号，请刷新后重试');
+            key = JSON.stringify([account, folder.id, candidate.hash]);
+            if (submitted.has(key)) return display(submitted.get(key));
+            const taskId = await importMovieRelease(candidate, folder, session);
+            const message = '已提交 · ' + folder.path;
+            submitted.set(key, message);
+            evict(submitted, 100);
+            display(message, message + '\n任务号 ' + taskId);
+        } catch (error) {
+            if (error.uncertain) {
+                submitted.set(key, error.message);
+                evict(submitted, 100);
+            }
+            display(error.message);
+        } finally {
+            input.disabled = searchButton.disabled = false;
+            importButton.disabled = submitted.has(key);
+        }
+    };
+}

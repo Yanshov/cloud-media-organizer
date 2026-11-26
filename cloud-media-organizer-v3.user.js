@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      1.0.20
+// @version      1.0.21
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -10,6 +10,7 @@
 // @connect      api.opensubtitles.com
 // @connect      api-shoulei-ssl.xunlei.com
 // @connect      subtitle.v.geilijiasu.com
+// @connect      torrentio.strem.fun
 // @connect      *
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -186,7 +187,7 @@ SOFTWARE.
             (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1))
     )
         return;
-    const VERSION = '1.0.20';
+    const VERSION = '1.0.21';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const nativeFetch = page.fetch.bind(page);
     const capture = { token: '' };
@@ -737,6 +738,11 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .workspace-header{display:flex;align-items:center;justify-content:space-between;gap:12px;height:52px;flex-shrink:0;padding:0 var(--surface-pad);cursor:grab;touch-action:none;user-select:none;background:var(--surface);border-bottom:1px solid var(--border)}
 .workspace-header h2{margin:0;font-size:20px;font-weight:650;white-space:nowrap}
 .workspace-header.dragging{cursor:grabbing}.workspace-header.pinned{cursor:default}.workspace-window-actions{display:flex;align-items:center;gap:8px}
+.workspace-movie-search{display:flex;align-items:center;gap:6px;flex:1;min-width:0;font-size:14px;cursor:default}
+.workspace-movie-search input{width:clamp(100px,22cqw,260px);flex:0 1 auto;margin:0;padding:5px 9px;user-select:text}
+.workspace-movie-search button{padding:5px 9px;white-space:nowrap;flex:none}
+.workspace-movie-search output{color:var(--muted);min-width:0;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.workspace-movie-search output[data-found]{color:var(--text);font-weight:600;font-variant-numeric:tabular-nums}
 #settingsWorkspace{display:flex;align-items:center;gap:6px;padding:5px 10px;font-size:15px;white-space:nowrap}
 #settingsWorkspace svg{width:16px;height:16px;flex:none}
 #settingsWorkspace[aria-expanded=true]{background:var(--tint)}
@@ -913,6 +919,12 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
     #settingsModels .sync-item>section{overflow:visible}
     .tool-list-heading{flex-wrap:wrap;gap:5px}#subtitleFilters{margin-left:auto}
 }
+@container(max-width:620px){
+    .workspace-header:has(.workspace-movie-search:not([hidden])){height:auto;min-height:52px;flex-wrap:wrap;gap:5px;padding-block:6px}
+    .workspace-movie-search{order:1;flex-basis:100%}
+    .workspace-movie-search input{width:auto;flex:1}
+    .workspace-movie-search output{max-width:42cqw}
+}
 @container(max-height:660px){
     #workspaceSettings .settings-appearance{padding:0;gap:6px}
     #settingsModels .sync-item h3{margin-bottom:6px;font-size:18px}
@@ -941,6 +953,12 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         <div class="workspace-overlay" hidden><div class="box" id="toolDialog" role="dialog" aria-modal="false" aria-labelledby="workspaceTitle" tabindex="-1">
         <header class="workspace-header">
             <h2 id="workspaceTitle">影视整理</h2>
+            <form id="movieSearch" class="workspace-movie-search" aria-label="搜索电影入库">
+                <input id="movieSearchQuery" type="search" placeholder="输入电影名" aria-label="电影名，可加年份" autocomplete="off" maxlength="160" required>
+                <button type="submit">搜索</button>
+                <output id="movieSearchSize" for="movieSearchQuery" role="status" aria-live="polite"></output>
+                <button id="movieImport" type="button" disabled>入库</button>
+            </form>
             <div class="workspace-window-actions">
                 <button id="settingsWorkspace" type="button" aria-controls="workspaceSettings" aria-expanded="false">设置</button>
                 <button id="pinWorkspace" type="button" aria-pressed="false" title="锁定窗口位置">固定位置</button>
@@ -999,6 +1017,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             let pinned = saved?.pinned === true,
                 drag = null;
             const header = root.querySelector('.workspace-header'),
+                movieSearch = root.querySelector('#movieSearch'),
                 pin = root.querySelector('#pinWorkspace');
             const place = (point) => {
                 const width = page.innerWidth,
@@ -1068,7 +1087,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 renderPin();
             };
             header.onpointerdown = (event) => {
-                if (pinned || event.button !== 0 || event.target.closest('button')) return;
+                if (pinned || event.button !== 0 || event.target.closest('button, .workspace-movie-search'))
+                    return;
                 event.preventDefault();
                 const rect = dialog.getBoundingClientRect();
                 drag = {
@@ -1105,6 +1125,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             const showTools = () => {
                 settings.hidden = true;
                 pane.hidden = false;
+                movieSearch.hidden = false;
                 settingsButton.setAttribute('aria-expanded', 'false');
                 onActivate?.();
             };
@@ -1139,6 +1160,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             const openSettings = (name) => {
                 pane.hidden = true;
                 settings.hidden = false;
+                movieSearch.hidden = true;
                 settingsButton.setAttribute('aria-expanded', 'true');
                 root.querySelector('#settingsTitle').focus({ preventScroll: true });
                 const detail = name && root.querySelector('#' + name);
@@ -1180,6 +1202,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             const elements = /* @__PURE__ */ new Map();
             const settingsSections = [];
             const ui = {
+                movieSearch,
                 get: (name) => {
                     if (!elements.has(name))
                         elements.set(
@@ -1513,7 +1536,14 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         };
         const captureHeaders = (headers) => {
             const auth = headers.get('authorization');
-            if (auth && /^Bearer\s+\S+/i.test(auth)) capture.token = auth.replace(/^Bearer\s+/i, '').trim();
+            if (!auth || !/^Bearer\s+\S+/i.test(auth)) return;
+            const token = auth.replace(/^Bearer\s+/i, '').trim();
+            if (token !== capture.token) capture.cloudHeaders = {};
+            capture.token = token;
+            for (const name of ['did', 'smid']) {
+                const value = headers.get(name);
+                if (value) (capture.cloudHeaders ?? (capture.cloudHeaders = {}))[name] = value;
+            }
         };
         page.fetch = function (input, init) {
             try {
@@ -4473,6 +4503,258 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         check();
         return result;
     }
+    async function findMovieForImport(client, input) {
+        const query = input.normalize('NFKC').trim();
+        const suffix = query.match(/\s*\(((?:19|20)\d{2})\)$|\s+((?:19|20)\d{2})$/);
+        const year =
+            Number(suffix?.[1] || suffix?.[2]) <= /* @__PURE__ */ new Date().getFullYear() + 1
+                ? suffix
+                : null;
+        const title = year ? query.slice(0, year.index).trim() : query;
+        const results = await client.search(title);
+        const candidates = results.filter(
+            (movie) =>
+                movie.media_type === 'movie' && (!year || movie.release_date?.startsWith(year[1] || year[2]))
+        );
+        const exact = candidates.filter((movie) =>
+            [movie.title, movie.original_title, ...(movie.titleAliases || [])].some(
+                (alias) => titleKey(alias) === titleKey(title)
+            )
+        );
+        if (exact.length === 1) return exact[0];
+        if (candidates.length === 1) return candidates[0];
+        if (!candidates.length) throw new Error('TMDB 未找到电影，请检查片名和年份');
+        const examples = (exact.length ? exact : candidates)
+            .slice(0, 3)
+            .map((movie) => [movie.title, movie.release_date?.slice(0, 4)].filter(Boolean).join(' '));
+        throw new Error('请补充完整片名或年份 · ' + examples.join(' / '));
+    }
+    function selectMovieRelease(streams) {
+        let best;
+        for (const entry of streams) {
+            const hash = entry?.infoHash;
+            const filename = entry?.behaviorHints?.filename;
+            if (typeof hash !== 'string' || !/^[a-f0-9]{40}$/i.test(hash)) continue;
+            if (typeof filename !== 'string' || !/\.mkv$/i.test(filename) || mediaBonusName(filename))
+                continue;
+            const details = [entry.title, entry.description]
+                .filter((value) => typeof value === 'string')
+                .join('\n');
+            const size = details.match(/💾\s*(\d+(?:\.\d+)?)\s*(GB|MB|TB)\b/i);
+            const label = [entry.name, details.split('\n')[0], filename].join(' ');
+            const resolution = /\b(?:2160p|4k|uhd)\b/i.test(label)
+                ? 2160
+                : /\b1080p\b/i.test(label)
+                  ? 1080
+                  : 0;
+            const remux = /\b(?:bd)?remux\b/i.test(label);
+            if (!size || !resolution || (!remux && !/\b(?:blu[ ._-]?ray|b[dr]rip)\b/i.test(label))) continue;
+            const unit = size[2].toUpperCase();
+            const bytes = Number(size[1]) * { MB: 1024 ** 2, GB: 1024 ** 3, TB: 1024 ** 4 }[unit];
+            if (!Number.isFinite(bytes) || bytes <= 0) continue;
+            const rank = (resolution === 2160 ? 2 : 0) + Number(remux);
+            if (best && (rank < best.rank || (rank === best.rank && bytes <= best.bytes))) continue;
+            const params = new URLSearchParams({ dn: filename });
+            for (const source of Array.isArray(entry.sources) ? entry.sources : []) {
+                if (typeof source === 'string' && /^tracker:(?:udp|https?):\/\//i.test(source))
+                    params.append('tr', source.slice('tracker:'.length));
+            }
+            best = {
+                filename,
+                hash: hash.toLowerCase(),
+                bytes,
+                label: size[1] + ' ' + unit,
+                resolution,
+                remux,
+                rank,
+                magnet: 'magnet:?xt=urn:btih:' + hash.toLowerCase() + '&' + params,
+            };
+        }
+        return best;
+    }
+    function searchTorrentioMovie(imdbId) {
+        if (typeof imdbId !== 'string' || !/^tt\d{5,12}$/.test(imdbId))
+            throw new Error('TMDB 未提供 IMDb 编号');
+        return new Promise((resolve, reject) =>
+            GM_xmlhttpRequest({
+                method: 'GET',
+                url: 'https://torrentio.strem.fun/stream/movie/' + imdbId + '.json',
+                anonymous: true,
+                timeout: 14e3,
+                responseType: 'json',
+                onload: (response) => {
+                    if (response.status < 200 || response.status >= 300)
+                        return reject(new Error('Torrentio HTTP ' + response.status));
+                    if (!Array.isArray(response.response?.streams))
+                        return reject(new Error('Torrentio 返回的候选格式异常'));
+                    resolve(response.response.streams);
+                },
+                onerror: () => reject(new Error('无法连接 Torrentio')),
+                ontimeout: () => reject(new Error('Torrentio 搜索超时，请重试')),
+                onabort: () => reject(new Error('Torrentio 搜索已中断')),
+            })
+        );
+    }
+    function resolveMovieFile(data, filename) {
+        const info = data?.btResInfo;
+        const list = info?.subfiles;
+        const basename = (value) => value.split(/[\\/]/).at(-1);
+        const key = (value) => basename(value).normalize('NFC').toLowerCase();
+        if (!list?.length) {
+            if (
+                Number(info?.subfilesNum ?? 0) <= 1 &&
+                typeof info?.fileName === 'string' &&
+                key(info.fileName) === key(filename)
+            )
+                return { index: null, name: basename(info.fileName) };
+            throw new Error('光鸭未返回种子文件清单');
+        }
+        if (!Array.isArray(list)) throw new Error('光鸭返回的种子文件清单格式异常');
+        const matches = list
+            .map((file2, index2) => ({ file: file2, index: index2 }))
+            .filter(
+                ({ file: file2 }) =>
+                    typeof file2?.fileName === 'string' && key(file2.fileName) === key(filename)
+            );
+        if (matches.length !== 1) throw new Error('光鸭未能唯一确认所选正片 MKV');
+        const { file, index } = matches[0];
+        const fileIndex = nonNegativeInteger(file.fileIndex ?? index);
+        if (fileIndex == null) throw new Error('光鸭返回的正片编号有误');
+        return { index: fileIndex, name: basename(file.fileName) };
+    }
+    async function importMovieRelease(release, folder, session, request = requestJson) {
+        let createSent = false;
+        const post = async (action, body) => {
+            const token = await session.getToken();
+            if (currentGuangyaFolder()?.id !== folder.id) throw new Error('光鸭目录已变化，请重新点击入库');
+            if (action === 'create_task') createSent = true;
+            return request(
+                'https://api.guangyapan.com/cloudcollection/v1/' + action,
+                {
+                    method: 'POST',
+                    headers: { ...guangyaAuthHeaders(token), ...capture.cloudHeaders },
+                    body: JSON.stringify(body),
+                },
+                18e3
+            );
+        };
+        const resolved = await post('resolve_res', { url: release.magnet });
+        if (guangyaCode(resolved) !== 0) throw apiError('解析磁力', resolved);
+        const file = resolveMovieFile(resolved.data, release.filename);
+        const existing = await guangyaSource(session).children(folder);
+        if (
+            existing.some(
+                (node) =>
+                    node.name.normalize('NFC').toLowerCase() === file.name.normalize('NFC').toLowerCase()
+            )
+        )
+            throw new Error('当前目录已有同名项目');
+        let created;
+        try {
+            created = await post('create_task', {
+                url: release.magnet,
+                parentId: folder.id === '0' ? '' : folder.id,
+                ...(file.index == null ? {} : { fileIndexes: [file.index] }),
+                newName: file.name,
+            });
+        } catch (error) {
+            if (!createSent || (error.status >= 400 && error.status < 500)) throw error;
+            throw Object.assign(new Error('提交结果待确认，请在光鸭「云添加」查看任务'), { uncertain: true });
+        }
+        if (guangyaCode(created) !== 0) throw apiError('创建云添加任务', created);
+        const taskId = taskIdOf(created.data) || taskIdOf(created);
+        if (!taskId)
+            throw Object.assign(new Error('光鸭未返回任务号，请在「云添加」核对'), { uncertain: true });
+        return taskId;
+    }
+    function initMovieSearch(ui) {
+        const form = ui.movieSearch;
+        const input = form.querySelector('#movieSearchQuery');
+        const output = form.querySelector('#movieSearchSize');
+        const importButton = form.querySelector('#movieImport');
+        const searchButton = form.querySelector('button[type=submit]');
+        const submitted = /* @__PURE__ */ new Map();
+        let release;
+        let queryRevision = 0;
+        const display = (message, details = message, found = false) => {
+            output.textContent = message;
+            output.title = details;
+            output.toggleAttribute('data-found', found);
+        };
+        const reset = () => {
+            release = void 0;
+            display('');
+            importButton.disabled = true;
+        };
+        input.oninput = () => {
+            queryRevision++;
+            reset();
+        };
+        form.onsubmit = async (event) => {
+            event.preventDefault();
+            if (searchButton.disabled) return;
+            reset();
+            const revision = queryRevision;
+            const query = input.value.trim();
+            if (!query) return;
+            const credential = ui.get('tmdbKey').value.trim();
+            if (!credential) {
+                ui.openSettings('mediaSettings');
+                return;
+            }
+            searchButton.disabled = true;
+            display('搜索中…');
+            try {
+                const client = tmdbClient(credential);
+                const movie = await findMovieForImport(client, query);
+                const detail = await client.get('/movie/' + movie.id);
+                if (revision !== queryRevision) return;
+                const candidate = selectMovieRelease(await searchTorrentioMovie(detail.imdb_id));
+                if (revision !== queryRevision) return;
+                if (!candidate) return display('无符合规则的 MKV');
+                release = candidate;
+                const quality = candidate.resolution + 'p ' + (candidate.remux ? 'REMUX' : 'BluRay');
+                display(candidate.label, movie.title + '\n' + quality + '\n' + candidate.filename, true);
+                importButton.title = '保存到光鸭当前打开的目录';
+                importButton.disabled = false;
+            } catch (error) {
+                if (revision === queryRevision) display(error.message);
+            } finally {
+                searchButton.disabled = false;
+            }
+        };
+        importButton.onclick = async () => {
+            if (!release || importButton.disabled) return;
+            const folder = currentGuangyaFolder();
+            const token = capture.token;
+            if (!folder || !token) return display('请先打开光鸭的目标文件夹');
+            const candidate = release;
+            const session = createGuangyaSession(token, folder.id);
+            let key;
+            importButton.disabled = searchButton.disabled = input.disabled = true;
+            display('光鸭解析中…', '保存到 ' + folder.path);
+            try {
+                const account = await guangyaAccount(token);
+                if (!account) throw new Error('无法核对光鸭账号，请刷新后重试');
+                key = JSON.stringify([account, folder.id, candidate.hash]);
+                if (submitted.has(key)) return display(submitted.get(key));
+                const taskId = await importMovieRelease(candidate, folder, session);
+                const message = '已提交 · ' + folder.path;
+                submitted.set(key, message);
+                evict(submitted, 100);
+                display(message, message + '\n任务号 ' + taskId);
+            } catch (error) {
+                if (error.uncertain) {
+                    submitted.set(key, error.message);
+                    evict(submitted, 100);
+                }
+                display(error.message);
+            } finally {
+                input.disabled = searchButton.disabled = false;
+                importButton.disabled = submitted.has(key);
+            }
+        };
+    }
     function mediaOrganizerMarkup() {
         return `
             <section id="mediaSettings"><label><span class="credential-head"><span>TMDB 密钥</span><a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener noreferrer">获取 API ↗</a></span><input id="tmdbKey" type="password" autocomplete="off" placeholder="API Key 或 API Read Access Token"></label>
@@ -4504,6 +4786,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         ui.moveSettings(['mediaSettings'], 'TMDB 设置', '#settingsBasics');
         ui.moveSettings(['mediaAISettings'], '大模型识别', '#settingsModels');
         ui.get('tmdbKey').value = GM_getValue('cross-drive-tmdb-key', '');
+        initMovieSearch(ui);
         const storedAI = GM_getValue('cross-drive-media-ai', {});
         const aiSaved = migrateMediaAISettings(storedAI);
         if (aiSaved !== storedAI) GM_setValue('cross-drive-media-ai', aiSaved);

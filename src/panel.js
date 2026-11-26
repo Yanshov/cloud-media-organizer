@@ -179,6 +179,11 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .workspace-header{display:flex;align-items:center;justify-content:space-between;gap:12px;height:52px;flex-shrink:0;padding:0 var(--surface-pad);cursor:grab;touch-action:none;user-select:none;background:var(--surface);border-bottom:1px solid var(--border)}
 .workspace-header h2{margin:0;font-size:20px;font-weight:650;white-space:nowrap}
 .workspace-header.dragging{cursor:grabbing}.workspace-header.pinned{cursor:default}.workspace-window-actions{display:flex;align-items:center;gap:8px}
+.workspace-movie-search{display:flex;align-items:center;gap:6px;flex:1;min-width:0;font-size:14px;cursor:default}
+.workspace-movie-search input{width:clamp(100px,22cqw,260px);flex:0 1 auto;margin:0;padding:5px 9px;user-select:text}
+.workspace-movie-search button{padding:5px 9px;white-space:nowrap;flex:none}
+.workspace-movie-search output{color:var(--muted);min-width:0;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.workspace-movie-search output[data-found]{color:var(--text);font-weight:600;font-variant-numeric:tabular-nums}
 #settingsWorkspace{display:flex;align-items:center;gap:6px;padding:5px 10px;font-size:15px;white-space:nowrap}
 #settingsWorkspace svg{width:16px;height:16px;flex:none}
 #settingsWorkspace[aria-expanded=true]{background:var(--tint)}
@@ -355,6 +360,12 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
     #settingsModels .sync-item>section{overflow:visible}
     .tool-list-heading{flex-wrap:wrap;gap:5px}#subtitleFilters{margin-left:auto}
 }
+@container(max-width:620px){
+    .workspace-header:has(.workspace-movie-search:not([hidden])){height:auto;min-height:52px;flex-wrap:wrap;gap:5px;padding-block:6px}
+    .workspace-movie-search{order:1;flex-basis:100%}
+    .workspace-movie-search input{width:auto;flex:1}
+    .workspace-movie-search output{max-width:42cqw}
+}
 @container(max-height:660px){
     #workspaceSettings .settings-appearance{padding:0;gap:6px}
     #settingsModels .sync-item h3{margin-bottom:6px;font-size:18px}
@@ -383,6 +394,12 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         <div class="workspace-overlay" hidden><div class="box" id="toolDialog" role="dialog" aria-modal="false" aria-labelledby="workspaceTitle" tabindex="-1">
         <header class="workspace-header">
             <h2 id="workspaceTitle">影视整理</h2>
+            <form id="movieSearch" class="workspace-movie-search" aria-label="搜索电影入库">
+                <input id="movieSearchQuery" type="search" placeholder="输入电影名" aria-label="电影名，可加年份" autocomplete="off" maxlength="160" required>
+                <button type="submit">搜索</button>
+                <output id="movieSearchSize" for="movieSearchQuery" role="status" aria-live="polite"></output>
+                <button id="movieImport" type="button" disabled>入库</button>
+            </form>
             <div class="workspace-window-actions">
                 <button id="settingsWorkspace" type="button" aria-controls="workspaceSettings" aria-expanded="false">设置</button>
                 <button id="pinWorkspace" type="button" aria-pressed="false" title="锁定窗口位置">固定位置</button>
@@ -441,6 +458,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         let pinned = saved?.pinned === true,
             drag = null;
         const header = root.querySelector('.workspace-header'),
+            movieSearch = root.querySelector('#movieSearch'),
             pin = root.querySelector('#pinWorkspace');
         const place = (point) => {
             const width = page.innerWidth,
@@ -508,7 +526,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             renderPin();
         };
         header.onpointerdown = (event) => {
-            if (pinned || event.button !== 0 || event.target.closest('button')) return;
+            if (pinned || event.button !== 0 || event.target.closest('button, .workspace-movie-search'))
+                return;
             event.preventDefault();
             const rect = dialog.getBoundingClientRect();
             drag = {
@@ -545,6 +564,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         const showTools = () => {
             settings.hidden = true;
             pane.hidden = false;
+            movieSearch.hidden = false;
             settingsButton.setAttribute('aria-expanded', 'false');
             onActivate?.();
         };
@@ -579,6 +599,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         const openSettings = (name) => {
             pane.hidden = true;
             settings.hidden = false;
+            movieSearch.hidden = true;
             settingsButton.setAttribute('aria-expanded', 'true');
             root.querySelector('#settingsTitle').focus({ preventScroll: true });
             const detail = name && root.querySelector('#' + name);
@@ -620,6 +641,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         const elements = new Map();
         const settingsSections = [];
         const ui = {
+            movieSearch,
             get: (name) => {
                 if (!elements.has(name))
                     elements.set(
