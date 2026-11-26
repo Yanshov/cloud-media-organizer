@@ -35,7 +35,7 @@ async function findMovieForImport(client, input) {
     throw new Error('请补充完整片名或年份 · ' + examples.join(' / '));
 }
 
-/** Picks the largest MKV in the highest available Blu-ray quality tier. */
+/** Prefers explicit disc releases, then REMUX, then 2160p and 1080p, choosing the largest MKV per tier. */
 function selectMovieRelease(streams, rejectedHashes = new Set()) {
     let best;
     for (const entry of streams) {
@@ -48,14 +48,19 @@ function selectMovieRelease(streams, rejectedHashes = new Set()) {
             .filter((value) => typeof value === 'string')
             .join('\n');
         const size = details.match(/💾\s*(\d+(?:\.\d+)?)\s*(GB|MB|TB)\b/i);
-        const label = [entry.name, details.split('\n')[0], filename].join(' ');
+        const label = [entry.name, details, filename].join(' ').replace(/_/g, ' ');
         const resolution = /\b(?:2160p|4k|uhd)\b/i.test(label) ? 2160 : /\b1080p\b/i.test(label) ? 1080 : 0;
         const remux = /\b(?:bd)?remux\b/i.test(label);
-        if (!size || !resolution || (!remux && !/\b(?:blu[ ._-]?ray|b[dr]rip)\b/i.test(label))) continue;
+        const disc =
+            !remux &&
+            /原盘|\b(?:bdmv|(?:bd|br)[ .-]?(?:iso|disk|disc)|full[ .-]?(?:uhd[ .-]?)?blu[ .-]?ray)\b/i.test(
+                label
+            );
+        const rank = disc ? 4 : remux ? 3 : resolution === 2160 ? 2 : resolution === 1080 ? 1 : 0;
+        if (!size || !rank) continue;
         const unit = size[2].toUpperCase();
         const bytes = Number(size[1]) * { MB: 1024 ** 2, GB: 1024 ** 3, TB: 1024 ** 4 }[unit];
         if (!Number.isFinite(bytes) || bytes <= 0) continue;
-        const rank = (resolution === 2160 ? 2 : 0) + Number(remux);
         if (best && (rank < best.rank || (rank === best.rank && bytes <= best.bytes))) continue;
         const params = new URLSearchParams({ dn: filename });
         for (const source of Array.isArray(entry.sources) ? entry.sources : []) {
@@ -69,6 +74,7 @@ function selectMovieRelease(streams, rejectedHashes = new Set()) {
             label: size[1] + ' ' + unit,
             resolution,
             remux,
+            disc,
             rank,
             magnet: 'magnet:?xt=urn:btih:' + hash.toLowerCase() + '&' + params,
         };
@@ -246,7 +252,10 @@ function initMovieSearch(ui, log) {
                 return display(message);
             }
             release = candidate;
-            const quality = candidate.resolution + 'p ' + (candidate.remux ? 'REMUX' : 'BluRay');
+            const source = candidate.disc ? '原盘标记' : candidate.remux ? 'REMUX' : '';
+            const quality = [candidate.resolution ? candidate.resolution + 'p' : '', source]
+                .filter(Boolean)
+                .join(' ');
             display(candidate.label, movie.title + '\n' + quality + '\n' + candidate.filename, true);
             log(
                 '选中候选 · ' +

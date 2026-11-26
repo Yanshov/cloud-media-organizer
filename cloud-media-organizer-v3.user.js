@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      1.0.23
+// @version      1.0.24
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -187,7 +187,7 @@ SOFTWARE.
             (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1))
     )
         return;
-    const VERSION = '1.0.23';
+    const VERSION = '1.0.24';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const nativeFetch = page.fetch.bind(page);
     const capture = { token: '' };
@@ -4557,18 +4557,23 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 .filter((value) => typeof value === 'string')
                 .join('\n');
             const size = details.match(/💾\s*(\d+(?:\.\d+)?)\s*(GB|MB|TB)\b/i);
-            const label = [entry.name, details.split('\n')[0], filename].join(' ');
+            const label = [entry.name, details, filename].join(' ').replace(/_/g, ' ');
             const resolution = /\b(?:2160p|4k|uhd)\b/i.test(label)
                 ? 2160
                 : /\b1080p\b/i.test(label)
                   ? 1080
                   : 0;
             const remux = /\b(?:bd)?remux\b/i.test(label);
-            if (!size || !resolution || (!remux && !/\b(?:blu[ ._-]?ray|b[dr]rip)\b/i.test(label))) continue;
+            const disc =
+                !remux &&
+                /原盘|\b(?:bdmv|(?:bd|br)[ .-]?(?:iso|disk|disc)|full[ .-]?(?:uhd[ .-]?)?blu[ .-]?ray)\b/i.test(
+                    label
+                );
+            const rank = disc ? 4 : remux ? 3 : resolution === 2160 ? 2 : resolution === 1080 ? 1 : 0;
+            if (!size || !rank) continue;
             const unit = size[2].toUpperCase();
             const bytes = Number(size[1]) * { MB: 1024 ** 2, GB: 1024 ** 3, TB: 1024 ** 4 }[unit];
             if (!Number.isFinite(bytes) || bytes <= 0) continue;
-            const rank = (resolution === 2160 ? 2 : 0) + Number(remux);
             if (best && (rank < best.rank || (rank === best.rank && bytes <= best.bytes))) continue;
             const params = new URLSearchParams({ dn: filename });
             for (const source of Array.isArray(entry.sources) ? entry.sources : []) {
@@ -4582,6 +4587,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 label: size[1] + ' ' + unit,
                 resolution,
                 remux,
+                disc,
                 rank,
                 magnet: 'magnet:?xt=urn:btih:' + hash.toLowerCase() + '&' + params,
             };
@@ -4762,7 +4768,10 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                     return display(message);
                 }
                 release = candidate;
-                const quality = candidate.resolution + 'p ' + (candidate.remux ? 'REMUX' : 'BluRay');
+                const source = candidate.disc ? '原盘标记' : candidate.remux ? 'REMUX' : '';
+                const quality = [candidate.resolution ? candidate.resolution + 'p' : '', source]
+                    .filter(Boolean)
+                    .join(' ');
                 display(candidate.label, movie.title + '\n' + quality + '\n' + candidate.filename, true);
                 log(
                     '选中候选 · ' +
