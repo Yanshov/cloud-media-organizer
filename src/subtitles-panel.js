@@ -219,17 +219,82 @@ function subtitleImportPreference(entry, language) {
         (entry.ext?.toLowerCase() === 'srt' ? 1 : 0)
     );
 }
-async function planSubtitleImport({ entries, language, confirmed, assignments }, rows, log, check) {
+/** Reads a single release episode number for use when the selected videos have no known season. */
+function subtitleImportReleaseNumber(name, path = '') {
+    const detail = subtitleEpisodeName(name, {});
+    return detail.sourceSeason == null &&
+        detail.episode > 0 &&
+        !detail.named.standalone &&
+        (detail.named.endEpisode == null || detail.named.endEpisode === detail.episode) &&
+        !/(?:^|[ ._\[(])\d{1,3}[ ._]*[-~][ ._]*(?:EP?)?\d{1,3}(?!\d)/i.test(detail.stem) &&
+        !path
+            .replace(/\\/g, '/')
+            .split('/')
+            .slice(0, -1)
+            .some((folder) => mediaSeasonNumber(folder) != null)
+        ? detail.episode
+        : null;
+}
+
+async function planSubtitleImport(
+    { entries, language, confirmed, assignments },
+    rows,
+    log,
+    check,
+    progress = () => {}
+) {
     const planned = [];
     const autoTargets = rows.filter(subtitleTargetHasEpisode);
+    const releaseVideos = new Map();
+    if (!autoTargets.length && rows.every((row) => row.parsed.tv && row.parsed.season == null)) {
+        for (const row of rows) {
+            const number = subtitleImportReleaseNumber(mediaStem(row.node.originalName || row.node.name));
+            if (!releaseVideos.has(number)) releaseVideos.set(number, []);
+            releaseVideos.get(number).push(row);
+        }
+        // Unnumbered videos might be the intended target of a numbered subtitle.
+        if (releaseVideos.has(null)) releaseVideos.clear();
+    }
     let inspected = 0;
-    for (const entry of entries) {
+    let lastPause = Date.now();
+    for (const [index, entry] of entries.entries()) {
+        if (Date.now() - lastPause >= 20) {
+            progress(index, entries.length);
+            await sleep(0);
+            lastPause = Date.now();
+        }
         check();
         if (entry.error) {
             planned.push({ ...entry, state: 'invalid', reason: entry.error });
             continue;
         }
         const target = assignments.get(entry);
+        if (
+            !target &&
+            releaseVideos.size &&
+            (!entry.archiveName || subtitlePackSeason([entry.archiveName]) == null)
+        ) {
+            const number = subtitleImportReleaseNumber(entry.name, entry.archiveEntry?.path);
+            const withNumber = releaseVideos.get(number);
+            if (withNumber?.every(subtitleCovered)) {
+                planned.push({
+                    ...entry,
+                    state: 'skip',
+                    inferredSkip: true,
+                    reason: '同发行集号的视频已有可用字幕',
+                });
+                continue;
+            }
+            if (withNumber?.length === 1) {
+                planned.push({
+                    ...entry,
+                    row: withNumber[0],
+                    state: 'unmatched',
+                    reason: '文件名集号相同，季号待确认，请核对后指定视频',
+                });
+                continue;
+            }
+        }
         const match = matchSubtitleImport(entry.name, autoTargets, entry.archiveName, {
                 manual: true,
                 target,
@@ -376,6 +441,7 @@ async function planSubtitleImport({ entries, language, confirmed, assignments },
                 entry.reason = '同一视频有多份字幕，请更换目标或仅选择其中一份';
             }
     }
+    progress(entries.length, entries.length);
     return planned;
 }
 /** Identifies writes that would collide in the same directory. */
@@ -868,6 +934,7 @@ function initSubtitles(flow) {
                 draft.assignments.clear();
                 draft.assigning = null;
                 draft.view = 'ready';
+                draft.page = 0;
                 reviewImport();
                 render();
             };
@@ -878,12 +945,13 @@ function initSubtitles(flow) {
         const label = { ready: '可' + action, unmatched: '待匹配', invalid: '检测失败', skip: '已跳过' };
         const byState = { ready: [], unmatched: [], invalid: [], skip: [] };
         let ignored = 0;
-        for (const entry of plan || []) {
+        for (const [index, entry] of (plan || []).entries()) {
             if (entry.ignored) ignored++;
-            else byState[entry.state].push(entry);
+            else byState[entry.state].push({ entry, index });
         }
         const count = byState.ready.length;
-        const confirm = addButton(actions, '确认' + action + ' ' + count + ' 项', 'import-confirm', () =>
+        const confirmLabel = draft.online ? '确认补齐 ' : '仅导入缺字幕项 · ';
+        const confirm = addButton(actions, confirmLabel + count + ' 项', 'import-confirm', () =>
             commitSubtitlePreview(draft, plan)
         );
         confirm.disabled = busy || !count;
@@ -910,6 +978,7 @@ function initSubtitles(flow) {
                     'import-view-' + state,
                     () => {
                         draft.view = state;
+                        draft.page = 0;
                         draft.assigning = null;
                         render();
                     }
@@ -919,9 +988,30 @@ function initSubtitles(flow) {
             }
             header.append(filters);
             const visible = byState[view] || [];
-            const range = subtitleEpisodeRangeSummary(
-                visible.filter((entry) => entry.row).map((entry) => entry.row)
-            );
+            const pageSize = 40;
+            const pageCount = Math.ceil(visible.length / pageSize);
+            const page = Math.min(draft.page || 0, Math.max(0, pageCount - 1));
+            if (pageCount > 1) {
+                const pagination = document.createElement('div');
+                pagination.className = 'subtitle-import-actions';
+                for (const [step, title] of [
+                    [-1, '上一页'],
+                    [1, '下一页'],
+                ]) {
+                    const button = addButton(pagination, title, 'import-page-' + step, () => {
+                        draft.page = page + step;
+                        draft.assigning = null;
+                        render();
+                        host.firstElementChild?.scrollIntoView({ block: 'start' });
+                    });
+                    button.disabled = busy || page + step < 0 || page + step >= pageCount;
+                }
+                const pageLabel = document.createElement('span');
+                pageLabel.textContent = '第 ' + (page + 1) + ' / ' + pageCount + ' 页';
+                pagination.append(pageLabel);
+                header.append(pagination);
+            }
+            const range = subtitleEpisodeRangeSummary(visible.map(({ entry }) => entry.row).filter(Boolean));
             if (range || ignored) {
                 const summary = document.createElement('p');
                 summary.className = 'subtitle-action-summary';
@@ -938,8 +1028,7 @@ function initSubtitles(flow) {
                           !row.writeBlocked &&
                           (row.parsed.endEpisode == null || row.parsed.endEpisode === row.parsed.episode)
                   );
-            for (const [index, entry] of plan.entries()) {
-                if (entry.ignored || entry.state !== view) continue;
+            for (const { entry, index } of visible.slice(page * pageSize, (page + 1) * pageSize)) {
                 const item = document.createElement('div');
                 item.className = 'subtitle-result';
                 box.append(item);
@@ -976,10 +1065,10 @@ function initSubtitles(flow) {
                     (entry.state === 'unmatched' && (videos.length || assigned)) ||
                     (entry.state === 'ready' && (canAssign || assigned)) ||
                     (entry.state === 'invalid' && entry.dependsOnVideo && (canAssign || assigned)) ||
-                    (entry.state === 'skip' && assigned)
+                    (entry.state === 'skip' && (assigned || (entry.inferredSkip && videos.length)))
                 ) {
                     let controls = item;
-                    if (entry.state === 'ready') {
+                    if (entry.state === 'ready' || entry.inferredSkip) {
                         const details = document.createElement('details');
                         const summary = document.createElement('summary');
                         summary.textContent = '调整配对';
@@ -1580,8 +1669,9 @@ function initSubtitles(flow) {
                     throw Object.assign(new Error('导入目标或检查范围已变化，请重新选择'), { stop: true });
             };
             status('正在按导入目标逐份检查字幕…');
+            meter(0, draft.entries.length);
             try {
-                const plan = await planSubtitleImport(draft, rows, diag, verify);
+                const plan = await planSubtitleImport(draft, rows, diag, verify, meter);
                 verify();
                 draft.plan = plan;
                 for (const entry of plan) {
@@ -1615,6 +1705,8 @@ function initSubtitles(flow) {
             } catch (error) {
                 status('导入检测结束 · ' + error.message);
                 diag('导入检测结束', error.message);
+            } finally {
+                meter(0, 0);
             }
         }, true);
     const picker = ui.get('subtitleImportFiles');
@@ -1674,7 +1766,7 @@ function initSubtitles(flow) {
                 for (const entry of entries)
                     if (entry.error) diag('导入读取失败', entry.label + ' · ' + entry.error);
                 results.closest('.tool-surface')?.scrollTo(0, 0);
-                status('请选择导入目标。待匹配的字幕可手动指定视频。');
+                status('请选择导入目标。已确认有可用字幕的视频会自动跳过。');
             } catch (error) {
                 status('导入检测结束 · ' + error.message);
                 diag('导入检测结束', error.message);

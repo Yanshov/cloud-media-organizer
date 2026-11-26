@@ -178,6 +178,64 @@ test('the verified Sakamoto release number maps to the special in all three path
     assert.equal(matcher.subtitleEpisodeIdentity(name, { ...special.parsed, tmdbId: '0' }).matched, false);
 });
 
+test('local import skips matched episodes with verified external or embedded subtitles', async () => {
+    const matcher = loadMatcher();
+    const rows = [1, 2, 3].map((episode) => {
+        const stem = 'Fixture.S01E0' + episode;
+        return {
+            node: { id: String(episode), name: stem + '.mkv', durationSeconds: 10 },
+            parsed: { tv: true, query: 'Fixture', season: 1, episode, workResolved: true },
+            complete: episode === 1,
+            embedded: { chinese: episode === 2 },
+        };
+    });
+    const entries = rows.map((row) => ({
+        name: row.node.name.replace('.mkv', '.zh-CN.srt'),
+        ext: 'srt',
+        bytes: new TextEncoder().encode('1\n00:00:01,000 --> 00:00:09,000\n画面上是中文字幕。\n'),
+    }));
+    const plan = await matcher.planSubtitleImport(
+        { entries, language: 'zh-cn', confirmed: new Set(), assignments: new Map() },
+        rows,
+        () => {},
+        () => {}
+    );
+    assert.deepEqual(
+        Array.from(plan, (entry) => [entry.row?.node.id, entry.state]),
+        [
+            ['1', 'skip'],
+            ['2', 'skip'],
+            ['3', 'ready'],
+        ]
+    );
+});
+
+test('a 224-episode pack with no verified season leaves only the missing release episode for review', async () => {
+    const matcher = loadMatcher();
+    const rows = Array.from({ length: 224 }, (_, index) => {
+        const episode = String(index + 1).padStart(3, '0');
+        return {
+            node: { name: '[DBD-Raws][游戏王 怪兽之决斗][' + episode + '][BDRip][1080P].mkv' },
+            parsed: { tv: true, query: '游戏王 怪兽之决斗', season: null },
+            complete: index !== 158,
+        };
+    });
+    const entries = rows.map((_, index) => ({
+        name: '游戏王DM ' + String(index + 1).padStart(3, '0') + '.ass',
+        archiveName: '游戏王DM.zip',
+        archiveEntry: { path: '游戏王DM/游戏王DM ' + String(index + 1).padStart(3, '0') + '.ass' },
+    }));
+    const plan = await matcher.planSubtitleImport(
+        { entries, language: 'zh-cn', confirmed: new Set(), assignments: new Map() },
+        rows,
+        () => {},
+        () => {}
+    );
+    assert.equal(plan.filter((entry) => entry.state === 'skip').length, 223);
+    assert.equal(plan[158].row, rows[158]);
+    assert.equal(plan[158].state, 'unmatched');
+});
+
 test('local import and online candidates prepare the same subtitle and reject invalid bodies', async () => {
     const matcher = loadMatcher();
     const row = {
