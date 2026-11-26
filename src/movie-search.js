@@ -9,15 +9,27 @@ async function findMovieForImport(client, input) {
         (movie) =>
             movie.media_type === 'movie' && (!year || movie.release_date?.startsWith(year[1] || year[2]))
     );
-    const exact = candidates.filter((movie) =>
-        [movie.title, movie.original_title, ...(movie.titleAliases || [])].some(
-            (alias) => titleKey(alias) === titleKey(title)
-        )
-    );
+    const queryKey = titleKey(title);
+    const names = (movie) => [movie.title, movie.original_title, ...(movie.titleAliases || [])];
+    const exact = candidates.filter((movie) => names(movie).some((alias) => titleKey(alias) === queryKey));
     if (exact.length === 1) return exact[0];
+    const prefixed = exact.length
+        ? exact
+        : candidates.filter((movie) =>
+              names(movie).some((alias) => {
+                  const normalized = String(alias || '')
+                      .normalize('NFKC')
+                      .trim();
+                  return normalized
+                      .split(/[:：]|\s+[-–—]\s+/u)
+                      .slice(0, -1)
+                      .some((prefix) => titleKey(prefix) === queryKey);
+              })
+          );
+    if (prefixed.length === 1) return prefixed[0];
     if (candidates.length === 1) return candidates[0];
     if (!candidates.length) throw new Error('TMDB 未找到电影，请检查片名和年份');
-    const examples = (exact.length ? exact : candidates)
+    const examples = (prefixed.length ? prefixed : candidates)
         .slice(0, 3)
         .map((movie) => [movie.title, movie.release_date?.slice(0, 4)].filter(Boolean).join(' '));
     throw new Error('请补充完整片名或年份 · ' + examples.join(' / '));

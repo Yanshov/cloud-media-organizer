@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      1.0.21
+// @version      1.0.22
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -187,7 +187,7 @@ SOFTWARE.
             (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1))
     )
         return;
-    const VERSION = '1.0.21';
+    const VERSION = '1.0.22';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const nativeFetch = page.fetch.bind(page);
     const capture = { token: '' };
@@ -4516,15 +4516,29 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             (movie) =>
                 movie.media_type === 'movie' && (!year || movie.release_date?.startsWith(year[1] || year[2]))
         );
+        const queryKey = titleKey(title);
+        const names = (movie) => [movie.title, movie.original_title, ...(movie.titleAliases || [])];
         const exact = candidates.filter((movie) =>
-            [movie.title, movie.original_title, ...(movie.titleAliases || [])].some(
-                (alias) => titleKey(alias) === titleKey(title)
-            )
+            names(movie).some((alias) => titleKey(alias) === queryKey)
         );
         if (exact.length === 1) return exact[0];
+        const prefixed = exact.length
+            ? exact
+            : candidates.filter((movie) =>
+                  names(movie).some((alias) => {
+                      const normalized = String(alias || '')
+                          .normalize('NFKC')
+                          .trim();
+                      return normalized
+                          .split(/[:：]|\s+[-–—]\s+/u)
+                          .slice(0, -1)
+                          .some((prefix) => titleKey(prefix) === queryKey);
+                  })
+              );
+        if (prefixed.length === 1) return prefixed[0];
         if (candidates.length === 1) return candidates[0];
         if (!candidates.length) throw new Error('TMDB 未找到电影，请检查片名和年份');
-        const examples = (exact.length ? exact : candidates)
+        const examples = (prefixed.length ? prefixed : candidates)
             .slice(0, 3)
             .map((movie) => [movie.title, movie.release_date?.slice(0, 4)].filter(Boolean).join(' '));
         throw new Error('请补充完整片名或年份 · ' + examples.join(' / '));

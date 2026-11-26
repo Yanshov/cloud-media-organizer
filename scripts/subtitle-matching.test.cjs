@@ -16,7 +16,7 @@ function loadMatcher(storage = new Map(), fetchRequest = fetch, binaryRequest) {
     return vm.runInNewContext(
         '(() => {\n' +
             body +
-            '\nreturn { subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, mediaOrganizerWriter, mediaSubtitleLinks, mediaFileHistory, inspectExistingSubtitles, subtitleCoverageState, subtitleCanSupplement, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, mediaCanonicalResolver };\n})()',
+            '\nreturn { subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, mediaOrganizerWriter, mediaSubtitleLinks, mediaFileHistory, inspectExistingSubtitles, subtitleCoverageState, subtitleCanSupplement, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, mediaCanonicalResolver, findMovieForImport };\n})()',
         {
             window: { fetch: fetchRequest },
             AbortController,
@@ -32,6 +32,45 @@ function loadMatcher(storage = new Map(), fetchRequest = fetch, binaryRequest) {
         }
     );
 }
+
+test('movie search accepts a unique numbered title before its subtitle and preserves ambiguous years', async () => {
+    const { findMovieForImport } = loadMatcher();
+    const movie = {
+        id: 299536,
+        media_type: 'movie',
+        title: '复仇者联盟3：无限战争',
+        release_date: '2018-04-25',
+    };
+    const sequel = { ...movie, id: 2, title: '复仇者联盟30：另一部电影' };
+    const client = { search: async () => [sequel, movie] };
+    assert.equal((await findMovieForImport(client, '复仇者联盟3')).id, movie.id);
+    assert.equal((await findMovieForImport(client, '复仇者联盟 ３')).id, movie.id);
+    const remake = { ...movie, id: 3, release_date: '2020-01-01' };
+    const repeated = { search: async () => [movie, remake] };
+    await assert.rejects(findMovieForImport(repeated, '复仇者联盟3'), /年份/);
+    assert.equal((await findMovieForImport(repeated, '复仇者联盟3 2018')).id, movie.id);
+    const exact = { ...movie, id: 4, title: '复仇者联盟3' };
+    assert.equal(
+        (await findMovieForImport({ search: async () => [movie, exact] }, exact.title)).id,
+        exact.id
+    );
+    await assert.rejects(findMovieForImport(client, '复仇者联盟'), /完整片名/);
+    const blade = { ...movie, title: 'Blade Runner 2049', id: 335984 };
+    assert.equal(
+        (
+            await findMovieForImport(
+                {
+                    search: async (query) => {
+                        assert.equal(query, blade.title);
+                        return [blade];
+                    },
+                },
+                blade.title
+            )
+        ).id,
+        blade.id
+    );
+});
 
 test('directory scans distinguish unavailable subtitles from checked subtitles with no matching language', async () => {
     const { inspectExistingSubtitles, subtitleCoverageState } = loadMatcher();
