@@ -4045,6 +4045,8 @@ async function inspectMkvSubtitleTracks(size, readRange, check = () => {}, repor
     }
     throw new Error('在读取限制内未找到 MKV 轨道表');
 }
+const embeddedSubtitleResults = new Map();
+
 function subtitleDrive(context, wait = sleep) {
     const { session, source } = context;
     const history = typeof mediaFileHistory === 'function' ? mediaFileHistory(session) : null;
@@ -4391,7 +4393,7 @@ function subtitleDrive(context, wait = sleep) {
         reconcile,
         assertReady,
         verified,
-        async inspectEmbedded(node, check = () => {}) {
+        async inspectEmbedded(node, check = () => {}, { force = false } = {}) {
             if (!/\.mkv$/i.test(node.name))
                 return {
                     chinese: false,
@@ -4399,8 +4401,23 @@ function subtitleDrive(context, wait = sleep) {
                     unsupported: true,
                     message: '当前格式尚未检测内嵌字幕，可继续查找或导入外置字幕',
                 };
+            const identity = verifiedIdentity(node);
+            const key = receiptKey && identity ? JSON.stringify([receiptKey, identity]) : '';
+            check();
+            if (force) embeddedSubtitleResults.delete(key);
             try {
-                return await inspectEmbeddedTracks(node, check);
+                const cached = key && embeddedSubtitleResults.get(key);
+                if (cached) {
+                    await assertReady();
+                    check();
+                    return { ...cached, message: '复用字幕轨检查 · ' + cached.message };
+                }
+                const result = await inspectEmbeddedTracks(node, check);
+                if (key) {
+                    embeddedSubtitleResults.set(key, result);
+                    evict(embeddedSubtitleResults, 2000);
+                }
+                return result;
             } catch (error) {
                 check();
                 if (error.stop || error.phase === 'drive-auth') throw error;

@@ -12,7 +12,7 @@ const body = modules
     .join('\n');
 
 /** Loads the userscript's matching functions with isolated settings. */
-function loadMatcher(storage = new Map(), fetchRequest = fetch) {
+function loadMatcher(storage = new Map(), fetchRequest = fetch, binaryRequest) {
     return vm.runInNewContext(
         '(() => {\n' +
             body +
@@ -22,10 +22,12 @@ function loadMatcher(storage = new Map(), fetchRequest = fetch) {
             AbortController,
             TextDecoder,
             TextEncoder,
+            URL,
             setTimeout,
             clearTimeout,
             GM_getValue: (key, fallback) => storage.get(key) ?? fallback,
             GM_setValue: (key, value) => storage.set(key, value),
+            GM_xmlhttpRequest: binaryRequest,
         }
     );
 }
@@ -77,6 +79,40 @@ test('account changes block requests and transient profile failures can be retri
         stop: true,
     });
     assert.equal(directoryReads, 1);
+});
+
+test('MKV checks reuse confirmed tracks for the same account and fingerprint and support a forced reread', async () => {
+    // Matroska header, Segment, and one English subtitle track.
+    const mkv = Buffer.from(
+        '1a45dfa38b4282886d6174726f736b6118538067911654ae6b8cae8a83811122b59c83656e67',
+        'hex'
+    );
+    let reads = 0;
+    const matcher = loadMatcher(
+        new Map(),
+        async () => Response.json({ code: 0, data: { signedURL: 'https://example.test/sample.mkv' } }),
+        ({ onload }) => {
+            reads++;
+            onload({
+                status: 206,
+                response: Uint8Array.from(mkv).buffer,
+                responseHeaders: `Content-Range: bytes 0-${mkv.length - 1}/${mkv.length}`,
+            });
+        }
+    );
+    const createDrive = (token) => matcher.subtitleDrive({ session: { token }, source: {} });
+    const node = { id: '42', name: 'Episode.mkv', size: mkv.length, md5: 'a'.repeat(32) };
+    const drive = createDrive('account-a');
+    const first = await drive.inspectEmbedded(node);
+    assert.equal(first.unconfirmed, undefined, first.message);
+    assert.equal(first.chinese, false);
+    assert.equal(first.tracks?.[0].language, 'eng');
+    assert.match((await createDrive('account-a').inspectEmbedded(node)).message, /复用/);
+    assert.equal(reads, 1);
+    await drive.inspectEmbedded(node, () => {}, { force: true });
+    await createDrive('account-b').inspectEmbedded(node);
+    await createDrive('account-a').inspectEmbedded({ ...node, md5: 'b'.repeat(32) });
+    assert.equal(reads, 4);
 });
 
 const special = {

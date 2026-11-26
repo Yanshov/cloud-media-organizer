@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      1.0.8
+// @version      1.0.9
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -186,7 +186,7 @@ SOFTWARE.
             (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1))
     )
         return;
-    const VERSION = '1.0.8';
+    const VERSION = '1.0.9';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const nativeFetch = page.fetch.bind(page);
     const capture = { token: '' };
@@ -5656,6 +5656,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             ui.get('mediaPreviewPanel').open = false;
             render();
             meter('读取选中内容');
+            let prefetch;
             try {
                 const context = await mediaContext();
                 session = context.session;
@@ -5723,6 +5724,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                     flow.log('作品识别', '缺少 TMDB 密钥，继续检查字幕');
                     return await flow.inspect(context, collected);
                 }
+                prefetch = flow.prefetchEmbedded(context);
                 mediaWorkCounts(rows);
                 const groups = /* @__PURE__ */ new Map();
                 await batchStage(
@@ -5856,13 +5858,14 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 if (collected.unmatched.length) collected.refreshSubtitleLinks();
                 meter('识别结束', matched, groups.size);
                 for (const sub of collected.unmatched) log('字幕未唯一关联，保留原状：' + sub.path);
-                return await flow.inspect(context, collected);
+                return await flow.inspect(context, collected, prefetch);
             } catch (error) {
                 stopMeter();
                 progress('识别失败：' + error.message);
                 log('识别中断：' + error.message);
                 flow.interrupt();
             } finally {
+                await prefetch?.finish();
                 render();
             }
         }
@@ -10391,6 +10394,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
         }
         throw new Error('在读取限制内未找到 MKV 轨道表');
     }
+    const embeddedSubtitleResults = /* @__PURE__ */ new Map();
     function subtitleDrive(context, wait = sleep) {
         const { session, source } = context;
         const history = typeof mediaFileHistory === 'function' ? mediaFileHistory(session) : null;
@@ -10737,7 +10741,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             reconcile,
             assertReady,
             verified,
-            async inspectEmbedded(node, check = () => {}) {
+            async inspectEmbedded(node, check = () => {}, { force = false } = {}) {
                 if (!/\.mkv$/i.test(node.name))
                     return {
                         chinese: false,
@@ -10745,8 +10749,23 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                         unsupported: true,
                         message: '当前格式尚未检测内嵌字幕，可继续查找或导入外置字幕',
                     };
+                const identity = verifiedIdentity(node);
+                const key = receiptKey && identity ? JSON.stringify([receiptKey, identity]) : '';
+                check();
+                if (force) embeddedSubtitleResults.delete(key);
                 try {
-                    return await inspectEmbeddedTracks(node, check);
+                    const cached = key && embeddedSubtitleResults.get(key);
+                    if (cached) {
+                        await assertReady();
+                        check();
+                        return { ...cached, message: '复用字幕轨检查 · ' + cached.message };
+                    }
+                    const result = await inspectEmbeddedTracks(node, check);
+                    if (key) {
+                        embeddedSubtitleResults.set(key, result);
+                        evict(embeddedSubtitleResults, 2e3);
+                    }
+                    return result;
                 } catch (error) {
                     check();
                     if (error.stop || error.phase === 'drive-auth') throw error;
@@ -13157,10 +13176,20 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                     );
             }
         };
-        const inspectEmbedded = async (row, check2, currentDrive = drive) => {
+        const inspectEmbedded = async (
+            row,
+            check2,
+            currentDrive = drive,
+            { pending, force = false } = {}
+        ) => {
             if (row.embedded) return;
             if (/\.mkv$/i.test(row.node.name) && row.complete) return;
-            const embedded = await currentDrive.inspectEmbedded?.(row.node, check2);
+            const early = pending && (await pending);
+            check2();
+            if (early?.error) throw early.error;
+            const embedded = early
+                ? early.result
+                : await currentDrive.inspectEmbedded?.(row.node, check2, { force });
             check2();
             row.embedded = embedded;
             if (row.embedded) diag('内嵌字幕', `${row.node.name} · ${row.embedded.message}`);
@@ -13170,7 +13199,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             }
         };
         const batchLog = (message) => diag('批量统计', message);
-        const checkDirectory = async (context, collected) => {
+        const checkDirectory = async (context, collected, prefetch) => {
             preparedCandidates.clear();
             const started = Date.now();
             const limit = 8;
@@ -13209,8 +13238,9 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             render();
             try {
                 verifyScan();
+                prefetch?.stopScheduling();
                 context.history || (context.history = mediaFileHistory(context.session));
-                const currentDrive = subtitleDrive(context);
+                const currentDrive = prefetch?.drive || subtitleDrive(context);
                 const names = context.selected
                     .slice(0, 3)
                     .map((item) => item.name)
@@ -13293,7 +13323,9 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                             diag('上传对账失败', node.name + ' · ' + error.message);
                         }
                         try {
-                            await inspectEmbedded(row, verify, currentDrive);
+                            await inspectEmbedded(row, verify, currentDrive, {
+                                pending: prefetch?.reads.get(row),
+                            });
                             if (subtitleCheckIncomplete(row))
                                 observe(row.embedded?.message || row.searchMessage);
                         } catch (error) {
@@ -13314,6 +13346,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                     limit,
                     '网盘目录、详情与正文请求沿用服务节流'
                 );
+                await currentDrive.assertReady();
                 verifyScan();
                 pendingDeletes.clear();
                 drive = currentDrive;
@@ -13484,7 +13517,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                                 review,
                                 observe,
                             });
-                            await inspectEmbedded(next, verify, currentDrive);
+                            await inspectEmbedded(next, verify, currentDrive, { force: true });
                             verify();
                             for (const sub of row.subtitles) {
                                 deleteSelection.delete(String(sub.id));
@@ -13941,6 +13974,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
         };
         ui.get('forgetSubtitleKey').onclick = () => {
             preparedCandidates.clear();
+            embeddedSubtitleResults.clear();
             const currentDrive =
                 drive ||
                 subtitleDrive({
@@ -13960,6 +13994,8 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             preparedCandidates.clear();
             const subtitleCount = service.clearCache();
             const mediaCount = clearMediaRequestCaches();
+            const embeddedCount = embeddedSubtitleResults.size;
+            embeddedSubtitleResults.clear();
             let verificationStatus = '未找到当前账号的字幕核验记录';
             try {
                 const session = { provider: '光鸭', token: capture.token };
@@ -13971,7 +14007,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                 verificationStatus = '当前账号核验记录未清理：' + error.message;
             }
             ui.get('cacheClearState').textContent =
-                `已清理运行期缓存 ${subtitleCount + mediaCount} 项（字幕 ${subtitleCount}，TMDB ${mediaCount}）；${verificationStatus}。`;
+                `已清理运行期缓存 ${subtitleCount + mediaCount + embeddedCount} 项（字幕 ${subtitleCount}，字幕轨 ${embeddedCount}，TMDB ${mediaCount}）；${verificationStatus}。`;
         };
         ui.get('loginSubtitles').onclick = () =>
             runTask(async () => {
@@ -14163,13 +14199,50 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             scan = { scope: '本次范围：/' + context.path + ' · 视频 ' + inventory.length };
             render();
         };
-        flow.inspect = async (context, collected) => {
+        flow.prefetchEmbedded = (context) => {
+            const drive2 = subtitleDrive(context);
+            const rows = inventory.filter((row) => !row.subtitles.length && /\.mkv$/i.test(row.node.name));
+            const reads = /* @__PURE__ */ new Map();
+            let next = 0,
+                scheduling = true,
+                stopped2 = false;
+            const verify = () => {
+                check();
+                if (stopped2) throw Object.assign(new Error('字幕轨预读已结束'), { stop: true });
+            };
+            const readTracks = async () => {
+                while (scheduling && next < rows.length) {
+                    const row = rows[next++];
+                    const read = drive2.inspectEmbedded(row.node, verify).then(
+                        (result) => ({ result }),
+                        (error) => ({ error })
+                    );
+                    reads.set(row, read);
+                    if ((await read).error) return;
+                }
+            };
+            const workers = Promise.all(rows.slice(0, 2).map(readTracks));
+            if (rows.length) diag('内嵌字幕', '识别作品期间提前检查无外置字幕的 MKV');
+            return {
+                drive: drive2,
+                reads,
+                stopScheduling() {
+                    scheduling = false;
+                },
+                async finish() {
+                    scheduling = false;
+                    stopped2 = true;
+                    await workers;
+                },
+            };
+        };
+        flow.inspect = async (context, collected, prefetch) => {
             flow.recognizing = false;
             for (const row of inventory) {
                 row.subtitles = [...(collected.linked.get(row.node.id) || [])];
                 updateIdentity(row);
             }
-            const confirmed = await checkDirectory(context, collected);
+            const confirmed = await checkDirectory(context, collected, prefetch);
             flow.registryReady = confirmed && inventory.length > 0;
             if (flow.registryReady) await flow.resolveSubtitleWorks?.(inventory, check);
             return confirmed;

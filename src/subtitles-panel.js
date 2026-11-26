@@ -2193,10 +2193,15 @@ function initSubtitles(flow) {
                 );
         }
     };
-    const inspectEmbedded = async (row, check, currentDrive = drive) => {
+    const inspectEmbedded = async (row, check, currentDrive = drive, { pending, force = false } = {}) => {
         if (row.embedded) return;
         if (/\.mkv$/i.test(row.node.name) && row.complete) return;
-        const embedded = await currentDrive.inspectEmbedded?.(row.node, check);
+        const early = pending && (await pending);
+        check();
+        if (early?.error) throw early.error;
+        const embedded = early
+            ? early.result
+            : await currentDrive.inspectEmbedded?.(row.node, check, { force });
         check();
         row.embedded = embedded;
         if (row.embedded) diag('内嵌字幕', `${row.node.name} · ${row.embedded.message}`);
@@ -2207,7 +2212,7 @@ function initSubtitles(flow) {
     };
     const batchLog = (message) => diag('批量统计', message);
     /** Checks subtitle coverage for the existing organizer selection. */
-    const checkDirectory = async (context, collected) => {
+    const checkDirectory = async (context, collected, prefetch) => {
         preparedCandidates.clear();
         const started = Date.now();
         const limit = 8;
@@ -2246,8 +2251,9 @@ function initSubtitles(flow) {
         render();
         try {
             verifyScan();
+            prefetch?.stopScheduling();
             context.history ||= mediaFileHistory(context.session);
-            const currentDrive = subtitleDrive(context);
+            const currentDrive = prefetch?.drive || subtitleDrive(context);
             const names = context.selected
                 .slice(0, 3)
                 .map((item) => item.name)
@@ -2330,7 +2336,9 @@ function initSubtitles(flow) {
                         diag('上传对账失败', node.name + ' · ' + error.message);
                     }
                     try {
-                        await inspectEmbedded(row, verify, currentDrive);
+                        await inspectEmbedded(row, verify, currentDrive, {
+                            pending: prefetch?.reads.get(row),
+                        });
                         if (subtitleCheckIncomplete(row)) observe(row.embedded?.message || row.searchMessage);
                     } catch (error) {
                         observe(error);
@@ -2350,6 +2358,7 @@ function initSubtitles(flow) {
                 limit,
                 '网盘目录、详情与正文请求沿用服务节流'
             );
+            await currentDrive.assertReady();
             verifyScan();
             pendingDeletes.clear();
             drive = currentDrive;
@@ -2513,7 +2522,7 @@ function initSubtitles(flow) {
                             review,
                             observe,
                         });
-                        await inspectEmbedded(next, verify, currentDrive);
+                        await inspectEmbedded(next, verify, currentDrive, { force: true });
                         verify();
                         for (const sub of row.subtitles) {
                             deleteSelection.delete(String(sub.id));
@@ -2954,6 +2963,7 @@ function initSubtitles(flow) {
     };
     ui.get('forgetSubtitleKey').onclick = () => {
         preparedCandidates.clear();
+        embeddedSubtitleResults.clear();
         const currentDrive =
             drive ||
             subtitleDrive({
@@ -2973,6 +2983,8 @@ function initSubtitles(flow) {
         preparedCandidates.clear();
         const subtitleCount = service.clearCache();
         const mediaCount = clearMediaRequestCaches();
+        const embeddedCount = embeddedSubtitleResults.size;
+        embeddedSubtitleResults.clear();
         let verificationStatus = '未找到当前账号的字幕核验记录';
         try {
             const session = { provider: '光鸭', token: capture.token };
@@ -2984,7 +2996,7 @@ function initSubtitles(flow) {
             verificationStatus = '当前账号核验记录未清理：' + error.message;
         }
         ui.get('cacheClearState').textContent =
-            `已清理运行期缓存 ${subtitleCount + mediaCount} 项（字幕 ${subtitleCount}，TMDB ${mediaCount}）；${verificationStatus}。`;
+            `已清理运行期缓存 ${subtitleCount + mediaCount + embeddedCount} 项（字幕 ${subtitleCount}，字幕轨 ${embeddedCount}，TMDB ${mediaCount}）；${verificationStatus}。`;
     };
     ui.get('loginSubtitles').onclick = () =>
         runTask(async () => {
@@ -3177,13 +3189,51 @@ function initSubtitles(flow) {
         scan = { scope: '本次范围：/' + context.path + ' · 视频 ' + inventory.length };
         render();
     };
-    flow.inspect = async (context, collected) => {
+    /** Starts MKV reads for videos without sidecar subtitles while TMDB identifies the selected works. */
+    flow.prefetchEmbedded = (context) => {
+        const drive = subtitleDrive(context);
+        const rows = inventory.filter((row) => !row.subtitles.length && /\.mkv$/i.test(row.node.name));
+        const reads = new Map();
+        let next = 0,
+            scheduling = true,
+            stopped = false;
+        const verify = () => {
+            check();
+            if (stopped) throw Object.assign(new Error('字幕轨预读已结束'), { stop: true });
+        };
+        const readTracks = async () => {
+            while (scheduling && next < rows.length) {
+                const row = rows[next++];
+                const read = drive.inspectEmbedded(row.node, verify).then(
+                    (result) => ({ result }),
+                    (error) => ({ error })
+                );
+                reads.set(row, read);
+                if ((await read).error) return;
+            }
+        };
+        const workers = Promise.all(rows.slice(0, 2).map(readTracks));
+        if (rows.length) diag('内嵌字幕', '识别作品期间提前检查无外置字幕的 MKV');
+        return {
+            drive,
+            reads,
+            stopScheduling() {
+                scheduling = false;
+            },
+            async finish() {
+                scheduling = false;
+                stopped = true;
+                await workers;
+            },
+        };
+    };
+    flow.inspect = async (context, collected, prefetch) => {
         flow.recognizing = false;
         for (const row of inventory) {
             row.subtitles = [...(collected.linked.get(row.node.id) || [])];
             updateIdentity(row);
         }
-        const confirmed = await checkDirectory(context, collected);
+        const confirmed = await checkDirectory(context, collected, prefetch);
         flow.registryReady = confirmed && inventory.length > 0;
         if (flow.registryReady) await flow.resolveSubtitleWorks?.(inventory, check);
         return confirmed;

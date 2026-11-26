@@ -1476,6 +1476,7 @@ function initMediaOrganizer(flow) {
         ui.get('mediaPreviewPanel').open = false;
         render();
         meter('读取选中内容');
+        let prefetch;
         try {
             const context = await mediaContext();
             session = context.session;
@@ -1543,6 +1544,7 @@ function initMediaOrganizer(flow) {
                 flow.log('作品识别', '缺少 TMDB 密钥，继续检查字幕');
                 return await flow.inspect(context, collected);
             }
+            prefetch = flow.prefetchEmbedded(context);
             mediaWorkCounts(rows);
             const groups = new Map();
             await batchStage(
@@ -1676,13 +1678,14 @@ function initMediaOrganizer(flow) {
             if (collected.unmatched.length) collected.refreshSubtitleLinks();
             meter('识别结束', matched, groups.size);
             for (const sub of collected.unmatched) log('字幕未唯一关联，保留原状：' + sub.path);
-            return await flow.inspect(context, collected);
+            return await flow.inspect(context, collected, prefetch);
         } catch (error) {
             stopMeter();
             progress('识别失败：' + error.message);
             log('识别中断：' + error.message);
             flow.interrupt();
         } finally {
+            await prefetch?.finish();
             render();
         }
     }
