@@ -2075,34 +2075,33 @@ function initMediaOrganizer(flow) {
                                     throw error;
                             }
                         };
-                        const batchSize = 8;
-                        const renameFiles = async (files, parent) => {
-                            for (let start = 0; start < files.length; start += batchSize) {
-                                const chunk = files.slice(start, start + batchSize);
-                                if (chunk.length > 1) {
-                                    progress('同目录批量改名：' + chunk.length + ' 项');
-                                    if (await writer.executeRenameBatch(chunk, parent, verify, report))
-                                        continue;
-                                }
-                                for (const item of chunk) await runOne(item);
+                        /** Submits a group of independent renames and reports submission separately from verification. */
+                        const renameFiles = async (files, parent, label) => {
+                            if (files.length > 1) {
+                                const update = (index, count) =>
+                                    progress(
+                                        index < count
+                                            ? `正在提交${label}改名 · ${index + 1}/${count}`
+                                            : `正在核对${label}改名结果 · 本批已提交 ${count} 项`
+                                    );
+                                if (await writer.executeRenameBatch(files, parent, verify, report, update))
+                                    return;
                             }
+                            for (const item of files) await runOne(item);
                         };
                         for (let index = 0; index < group.length;) {
                             const unit = group[index];
                             const parent = writer.renameBatchParent(unit);
                             let end = index + 1;
                             if (parent != null) {
-                                while (
-                                    end - index < batchSize &&
-                                    writer.renameBatchParent(group[end]) === parent
-                                )
-                                    end++;
+                                while (writer.renameBatchParent(group[end]) === parent) end++;
                             }
                             const wave = group.slice(index, end);
                             if (parent != null && wave.length > 1) {
                                 await renameFiles(
                                     wave.map(([video]) => video),
-                                    parent
+                                    parent,
+                                    '视频'
                                 );
                                 const subtitles = [];
                                 for (const [, ...linked] of wave)
@@ -2110,7 +2109,7 @@ function initMediaOrganizer(flow) {
                                         if (failedVideos.has(item.videoId)) await runOne(item);
                                         else subtitles.push(item);
                                     }
-                                await renameFiles(subtitles, parent);
+                                await renameFiles(subtitles, parent, '字幕');
                             } else {
                                 for (const item of unit) await runOne(item);
                             }
@@ -2120,7 +2119,7 @@ function initMediaOrganizer(flow) {
                     },
                     checkStopped,
                     8,
-                    '同目录改名每批最多 8 项，共享目录复核；视频确认后再处理关联字幕'
+                    '同目录连续提交并集中核对，视频确认后处理关联字幕'
                 );
             } catch (error) {
                 interrupted = true;

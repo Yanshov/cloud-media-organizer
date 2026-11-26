@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      1.0.18
+// @version      1.0.19
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -186,7 +186,7 @@ SOFTWARE.
             (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1))
     )
         return;
-    const VERSION = '1.0.18';
+    const VERSION = '1.0.19';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const nativeFetch = page.fetch.bind(page);
     const capture = { token: '' };
@@ -3301,14 +3301,15 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                     history.link({ node: video }, subtitle, subtitle.language, subtitle.suffix);
             }
         }
-        async function executeRenameBatch(items, parentId, verify, report) {
+        async function executeRenameBatch(items, parentId, verify, report, progress = () => {}) {
             verify();
+            const nameKey = (name) => name.normalize('NFKC').toLowerCase();
             const targets = items.map((item) => ({
                 item,
                 name: relativeParts(item.destination).at(-1),
             }));
             const keys = targets.flatMap(({ item, name }) => [
-                ...new Set([item.node.name, name].map((value) => value.normalize('NFKC').toLowerCase())),
+                .../* @__PURE__ */ new Set([nameKey(item.node.name), nameKey(name)]),
             ]);
             if (new Set(keys).size !== keys.length) return false;
             let nodes;
@@ -3323,12 +3324,19 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 return false;
             }
             const byId = new Map(nodes.map((node) => [node.id, node]));
+            const byName = /* @__PURE__ */ new Map();
+            for (const node of nodes) {
+                const key = nameKey(node.name);
+                if (byName.has(key)) byName.get(key).push(node);
+                else byName.set(key, [node]);
+            }
             const submitted = [];
             let stopped;
-            for (const target of targets) {
+            for (const [index, target] of targets.entries()) {
                 const { item, name } = target;
                 try {
                     verify();
+                    progress(index, targets.length);
                     const original = item.node;
                     const current = byId.get(original.id);
                     if (
@@ -3342,14 +3350,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                         report(item, null, await execute(item, verify));
                         continue;
                     }
-                    const nameKey = name.normalize('NFKC').toLowerCase();
-                    if (
-                        nodes.some(
-                            (node) =>
-                                node.id !== original.id &&
-                                node.name.normalize('NFKC').toLowerCase() === nameKey
-                        )
-                    )
+                    if (byName.get(nameKey(name))?.some((node) => node.id !== original.id))
                         throw new Error('目标已有同名项目，未覆盖');
                     rememberSubtitleLinks(item);
                     verify();
@@ -3365,6 +3366,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             }
             let pending = submitted;
             try {
+                if (pending.length) progress(pending.length, pending.length);
                 for (let attempt = 0; pending.length && attempt < 5; attempt++) {
                     if (attempt) await sleep(500);
                     const fresh = new Map(
@@ -6573,34 +6575,34 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                                         throw error;
                                 }
                             };
-                            const batchSize = 8;
-                            const renameFiles = async (files, parent) => {
-                                for (let start = 0; start < files.length; start += batchSize) {
-                                    const chunk = files.slice(start, start + batchSize);
-                                    if (chunk.length > 1) {
-                                        progress('同目录批量改名：' + chunk.length + ' 项');
-                                        if (await writer.executeRenameBatch(chunk, parent, verify, report))
-                                            continue;
-                                    }
-                                    for (const item of chunk) await runOne(item);
+                            const renameFiles = async (files, parent, label) => {
+                                if (files.length > 1) {
+                                    const update = (index, count) =>
+                                        progress(
+                                            index < count
+                                                ? `正在提交${label}改名 · ${index + 1}/${count}`
+                                                : `正在核对${label}改名结果 · 本批已提交 ${count} 项`
+                                        );
+                                    if (
+                                        await writer.executeRenameBatch(files, parent, verify, report, update)
+                                    )
+                                        return;
                                 }
+                                for (const item of files) await runOne(item);
                             };
                             for (let index = 0; index < group.length;) {
                                 const unit = group[index];
                                 const parent = writer.renameBatchParent(unit);
                                 let end = index + 1;
                                 if (parent != null) {
-                                    while (
-                                        end - index < batchSize &&
-                                        writer.renameBatchParent(group[end]) === parent
-                                    )
-                                        end++;
+                                    while (writer.renameBatchParent(group[end]) === parent) end++;
                                 }
                                 const wave = group.slice(index, end);
                                 if (parent != null && wave.length > 1) {
                                     await renameFiles(
                                         wave.map(([video]) => video),
-                                        parent
+                                        parent,
+                                        '视频'
                                     );
                                     const subtitles = [];
                                     for (const [, ...linked] of wave)
@@ -6608,7 +6610,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                                             if (failedVideos.has(item.videoId)) await runOne(item);
                                             else subtitles.push(item);
                                         }
-                                    await renameFiles(subtitles, parent);
+                                    await renameFiles(subtitles, parent, '字幕');
                                 } else {
                                     for (const item of unit) await runOne(item);
                                 }
@@ -6618,7 +6620,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                         },
                         checkStopped,
                         8,
-                        '同目录改名每批最多 8 项，共享目录复核；视频确认后再处理关联字幕'
+                        '同目录连续提交并集中核对，视频确认后处理关联字幕'
                     );
                 } catch (error) {
                     interrupted = true;

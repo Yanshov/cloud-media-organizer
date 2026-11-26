@@ -1567,14 +1567,15 @@ function mediaOrganizerWriter(session, source, readSubtitleLinks) {
         }
     }
     /** Writes independent names in order and verifies the resulting file IDs with one shared listing. */
-    async function executeRenameBatch(items, parentId, verify, report) {
+    async function executeRenameBatch(items, parentId, verify, report, progress = () => {}) {
         verify();
+        const nameKey = (name) => name.normalize('NFKC').toLowerCase();
         const targets = items.map((item) => ({
             item,
             name: relativeParts(item.destination).at(-1),
         }));
         const keys = targets.flatMap(({ item, name }) => [
-            ...new Set([item.node.name, name].map((value) => value.normalize('NFKC').toLowerCase())),
+            ...new Set([nameKey(item.node.name), nameKey(name)]),
         ]);
         if (new Set(keys).size !== keys.length) return false;
         let nodes;
@@ -1588,12 +1589,19 @@ function mediaOrganizerWriter(session, source, readSubtitleLinks) {
             return false;
         }
         const byId = new Map(nodes.map((node) => [node.id, node]));
+        const byName = new Map();
+        for (const node of nodes) {
+            const key = nameKey(node.name);
+            if (byName.has(key)) byName.get(key).push(node);
+            else byName.set(key, [node]);
+        }
         const submitted = [];
         let stopped;
-        for (const target of targets) {
+        for (const [index, target] of targets.entries()) {
             const { item, name } = target;
             try {
                 verify();
+                progress(index, targets.length);
                 const original = item.node;
                 const current = byId.get(original.id);
                 if (
@@ -1607,13 +1615,7 @@ function mediaOrganizerWriter(session, source, readSubtitleLinks) {
                     report(item, null, await execute(item, verify));
                     continue;
                 }
-                const nameKey = name.normalize('NFKC').toLowerCase();
-                if (
-                    nodes.some(
-                        (node) =>
-                            node.id !== original.id && node.name.normalize('NFKC').toLowerCase() === nameKey
-                    )
-                )
+                if (byName.get(nameKey(name))?.some((node) => node.id !== original.id))
                     throw new Error('目标已有同名项目，未覆盖');
                 rememberSubtitleLinks(item);
                 verify();
@@ -1629,6 +1631,7 @@ function mediaOrganizerWriter(session, source, readSubtitleLinks) {
         }
         let pending = submitted;
         try {
+            if (pending.length) progress(pending.length, pending.length);
             for (let attempt = 0; pending.length && attempt < 5; attempt++) {
                 if (attempt) await sleep(500);
                 const fresh = new Map(
