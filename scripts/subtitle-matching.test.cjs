@@ -16,7 +16,7 @@ function loadMatcher(storage = new Map(), fetchRequest = fetch, binaryRequest) {
     return vm.runInNewContext(
         '(() => {\n' +
             body +
-            '\nreturn { subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, mediaOrganizerWriter, mediaSubtitleLinks };\n})()',
+            '\nreturn { subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, mediaOrganizerWriter, mediaSubtitleLinks, inspectExistingSubtitles, subtitleCoverageState };\n})()',
         {
             window: { fetch: fetchRequest },
             AbortController,
@@ -32,6 +32,39 @@ function loadMatcher(storage = new Map(), fetchRequest = fetch, binaryRequest) {
         }
     );
 }
+
+test('directory scans distinguish unavailable subtitles from checked subtitles with no matching language', async () => {
+    const { inspectExistingSubtitles, subtitleCoverageState } = loadMatcher();
+    const scan = async (files, language) => {
+        const row = {
+            node: { name: 'Example.mkv', durationSeconds: 10 },
+            subtitles: Object.keys(files).map((name) => ({ name })),
+        };
+        const drive = { read: async ({ name }) => new TextEncoder().encode(files[name]) };
+        await inspectExistingSubtitles(row, drive, language);
+        return {
+            coverage: subtitleCoverageState(row),
+            unconfirmed: row.coverageUnconfirmed,
+            reason: row.searchMessage,
+        };
+    };
+    const cue = '1\n00:00:01,000 --> 00:00:09,000\n';
+    const unmarked = await scan({ 'Example.srt': cue + '这是对白' }, 'zh-cn');
+    assert.equal(unmarked.coverage, 'unconfirmed');
+    assert.match(unmarked.reason, /简繁标记未确认/);
+    const invalid = await scan({ 'Example.zh-CN.srt': '<html></html>' }, 'zh-cn');
+    assert.equal(invalid.coverage, 'unconfirmed');
+    assert.match(invalid.reason, /返回了 HTML 页面/);
+    assert.equal((await scan({ 'Example.idx': '' }, 'zh-cn')).coverage, 'unconfirmed');
+    assert.equal((await scan({ 'Example.en.srt': cue + 'English dialogue' }, 'zh-cn')).coverage, 'missing');
+    assert.equal((await scan({}, 'zh-cn')).coverage, 'missing');
+    const confirmed = await scan(
+        { 'Example.srt': cue + '这是对白', 'Example.zh-CN.srt': cue + '这是对白' },
+        'zh-cn'
+    );
+    assert.equal(confirmed.coverage, 'complete');
+    assert.equal(confirmed.unconfirmed, false);
+});
 
 test('directory subtitle links preserve ambiguous basenames and match season, episode, and resolution', () => {
     const { mediaSubtitleLinks } = loadMatcher();

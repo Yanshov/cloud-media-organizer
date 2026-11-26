@@ -2423,8 +2423,9 @@ function subtitleValidateContent(row, bytes, ext, language, log = () => {}) {
     const timing = subtitleCheckDuration(row, timeline, log);
     const dialogue = timeline.dialogue.join('\n');
     if (language !== 'en' && !/[\u3400-\u9fff]/.test(dialogue))
-        throw new Error('字幕正文未检测到中文，未上传');
-    if (language === 'en' && !/[a-z]{2}/i.test(dialogue)) throw new Error('字幕正文未检测到英文，未上传');
+        throw Object.assign(new Error('字幕正文未检测到中文，未上传'), { subtitleLanguageMismatch: true });
+    if (language === 'en' && !/[a-z]{2}/i.test(dialogue))
+        throw Object.assign(new Error('字幕正文未检测到英文，未上传'), { subtitleLanguageMismatch: true });
     return {
         text,
         encoding: description,
@@ -3698,8 +3699,13 @@ async function inspectExistingSubtitles(
     row.identityClues = [];
     row.coverageUnconfirmed = false;
     const rejected = [];
-    for (const sub of row.subtitles.filter((sub) => /\.(srt|ass|ssa|vtt)$/i.test(sub.name))) {
+    for (const sub of row.subtitles) {
         check();
+        if (!/\.(srt|ass|ssa|vtt)$/i.test(sub.name)) {
+            row.coverageUnconfirmed = true;
+            rejected.push(sub.name + '：当前格式无法核验正文');
+            continue;
+        }
         await drive.assertReady?.();
         if (force) drive.verified?.forget(sub);
         const cached = !force && drive.verified?.get(sub, language, row);
@@ -3715,6 +3721,7 @@ async function inspectExistingSubtitles(
             row.verification = cached.result;
             row.verifiedSubtitle = sub;
             row.complete = true;
+            row.coverageUnconfirmed = false;
             row.error = '';
             row.searchMessage =
                 '已核验记录复用：' + sub.name + ' · ' + subtitleVerificationMessage(cached.result);
@@ -3747,6 +3754,7 @@ async function inspectExistingSubtitles(
                 sub.language !== language &&
                 !subtitleLanguageMatch(sub.name, language)
             ) {
+                row.coverageUnconfirmed = true;
                 rejected.push(sub.name + '：正文含中文，但所选简繁标记未确认');
                 continue;
             }
@@ -3764,6 +3772,7 @@ async function inspectExistingSubtitles(
             row.verification = result;
             row.verifiedSubtitle = sub;
             row.complete = true;
+            row.coverageUnconfirmed = false;
             row.error = '';
             row.searchMessage = '已有字幕：' + sub.name + ' · ' + subtitleVerificationMessage(result);
             log('现有字幕确认', `${row.node.name} · ${sub.name} · ${subtitleVerificationMessage(result)}`);
@@ -3772,8 +3781,8 @@ async function inspectExistingSubtitles(
             check();
             if (error.stop) throw error;
             drive.verified?.forget(sub);
+            if (!error.subtitleLanguageMismatch) row.coverageUnconfirmed = true;
             if (error.timingUnconfirmed) {
-                row.coverageUnconfirmed = true;
                 if (
                     !review &&
                     error.identityClueAllowed &&
@@ -3796,8 +3805,9 @@ async function inspectExistingSubtitles(
                     } catch {}
                 }
             }
-            rejected.push(sub.name + '：' + error.message);
-            log('现有字幕无效', `${sub.name}：${error.message}`);
+            const reason = error.message.replace(/，未上传$/, '');
+            rejected.push(sub.name + '：' + reason);
+            log('现有字幕无效', `${sub.name}：${reason}`);
         }
     }
     row.error = '';

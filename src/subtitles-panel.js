@@ -841,8 +841,10 @@ function initSubtitles(flow) {
             blocker = '字幕检查未完成';
         else if (coverage === 'unconfirmed' && !ui.get('mediaAllowMissing').checked)
             blocker =
-                (row.embedded?.message || row.searchMessage || '字幕覆盖未确认') +
-                '；可查找或导入字幕，也可勾选“允许无字幕整理”';
+                ((row.coverageUnconfirmed && row.searchMessage) ||
+                    row.embedded?.message ||
+                    row.searchMessage ||
+                    '字幕覆盖未确认') + '；可查找或导入字幕，也可勾选“允许无字幕整理”';
         else if (coverage === 'missing' && !ui.get('mediaAllowMissing').checked)
             blocker = '缺少可用字幕；勾选“允许无字幕整理”后可执行';
         return {
@@ -1273,14 +1275,15 @@ function initSubtitles(flow) {
                 !pending &&
                 (row.error ||
                     (coverage !== 'complete' && subtitleCandidateNameIssue(row, row.selectedCandidate)) ||
-                    (embedded?.unconfirmed && embedded.message) ||
                     (row.coverageUnconfirmed && row.searchMessage) ||
+                    (embedded?.unconfirmed && embedded.message) ||
                     failedSource?.error ||
                     failedSource?.paused);
             if (reason && !embedded?.chinese) {
                 const detail = document.createElement('span');
                 detail.className = 'subtitle-detail';
                 const message = safeDiagnostic(reason).split(/\r?\n/, 1)[0];
+                detail.title = message;
                 detail.textContent = message.length > 64 ? message.slice(0, 61) + '…' : message;
                 text.append(detail);
             }

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      1.0.14
+// @version      1.0.15
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -186,7 +186,7 @@ SOFTWARE.
             (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1))
     )
         return;
-    const VERSION = '1.0.14';
+    const VERSION = '1.0.15';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const nativeFetch = page.fetch.bind(page);
     const capture = { token: '' };
@@ -9059,8 +9059,13 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
         const timing = subtitleCheckDuration(row, timeline, log);
         const dialogue = timeline.dialogue.join('\n');
         if (language !== 'en' && !/[\u3400-\u9fff]/.test(dialogue))
-            throw new Error('字幕正文未检测到中文，未上传');
-        if (language === 'en' && !/[a-z]{2}/i.test(dialogue)) throw new Error('字幕正文未检测到英文，未上传');
+            throw Object.assign(new Error('字幕正文未检测到中文，未上传'), {
+                subtitleLanguageMismatch: true,
+            });
+        if (language === 'en' && !/[a-z]{2}/i.test(dialogue))
+            throw Object.assign(new Error('字幕正文未检测到英文，未上传'), {
+                subtitleLanguageMismatch: true,
+            });
         return {
             text,
             encoding: description,
@@ -10348,8 +10353,13 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
         row.identityClues = [];
         row.coverageUnconfirmed = false;
         const rejected = [];
-        for (const sub of row.subtitles.filter((sub2) => /\.(srt|ass|ssa|vtt)$/i.test(sub2.name))) {
+        for (const sub of row.subtitles) {
             check();
+            if (!/\.(srt|ass|ssa|vtt)$/i.test(sub.name)) {
+                row.coverageUnconfirmed = true;
+                rejected.push(sub.name + '：当前格式无法核验正文');
+                continue;
+            }
             await drive.assertReady?.();
             if (force) drive.verified?.forget(sub);
             const cached = !force && drive.verified?.get(sub, language, row);
@@ -10365,6 +10375,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                 row.verification = cached.result;
                 row.verifiedSubtitle = sub;
                 row.complete = true;
+                row.coverageUnconfirmed = false;
                 row.error = '';
                 row.searchMessage =
                     '已核验记录复用：' + sub.name + ' · ' + subtitleVerificationMessage(cached.result);
@@ -10397,6 +10408,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                     sub.language !== language &&
                     !subtitleLanguageMatch(sub.name, language)
                 ) {
+                    row.coverageUnconfirmed = true;
                     rejected.push(sub.name + '：正文含中文，但所选简繁标记未确认');
                     continue;
                 }
@@ -10414,6 +10426,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                 row.verification = result;
                 row.verifiedSubtitle = sub;
                 row.complete = true;
+                row.coverageUnconfirmed = false;
                 row.error = '';
                 row.searchMessage = '已有字幕：' + sub.name + ' · ' + subtitleVerificationMessage(result);
                 log(
@@ -10425,8 +10438,8 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                 check();
                 if (error.stop) throw error;
                 drive.verified?.forget(sub);
+                if (!error.subtitleLanguageMismatch) row.coverageUnconfirmed = true;
                 if (error.timingUnconfirmed) {
-                    row.coverageUnconfirmed = true;
                     if (
                         !review &&
                         error.identityClueAllowed &&
@@ -10449,8 +10462,9 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                         } catch {}
                     }
                 }
-                rejected.push(sub.name + '：' + error.message);
-                log('现有字幕无效', `${sub.name}：${error.message}`);
+                const reason = error.message.replace(/，未上传$/, '');
+                rejected.push(sub.name + '：' + reason);
+                log('现有字幕无效', `${sub.name}：${reason}`);
             }
         }
         row.error = '';
@@ -12097,8 +12111,10 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                 blocker = '字幕检查未完成';
             else if (coverage === 'unconfirmed' && !ui.get('mediaAllowMissing').checked)
                 blocker =
-                    (row.embedded?.message || row.searchMessage || '字幕覆盖未确认') +
-                    '；可查找或导入字幕，也可勾选“允许无字幕整理”';
+                    ((row.coverageUnconfirmed && row.searchMessage) ||
+                        row.embedded?.message ||
+                        row.searchMessage ||
+                        '字幕覆盖未确认') + '；可查找或导入字幕，也可勾选“允许无字幕整理”';
             else if (coverage === 'missing' && !ui.get('mediaAllowMissing').checked)
                 blocker = '缺少可用字幕；勾选“允许无字幕整理”后可执行';
             return {
@@ -12538,14 +12554,15 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                     (row.error ||
                         (coverage2 !== 'complete' &&
                             subtitleCandidateNameIssue(row, row.selectedCandidate)) ||
-                        (embedded?.unconfirmed && embedded.message) ||
                         (row.coverageUnconfirmed && row.searchMessage) ||
+                        (embedded?.unconfirmed && embedded.message) ||
                         failedSource?.error ||
                         failedSource?.paused);
                 if (reason && !embedded?.chinese) {
                     const detail = document.createElement('span');
                     detail.className = 'subtitle-detail';
                     const message = safeDiagnostic(reason).split(/\r?\n/, 1)[0];
+                    detail.title = message;
                     detail.textContent = message.length > 64 ? message.slice(0, 61) + '…' : message;
                     text.append(detail);
                 }
