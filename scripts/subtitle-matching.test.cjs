@@ -16,7 +16,7 @@ function loadMatcher(storage = new Map(), fetchRequest = fetch, binaryRequest) {
     return vm.runInNewContext(
         '(() => {\n' +
             body +
-            '\nreturn { subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, mediaOrganizerWriter, mediaSubtitleLinks, inspectExistingSubtitles, subtitleCoverageState };\n})()',
+            '\nreturn { subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, mediaOrganizerWriter, mediaSubtitleLinks, mediaFileHistory, inspectExistingSubtitles, subtitleCoverageState };\n})()',
         {
             window: { fetch: fetchRequest },
             AbortController,
@@ -161,7 +161,7 @@ test('confirmed in-place video renames share one directory readback per batch', 
     );
     await writer.prepare(items);
     await writer.validate();
-    assert.ok(items.every((item) => writer.renameBatchParent(item) === '42'));
+    assert.ok(items.every((item) => writer.renameBatchParent([item]) === '42'));
     // A new conflicting file appears after the preview passes validation.
     files.push({ id: '9', name: 'New7.mkv' });
     const before = reads;
@@ -184,6 +184,69 @@ test('confirmed in-place video renames share one directory readback per batch', 
     }
     assert.match(outcomes.get('8').message, /目标已有同名项目/);
     assert.equal(files[7].name, 'Old7.mkv');
+});
+
+test('linked subtitles remain associated when episodes are renamed in the same directory', async () => {
+    const files = ['Old1.mkv', 'Old1.zh-CN.ass', 'Old2.mkv', 'Old2.zh-CN.ass'].map((name, index) => ({
+        id: String(index + 1),
+        parentId: '42',
+        name,
+        size: index + 10,
+    }));
+    const units = [0, 2].map((index) => {
+        const video = files[index];
+        const subtitle = files[index + 1];
+        return [
+            { node: { ...video }, videoId: video.id, destination: 'New' + video.id + '.mkv' },
+            {
+                node: { ...subtitle, suffix: '.zh-CN' },
+                videoId: video.id,
+                destination: 'New' + video.id + '.zh-CN.ass',
+            },
+        ];
+    });
+    const { mediaOrganizerWriter, mediaFileHistory, mediaSubtitleLinks } = loadMatcher(
+        new Map(),
+        async (url, { body }) => {
+            assert.ok(url.endsWith('/rename'));
+            const { fileId, newName } = JSON.parse(body);
+            files.find((file) => file.id === fileId).name = newName;
+            return Response.json({ code: 0 });
+        }
+    );
+    let reads = 0;
+    const session = { parent: '42', token: 'mock-token', getToken: async () => 'mock-token' };
+    const writer = mediaOrganizerWriter(session, {
+        children: async () => {
+            reads++;
+            return files.map((file) => ({ ...file }));
+        },
+    });
+    await writer.prepare(units.flat());
+    await writer.validate();
+    assert.ok(units.every((unit) => writer.renameBatchParent(unit) === '42'));
+    assert.equal(writer.renameBatchParent([units[0][1]]), undefined);
+    const before = reads;
+    for (const index of [0, 1])
+        assert.equal(
+            await writer.executeRenameBatch(
+                units.map((unit) => unit[index]),
+                '42',
+                () => {},
+                (_item, error) => assert.ifError(error)
+            ),
+            true
+        );
+    assert.equal(reads - before, 4);
+    assert.deepEqual(
+        files.map(({ name }) => name),
+        units.flat().map(({ destination }) => destination)
+    );
+    const history = mediaFileHistory(session);
+    assert.equal(history.get(files[1], '42').original, 'Old1.zh-CN.ass');
+    const links = mediaSubtitleLinks(files, '42', history);
+    assert.equal(links.linked.get('1')?.[0].id, '2');
+    assert.equal(links.linked.get('3')?.[0].id, '4');
 });
 
 test('in-place renames reuse the previous readback and still check existing names', async () => {

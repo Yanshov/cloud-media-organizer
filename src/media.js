@@ -1536,21 +1536,35 @@ function mediaOrganizerWriter(session, source, readSubtitleLinks) {
                 .map((folder) => '目录:' + folder.id),
         ];
     };
-    /** Returns the directory for a video-only rename that can share its validation and readback. */
-    function renameBatchParent(item) {
-        const { node, destination, videoId } = item;
-        const parent = validatedParents.get(destination);
+    /** Returns the shared directory when a video and all its changes are in-place renames. */
+    function renameBatchParent(unit) {
+        const video = unit?.[0];
+        if (!video || bindings.size || video.node.id !== video.videoId) return;
+        const parent = validatedParents.get(video.destination);
+        if (parent == null || videoAnchors.has(String(video.videoId))) return;
         if (
-            !bindings.size &&
-            node.id != null &&
-            node.id !== '' &&
-            node.id === videoId &&
-            !plannedSubtitles.has(String(videoId)) &&
-            parent === node.parentId &&
-            parent != null &&
-            node.name !== relativeParts(destination).at(-1)
+            unit.every(
+                ({ node, destination }) =>
+                    node.id != null &&
+                    node.id !== '' &&
+                    node.parentId === parent &&
+                    validatedParents.get(destination) === parent &&
+                    node.name !== relativeParts(destination).at(-1)
+            )
         )
             return parent;
+    }
+    /** Keeps subtitle associations valid when the video or a linked subtitle changes its name. */
+    function rememberSubtitleLinks(item, anchor) {
+        const original = item.node;
+        const subtitles = plannedSubtitles.get(String(item.videoId));
+        const video = original.id === item.videoId ? original : anchor?.node;
+        if (!history || !video || !subtitles) return;
+        const records = history.load();
+        for (const subtitle of video === original ? subtitles.values() : [original]) {
+            if (!history.get(subtitle, subtitle.parentId, records)?.videoId)
+                history.link({ node: video }, subtitle, subtitle.language, subtitle.suffix);
+        }
     }
     /** Writes independent names in order and verifies the resulting file IDs with one shared listing. */
     async function executeRenameBatch(items, parentId, verify, report) {
@@ -1601,6 +1615,8 @@ function mediaOrganizerWriter(session, source, readSubtitleLinks) {
                     )
                 )
                     throw new Error('目标已有同名项目，未覆盖');
+                rememberSubtitleLinks(item);
+                verify();
                 await post('/userres/v1/file/rename', { fileId: original.id, newName: name });
                 submitted.push(target);
             } catch (error) {
@@ -1694,15 +1710,7 @@ function mediaOrganizerWriter(session, source, readSubtitleLinks) {
         const anchor = videoAnchors.get(videoId);
         if (anchor)
             await targetScope(anchor.destination, (id) => source.children({ id }), verify, anchor.node);
-        const video = original.id === item.videoId ? original : anchor?.node;
-        if (history && video && plannedSubtitles.has(videoId)) {
-            const records = history.load();
-            const subtitles = video === original ? plannedSubtitles.get(videoId).values() : [original];
-            for (const subtitle of subtitles) {
-                if (!history.get(subtitle, subtitle.parentId, records)?.videoId)
-                    history.link({ node: video }, subtitle, subtitle.language, subtitle.suffix);
-            }
-        }
+        rememberSubtitleLinks(item, anchor);
         let parentId = original.parentId;
         verify();
         const targetId = anchor ? anchor.node.parentId : await ensure(destinationFolder, verify);

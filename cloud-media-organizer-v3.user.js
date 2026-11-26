@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      1.0.17
+// @version      1.0.18
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -186,7 +186,7 @@ SOFTWARE.
             (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1))
     )
         return;
-    const VERSION = '1.0.17';
+    const VERSION = '1.0.18';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const nativeFetch = page.fetch.bind(page);
     const capture = { token: '' };
@@ -3273,20 +3273,33 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                     .map((folder) => '目录:' + folder.id),
             ];
         };
-        function renameBatchParent(item) {
-            const { node, destination, videoId } = item;
-            const parent = validatedParents.get(destination);
+        function renameBatchParent(unit) {
+            const video = unit?.[0];
+            if (!video || bindings.size || video.node.id !== video.videoId) return;
+            const parent = validatedParents.get(video.destination);
+            if (parent == null || videoAnchors.has(String(video.videoId))) return;
             if (
-                !bindings.size &&
-                node.id != null &&
-                node.id !== '' &&
-                node.id === videoId &&
-                !plannedSubtitles.has(String(videoId)) &&
-                parent === node.parentId &&
-                parent != null &&
-                node.name !== relativeParts(destination).at(-1)
+                unit.every(
+                    ({ node, destination }) =>
+                        node.id != null &&
+                        node.id !== '' &&
+                        node.parentId === parent &&
+                        validatedParents.get(destination) === parent &&
+                        node.name !== relativeParts(destination).at(-1)
+                )
             )
                 return parent;
+        }
+        function rememberSubtitleLinks(item, anchor) {
+            const original = item.node;
+            const subtitles = plannedSubtitles.get(String(item.videoId));
+            const video = original.id === item.videoId ? original : anchor?.node;
+            if (!history || !video || !subtitles) return;
+            const records = history.load();
+            for (const subtitle of video === original ? subtitles.values() : [original]) {
+                if (!history.get(subtitle, subtitle.parentId, records)?.videoId)
+                    history.link({ node: video }, subtitle, subtitle.language, subtitle.suffix);
+            }
         }
         async function executeRenameBatch(items, parentId, verify, report) {
             verify();
@@ -3338,6 +3351,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                         )
                     )
                         throw new Error('目标已有同名项目，未覆盖');
+                    rememberSubtitleLinks(item);
+                    verify();
                     await post('/userres/v1/file/rename', { fileId: original.id, newName: name });
                     submitted.push(target);
                 } catch (error) {
@@ -3434,15 +3449,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             const anchor = videoAnchors.get(videoId);
             if (anchor)
                 await targetScope(anchor.destination, (id) => source.children({ id }), verify, anchor.node);
-            const video = original.id === item.videoId ? original : anchor?.node;
-            if (history && video && plannedSubtitles.has(videoId)) {
-                const records = history.load();
-                const subtitles = video === original ? plannedSubtitles.get(videoId).values() : [original];
-                for (const subtitle of subtitles) {
-                    if (!history.get(subtitle, subtitle.parentId, records)?.videoId)
-                        history.link({ node: video }, subtitle, subtitle.language, subtitle.suffix);
-                }
-            }
+            rememberSubtitleLinks(item, anchor);
             let parentId = original.parentId;
             verify();
             const targetId = anchor ? anchor.node.parentId : await ensure(destinationFolder, verify);
@@ -6566,36 +6573,52 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                                         throw error;
                                 }
                             };
-                            const parentFor = (unit) =>
-                                unit?.length === 1 ? writer.renameBatchParent(unit[0]) : void 0;
                             const batchSize = 8;
+                            const renameFiles = async (files, parent) => {
+                                for (let start = 0; start < files.length; start += batchSize) {
+                                    const chunk = files.slice(start, start + batchSize);
+                                    if (chunk.length > 1) {
+                                        progress('同目录批量改名：' + chunk.length + ' 项');
+                                        if (await writer.executeRenameBatch(chunk, parent, verify, report))
+                                            continue;
+                                    }
+                                    for (const item of chunk) await runOne(item);
+                                }
+                            };
                             for (let index = 0; index < group.length;) {
                                 const unit = group[index];
-                                const parent = parentFor(unit);
+                                const parent = writer.renameBatchParent(unit);
                                 let end = index + 1;
                                 if (parent != null) {
-                                    while (end - index < batchSize && parentFor(group[end]) === parent) end++;
+                                    while (
+                                        end - index < batchSize &&
+                                        writer.renameBatchParent(group[end]) === parent
+                                    )
+                                        end++;
                                 }
                                 const wave = group.slice(index, end);
-                                let batched = false;
-                                if (wave.length > 1) {
-                                    progress('同目录批量改名：' + wave.length + ' 项');
-                                    batched = await writer.executeRenameBatch(
-                                        wave.map(([item]) => item),
-                                        parent,
-                                        verify,
-                                        report
+                                if (parent != null && wave.length > 1) {
+                                    await renameFiles(
+                                        wave.map(([video]) => video),
+                                        parent
                                     );
+                                    const subtitles = [];
+                                    for (const [, ...linked] of wave)
+                                        for (const item of linked) {
+                                            if (failedVideos.has(item.videoId)) await runOne(item);
+                                            else subtitles.push(item);
+                                        }
+                                    await renameFiles(subtitles, parent);
+                                } else {
+                                    for (const item of unit) await runOne(item);
                                 }
-                                if (!batched)
-                                    for (const part of wave) for (const item of part) await runOne(item);
                                 index = end;
                             }
                             return outcome;
                         },
                         checkStopped,
                         8,
-                        '同目录独立改名每批最多 8 项，共享目录复核；关联字幕随视频处理'
+                        '同目录改名每批最多 8 项，共享目录复核；视频确认后再处理关联字幕'
                     );
                 } catch (error) {
                     interrupted = true;
