@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      1.0.11
+// @version      1.0.12
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -186,7 +186,7 @@ SOFTWARE.
             (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1))
     )
         return;
-    const VERSION = '1.0.11';
+    const VERSION = '1.0.12';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const nativeFetch = page.fetch.bind(page);
     const capture = { token: '' };
@@ -2829,10 +2829,24 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         }
     }
     function mediaOrganizerWriter(session, source, readSubtitleLinks) {
-        const post = mediaGuangyaPost(session, 0);
+        const request = mediaGuangyaPost(session, 0);
         const directories = /* @__PURE__ */ new Map([['', session.parent]]),
             bindings = /* @__PURE__ */ new Map(),
             scopeSnapshots = /* @__PURE__ */ new Map();
+        const renameReadbacks = /* @__PURE__ */ new Map();
+        let writeRevision = 0;
+        let pendingWrites = 0;
+        const post = async (endpoint, body) => {
+            if (endpoint === GUANGYA_API.task) return request(endpoint, body);
+            renameReadbacks.clear();
+            writeRevision++;
+            pendingWrites++;
+            try {
+                return await request(endpoint, body);
+            } finally {
+                pendingWrites--;
+            }
+        };
         const history = mediaFileHistory(session);
         const subtitleSnapshots = /* @__PURE__ */ new Map();
         const plannedSubtitles = /* @__PURE__ */ new Map();
@@ -2929,6 +2943,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             checkPlan = check;
             bindings.clear();
             scopeSnapshots.clear();
+            renameReadbacks.clear();
             targetSnapshots = [];
             const videos = items.filter((item) => item.node.id === item.videoId),
                 candidates = /* @__PURE__ */ new Map();
@@ -3218,7 +3233,14 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             if (original.id == null || original.id === '') throw new Error('原文件缺少文件 ID，保留原状');
             const needsDetail = (file) =>
                 (original.md5 && !file.md5) || (original.size != null && file.size == null);
-            const oldNodes = await source.children({ id: original.parentId });
+            const destinationFolder = parts.join('/');
+            const parentKey = String(original.parentId);
+            const readback = renameReadbacks.get(parentKey);
+            renameReadbacks.delete(parentKey);
+            const oldNodes =
+                readback?.destinationFolder === destinationFolder && Date.now() - readback.checkedAt < 750
+                    ? readback.nodes
+                    : await source.children({ id: original.parentId });
             verify();
             let current = oldNodes.find((node) => node.id === original.id);
             if (current && needsDetail(current)) current = await mediaFileMetadata(current, source);
@@ -3244,7 +3266,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             }
             let parentId = original.parentId;
             verify();
-            const targetId = anchor ? anchor.node.parentId : await ensure(parts.join('/'), verify);
+            const targetId = anchor ? anchor.node.parentId : await ensure(destinationFolder, verify);
             const destNodes = targetId === parentId ? oldNodes : await source.children({ id: targetId });
             verify();
             const occupied = (list, n) =>
@@ -3258,12 +3280,16 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             const confirm = async (expected) => {
                 for (let i = 0; i < 5; i++) {
                     if (i) await sleep(500);
-                    let found = (await source.children({ id: parentId })).find(
-                        (node) => node.id === original.id && node.name === expected
-                    );
+                    const revision = writeRevision;
+                    const canReuse = !move && pendingWrites === 0;
+                    const nodes = await source.children({ id: parentId });
+                    const checkedAt = Date.now();
+                    let found = nodes.find((node) => node.id === original.id && node.name === expected);
                     if (found && needsDetail(found)) found = await mediaFileMetadata(found, source);
                     if (found && !found.directory && matchesMetadata(original, found)) {
                         current = found;
+                        if (canReuse && revision === writeRevision && !pendingWrites)
+                            renameReadbacks.set(parentKey, { destinationFolder, checkedAt, nodes });
                         return;
                     }
                 }

@@ -16,7 +16,7 @@ function loadMatcher(storage = new Map(), fetchRequest = fetch, binaryRequest) {
     return vm.runInNewContext(
         '(() => {\n' +
             body +
-            '\nreturn { subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode };\n})()',
+            '\nreturn { subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, mediaOrganizerWriter };\n})()',
         {
             window: { fetch: fetchRequest },
             AbortController,
@@ -31,6 +31,41 @@ function loadMatcher(storage = new Map(), fetchRequest = fetch, binaryRequest) {
         }
     );
 }
+
+test('in-place renames reuse the previous readback and still check existing names', async () => {
+    const items = ['Old1.mkv', 'Old2.mkv', 'Old3.mkv'].map((name, index) => ({
+        node: { id: String(index + 1), parentId: '42', name, size: 10 },
+        destination: 'New' + (index + 1) + '.mkv',
+    }));
+    const files = [
+        ...items.map(({ node }) => ({ ...node })),
+        { id: '4', parentId: '42', name: 'New3.mkv', size: 11 },
+    ];
+    const renamed = [];
+    const matcher = loadMatcher(new Map(), async (url, { body }) => {
+        assert.ok(url.endsWith('/rename'));
+        const { fileId, newName } = JSON.parse(body);
+        files.find((file) => file.id === fileId).name = newName;
+        renamed.push(newName);
+        return Response.json({ code: 0 });
+    });
+    let reads = 0;
+    const writer = matcher.mediaOrganizerWriter(
+        { parent: '42', getToken: async () => 'mock-token' },
+        {
+            children: async ({ id }) => {
+                assert.equal(id, '42');
+                reads++;
+                return files.map((file) => ({ ...file }));
+            },
+        }
+    );
+    await writer.execute(items[0]);
+    await writer.execute(items[1]);
+    assert.equal(reads, 3);
+    await assert.rejects(writer.execute(items[2]), /目标已有同名项目/);
+    assert.deepEqual(renamed, ['New1.mkv', 'New2.mkv']);
+});
 
 test('a checked drive continues with a renewed token for the same verified account', async () => {
     const seen = [];

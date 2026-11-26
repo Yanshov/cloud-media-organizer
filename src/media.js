@@ -1088,10 +1088,25 @@ async function recycleMedia(item, session, source) {
 }
 /** Prepares organization plans, rechecks their scope, and performs confirmed writes. */
 function mediaOrganizerWriter(session, source, readSubtitleLinks) {
-    const post = mediaGuangyaPost(session, 0);
+    const request = mediaGuangyaPost(session, 0);
     const directories = new Map([['', session.parent]]),
         bindings = new Map(),
         scopeSnapshots = new Map();
+    const renameReadbacks = new Map();
+    let writeRevision = 0;
+    let pendingWrites = 0;
+    /** Expires directory readbacks when a write may change any listing. */
+    const post = async (endpoint, body) => {
+        if (endpoint === GUANGYA_API.task) return request(endpoint, body);
+        renameReadbacks.clear();
+        writeRevision++;
+        pendingWrites++;
+        try {
+            return await request(endpoint, body);
+        } finally {
+            pendingWrites--;
+        }
+    };
     const history = mediaFileHistory(session);
     const subtitleSnapshots = new Map();
     const plannedSubtitles = new Map();
@@ -1187,6 +1202,7 @@ function mediaOrganizerWriter(session, source, readSubtitleLinks) {
         checkPlan = check;
         bindings.clear();
         scopeSnapshots.clear();
+        renameReadbacks.clear();
         targetSnapshots = [];
         const videos = items.filter((item) => item.node.id === item.videoId),
             candidates = new Map();
@@ -1478,7 +1494,15 @@ function mediaOrganizerWriter(session, source, readSubtitleLinks) {
         if (original.id == null || original.id === '') throw new Error('原文件缺少文件 ID，保留原状');
         const needsDetail = (file) =>
             (original.md5 && !file.md5) || (original.size != null && file.size == null);
-        const oldNodes = await source.children({ id: original.parentId });
+        const destinationFolder = parts.join('/');
+        const parentKey = String(original.parentId);
+        const readback = renameReadbacks.get(parentKey);
+        renameReadbacks.delete(parentKey);
+        // The previous rename already checked this directory. Reuse that listing once.
+        const oldNodes =
+            readback?.destinationFolder === destinationFolder && Date.now() - readback.checkedAt < 750
+                ? readback.nodes
+                : await source.children({ id: original.parentId });
         verify();
         let current = oldNodes.find((node) => node.id === original.id);
         if (current && needsDetail(current)) current = await mediaFileMetadata(current, source);
@@ -1504,7 +1528,7 @@ function mediaOrganizerWriter(session, source, readSubtitleLinks) {
         }
         let parentId = original.parentId;
         verify();
-        const targetId = anchor ? anchor.node.parentId : await ensure(parts.join('/'), verify);
+        const targetId = anchor ? anchor.node.parentId : await ensure(destinationFolder, verify);
         const destNodes = targetId === parentId ? oldNodes : await source.children({ id: targetId });
         verify();
         const occupied = (list, n) =>
@@ -1518,12 +1542,16 @@ function mediaOrganizerWriter(session, source, readSubtitleLinks) {
         const confirm = async (expected) => {
             for (let i = 0; i < 5; i++) {
                 if (i) await sleep(500);
-                let found = (await source.children({ id: parentId })).find(
-                    (node) => node.id === original.id && node.name === expected
-                );
+                const revision = writeRevision;
+                const canReuse = !move && pendingWrites === 0;
+                const nodes = await source.children({ id: parentId });
+                const checkedAt = Date.now();
+                let found = nodes.find((node) => node.id === original.id && node.name === expected);
                 if (found && needsDetail(found)) found = await mediaFileMetadata(found, source);
                 if (found && !found.directory && matchesMetadata(original, found)) {
                     current = found;
+                    if (canReuse && revision === writeRevision && !pendingWrites)
+                        renameReadbacks.set(parentKey, { destinationFolder, checkedAt, nodes });
                     return;
                 }
             }
