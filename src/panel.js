@@ -399,7 +399,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 <button type="submit">搜索</button>
                 <output id="movieSearchSize" for="movieSearchQuery" role="status" aria-live="polite"></output>
                 <button id="movieImport" type="button" disabled>入库</button>
-                <button id="movieNext" type="button" title="重新搜索同一部电影，跳过已被拒绝的种子" disabled hidden>下一候选</button>
+                <button id="movieNext" type="button" title="重新搜索同一部电影，跳过已展示的种子" disabled>下一候选</button>
             </form>
             <div class="workspace-window-actions">
                 <button id="settingsWorkspace" type="button" aria-controls="workspaceSettings" aria-expanded="false">设置</button>

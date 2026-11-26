@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      1.0.25
+// @version      1.0.26
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -187,7 +187,7 @@ SOFTWARE.
             (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1))
     )
         return;
-    const VERSION = '1.0.25';
+    const VERSION = '1.0.26';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const nativeFetch = page.fetch.bind(page);
     const capture = { token: '' };
@@ -958,7 +958,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 <button type="submit">搜索</button>
                 <output id="movieSearchSize" for="movieSearchQuery" role="status" aria-live="polite"></output>
                 <button id="movieImport" type="button" disabled>入库</button>
-                <button id="movieNext" type="button" title="重新搜索同一部电影，跳过已被拒绝的种子" disabled hidden>下一候选</button>
+                <button id="movieNext" type="button" title="重新搜索同一部电影，跳过已展示的种子" disabled>下一候选</button>
             </form>
             <div class="workspace-window-actions">
                 <button id="settingsWorkspace" type="button" aria-controls="workspaceSettings" aria-expanded="false">设置</button>
@@ -4544,13 +4544,13 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             .map((movie) => [movie.title, movie.release_date?.slice(0, 4)].filter(Boolean).join(' '));
         throw new Error('请补充完整片名或年份 · ' + examples.join(' / '));
     }
-    function selectMovieRelease(streams, rejectedHashes = /* @__PURE__ */ new Set()) {
+    function selectMovieRelease(streams, excludedHashes = /* @__PURE__ */ new Set()) {
         let best;
         for (const entry of streams) {
             const hash = entry?.infoHash;
             const filename = entry?.behaviorHints?.filename;
             if (typeof hash !== 'string' || !/^[a-f0-9]{40}$/i.test(hash)) continue;
-            if (rejectedHashes.has(hash.toLowerCase())) continue;
+            if (excludedHashes.has(hash.toLowerCase())) continue;
             if (typeof filename !== 'string' || !/\.mkv$/i.test(filename) || mediaBonusName(filename))
                 continue;
             const details = [entry.title, entry.description]
@@ -4710,6 +4710,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         const searchButton = form.querySelector('button[type=submit]');
         const submitted = /* @__PURE__ */ new Map();
         const rejectedHashes = /* @__PURE__ */ new Set();
+        const seenHashes = /* @__PURE__ */ new Set();
         let release;
         let movie;
         let queryRevision = 0;
@@ -4722,10 +4723,10 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             release = void 0;
             movie = void 0;
             rejectedHashes.clear();
+            seenHashes.clear();
             display('');
             importButton.disabled = true;
             nextButton.disabled = true;
-            nextButton.hidden = true;
         };
         input.oninput = () => {
             queryRevision++;
@@ -4748,7 +4749,9 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             searchButton.disabled = true;
             display('搜索中…');
             log(
-                next ? '重新搜索下一候选 · 已排除 ' + rejectedHashes.size + ' 个种子' : '搜索电影 · ' + query
+                next
+                    ? '重新搜索下一候选 · 已排除 ' + seenHashes.size + ' 个已展示种子'
+                    : '搜索电影 · ' + query
             );
             try {
                 if (!next) {
@@ -4758,10 +4761,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                     if (revision !== queryRevision) return;
                     movie = { title: matched.title, imdbId: detail.imdb_id };
                 }
-                const candidate = selectMovieRelease(
-                    await searchTorrentioMovie(movie.imdbId),
-                    rejectedHashes
-                );
+                const candidate = selectMovieRelease(await searchTorrentioMovie(movie.imdbId), seenHashes);
                 if (revision !== queryRevision) return;
                 if (!candidate) {
                     const message = next ? '暂无其他符合规则的 MKV' : '无符合规则的 MKV';
@@ -4769,6 +4769,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                     return display(message);
                 }
                 release = candidate;
+                seenHashes.add(candidate.hash);
                 const source = candidate.disc ? '原盘标记' : candidate.remux ? 'REMUX' : '';
                 const quality = [candidate.resolution ? candidate.resolution + 'p' : '', source]
                     .filter(Boolean)
@@ -4793,7 +4794,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 }
             } finally {
                 searchButton.disabled = false;
-                nextButton.disabled = !!release || rejectedHashes.size === 0;
+                nextButton.disabled = seenHashes.size === 0;
             }
         };
         form.onsubmit = (event) => {
@@ -4837,7 +4838,6 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 log((error.uncertain ? '入库结果待确认 · ' : '入库失败 · ') + error.message);
                 if (error.resourceRejected) {
                     rejectedHashes.add(candidate.hash);
-                    nextButton.hidden = false;
                     log('可点击「下一候选」重新搜索，已排除当前种子');
                 }
                 if (error.uncertain) {
@@ -4848,7 +4848,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             } finally {
                 input.disabled = searchButton.disabled = false;
                 importButton.disabled = submitted.has(key) || rejectedHashes.has(candidate.hash);
-                nextButton.disabled = submitted.has(key) || !rejectedHashes.has(candidate.hash);
+                nextButton.disabled = seenHashes.size === 0;
             }
         };
     }

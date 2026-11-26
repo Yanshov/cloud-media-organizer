@@ -36,13 +36,13 @@ async function findMovieForImport(client, input) {
 }
 
 /** Excludes Dolby Vision and selects the largest MKV in the best disc, REMUX, 2160p or 1080p tier. */
-function selectMovieRelease(streams, rejectedHashes = new Set()) {
+function selectMovieRelease(streams, excludedHashes = new Set()) {
     let best;
     for (const entry of streams) {
         const hash = entry?.infoHash;
         const filename = entry?.behaviorHints?.filename;
         if (typeof hash !== 'string' || !/^[a-f0-9]{40}$/i.test(hash)) continue;
-        if (rejectedHashes.has(hash.toLowerCase())) continue;
+        if (excludedHashes.has(hash.toLowerCase())) continue;
         if (typeof filename !== 'string' || !/\.mkv$/i.test(filename) || mediaBonusName(filename)) continue;
         const details = [entry.title, entry.description]
             .filter((value) => typeof value === 'string')
@@ -199,6 +199,7 @@ function initMovieSearch(ui, log) {
     const searchButton = form.querySelector('button[type=submit]');
     const submitted = new Map();
     const rejectedHashes = new Set();
+    const seenHashes = new Set();
     let release;
     let movie;
     let queryRevision = 0;
@@ -211,10 +212,10 @@ function initMovieSearch(ui, log) {
         release = undefined;
         movie = undefined;
         rejectedHashes.clear();
+        seenHashes.clear();
         display('');
         importButton.disabled = true;
         nextButton.disabled = true;
-        nextButton.hidden = true;
     };
     input.oninput = () => {
         queryRevision++;
@@ -236,7 +237,7 @@ function initMovieSearch(ui, log) {
         }
         searchButton.disabled = true;
         display('搜索中…');
-        log(next ? '重新搜索下一候选 · 已排除 ' + rejectedHashes.size + ' 个种子' : '搜索电影 · ' + query);
+        log(next ? '重新搜索下一候选 · 已排除 ' + seenHashes.size + ' 个已展示种子' : '搜索电影 · ' + query);
         try {
             if (!next) {
                 const client = tmdbClient(credential);
@@ -245,7 +246,7 @@ function initMovieSearch(ui, log) {
                 if (revision !== queryRevision) return;
                 movie = { title: matched.title, imdbId: detail.imdb_id };
             }
-            const candidate = selectMovieRelease(await searchTorrentioMovie(movie.imdbId), rejectedHashes);
+            const candidate = selectMovieRelease(await searchTorrentioMovie(movie.imdbId), seenHashes);
             if (revision !== queryRevision) return;
             if (!candidate) {
                 const message = next ? '暂无其他符合规则的 MKV' : '无符合规则的 MKV';
@@ -253,6 +254,7 @@ function initMovieSearch(ui, log) {
                 return display(message);
             }
             release = candidate;
+            seenHashes.add(candidate.hash);
             const source = candidate.disc ? '原盘标记' : candidate.remux ? 'REMUX' : '';
             const quality = [candidate.resolution ? candidate.resolution + 'p' : '', source]
                 .filter(Boolean)
@@ -277,7 +279,7 @@ function initMovieSearch(ui, log) {
             }
         } finally {
             searchButton.disabled = false;
-            nextButton.disabled = !!release || rejectedHashes.size === 0;
+            nextButton.disabled = seenHashes.size === 0;
         }
     };
     form.onsubmit = (event) => {
@@ -321,7 +323,6 @@ function initMovieSearch(ui, log) {
             log((error.uncertain ? '入库结果待确认 · ' : '入库失败 · ') + error.message);
             if (error.resourceRejected) {
                 rejectedHashes.add(candidate.hash);
-                nextButton.hidden = false;
                 log('可点击「下一候选」重新搜索，已排除当前种子');
             }
             if (error.uncertain) {
@@ -332,7 +333,7 @@ function initMovieSearch(ui, log) {
         } finally {
             input.disabled = searchButton.disabled = false;
             importButton.disabled = submitted.has(key) || rejectedHashes.has(candidate.hash);
-            nextButton.disabled = submitted.has(key) || !rejectedHashes.has(candidate.hash);
+            nextButton.disabled = seenHashes.size === 0;
         }
     };
 }

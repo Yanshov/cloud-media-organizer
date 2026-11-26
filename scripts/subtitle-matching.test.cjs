@@ -155,8 +155,15 @@ test('movie selection filters Dolby Vision tags while allowing HDR and Dolby aud
     assert.equal(selectMovieRelease([regular], new Set([regular.infoHash])), undefined);
 });
 
-test('movie import logs outcomes and searches the next distinct candidate after code 353', async () => {
-    for (const outcome of ['resolve-rejected', 'create-rejected', 'submitted', 'uncertain', 'other-error']) {
+test('movie search advances manually before and after imports and logs service outcomes', async () => {
+    for (const outcome of [
+        'resolve-rejected',
+        'create-rejected',
+        'submitted',
+        'uncertain',
+        'other-error',
+        'manual-next',
+    ]) {
         const filename = 'Example.2018.2160p.BluRay.REMUX.mkv';
         const nextFilename = 'Example.2018.2160p.BluRay.REMUX.Other.mkv';
         const calls = [];
@@ -234,7 +241,7 @@ test('movie import logs outcomes and searches the next distinct candidate after 
             ['#movieSearchQuery', { value: 'Example' }],
             ['#movieSearchSize', { toggleAttribute() {} }],
             ['#movieImport', {}],
-            ['#movieNext', { disabled: true, hidden: true }],
+            ['#movieNext', { disabled: true, hidden: false }],
             ['button[type=submit]', {}],
         ]);
         const form = { querySelector: (selector) => controls.get(selector) };
@@ -245,6 +252,20 @@ test('movie import logs outcomes and searches the next distinct candidate after 
         const button = controls.get('#movieImport');
         const next = controls.get('#movieNext');
         assert.equal(button.disabled, false);
+        assert.equal(next.disabled, false);
+        assert.equal(next.hidden, false);
+        if (outcome === 'manual-next') {
+            const previousRequests = calls.length;
+            await next.onclick();
+            assert.equal(calls.length, previousRequests);
+            assert.equal(controls.get('#movieSearchSize').textContent, '70 GB');
+            await next.onclick();
+            assert.equal(controls.get('#movieSearchSize').textContent, '暂无其他符合规则的 MKV');
+            assert.equal(button.disabled, true);
+            assert.equal(next.disabled, false);
+            await form.onsubmit({ preventDefault() {} });
+            assert.equal(controls.get('#movieSearchSize').textContent, '80 GB');
+        }
         await button.onclick();
         const text = logs.join('\n');
         assert.match(text, /入库开始/);
@@ -270,14 +291,14 @@ test('movie import logs outcomes and searches the next distinct candidate after 
             assert.equal(controls.get('#movieSearchSize').textContent, '70 GB');
             assert.ok(controls.get('#movieSearchSize').title.includes(nextFilename));
             assert.equal(button.disabled, false);
-            assert.equal(next.disabled, true);
+            assert.equal(next.disabled, false);
             rejectResource = false;
             await button.onclick();
             assert.ok(logs.some((line) => line.includes('入库已提交 · 任务号 test-task')));
             assert.equal(button.disabled, true);
-            assert.equal(next.disabled, true);
+            assert.equal(next.disabled, false);
             controls.get('#movieSearchQuery').oninput();
-            assert.equal(next.hidden, true);
+            assert.equal(next.hidden, false);
             assert.equal(next.disabled, true);
         } else {
             assert.match(text, /确认正片.*文件编号 7/);
@@ -286,7 +307,23 @@ test('movie import logs outcomes and searches the next distinct candidate after 
             if (outcome === 'uncertain') assert.match(text, /入库结果待确认/);
             if (outcome === 'other-error') assert.match(text, /入库失败 · 创建云添加任务返回码 500/);
             assert.equal(button.disabled, outcome !== 'other-error');
-            assert.equal(next.disabled, true);
+            assert.equal(next.disabled, false);
+            const submittedCount = calls.filter((path) => path === '/cloudcollection/v1/create_task').length;
+            await next.onclick();
+            assert.equal(controls.get('#movieSearchSize').textContent, '70 GB');
+            assert.equal(button.disabled, false);
+            assert.equal(
+                calls.filter((path) => path === '/cloudcollection/v1/create_task').length,
+                submittedCount
+            );
+            if (outcome === 'submitted') {
+                await button.onclick();
+                assert.equal(
+                    calls.filter((path) => path === '/cloudcollection/v1/create_task').length,
+                    submittedCount + 1
+                );
+                assert.equal(next.disabled, false);
+            }
         }
     }
 });
