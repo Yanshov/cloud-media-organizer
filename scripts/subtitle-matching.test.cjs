@@ -61,6 +61,62 @@ test('directory subtitle links preserve ambiguous basenames and match season, ep
     );
 });
 
+test('confirmed in-place video renames share one directory readback per batch', async () => {
+    const files = Array.from({ length: 8 }, (_, index) => ({
+        id: String(index + 1),
+        parentId: '42',
+        name: 'Old' + index + '.mkv',
+        size: 10,
+    }));
+    const items = files.map((node, index) => ({
+        node: { ...node },
+        videoId: node.id,
+        destination: 'New' + index + '.mkv',
+    }));
+    const matcher = loadMatcher(new Map(), async (url, { body }) => {
+        assert.ok(url.endsWith('/rename'));
+        const { fileId, newName } = JSON.parse(body);
+        files.find((file) => file.id === fileId).name = newName;
+        return Response.json({ code: 0 });
+    });
+    let reads = 0;
+    const writer = matcher.mediaOrganizerWriter(
+        { parent: '42', getToken: async () => 'mock-token' },
+        {
+            children: async ({ id }) => {
+                assert.equal(id, '42');
+                reads++;
+                return files.map((file) => ({ ...file }));
+            },
+        }
+    );
+    await writer.prepare(items);
+    await writer.validate();
+    assert.ok(items.every((item) => writer.renameBatchParent(item) === '42'));
+    // A new conflicting file appears after the preview passes validation.
+    files.push({ id: '9', name: 'New7.mkv' });
+    const before = reads;
+    const outcomes = new Map();
+    const batched = await writer.executeRenameBatch(
+        items,
+        '42',
+        () => {},
+        (item, error) => {
+            assert.equal(outcomes.has(item.node.id), false);
+            outcomes.set(item.node.id, error || null);
+        }
+    );
+    assert.equal(batched, true);
+    assert.equal(reads - before, 2);
+    assert.equal(outcomes.size, 8);
+    for (const item of items.slice(0, -1)) {
+        assert.equal(outcomes.get(item.node.id), null);
+        assert.equal(item.node.name, item.destination);
+    }
+    assert.match(outcomes.get('8').message, /目标已有同名项目/);
+    assert.equal(files[7].name, 'Old7.mkv');
+});
+
 test('in-place renames reuse the previous readback and still check existing names', async () => {
     const items = ['Old1.mkv', 'Old2.mkv', 'Old3.mkv'].map((name, index) => ({
         node: { id: String(index + 1), parentId: '42', name, size: 10 },

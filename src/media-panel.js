@@ -2028,48 +2028,83 @@ function initMediaOrganizer(flow) {
                     log,
                     async (group, verify, _index, observe) => {
                         let outcome;
-                        for (const unit of group)
-                            for (const item of unit) {
-                                verify();
-                                progress(
-                                    `重命名 ${completed + failed + skipped + 1}/${items.length}：${item.node.name}`
-                                );
-                                if (failedVideos.has(item.videoId)) {
-                                    skipped++;
-                                    log('视频未完成，字幕保留：' + item.node.path);
-                                    meter('重命名文件', completed + failed + skipped, items.length);
-                                    continue;
-                                }
-                                try {
-                                    log(item.destination + '：' + (await writer.execute(item, verify)));
-                                    completed++;
-                                    const row = rowsById.get(item.videoId);
-                                    if (row && !organized.has(String(item.videoId))) {
-                                        organized.add(String(item.videoId));
+                        const report = (item, error, message) => {
+                            if (error) {
+                                observe(error);
+                                outcome = 'failed';
+                                failed++;
+                                uncertain.add(String(item.videoId));
+                                if (item.node.id === item.videoId) failedVideos.add(item.videoId);
+                                log(item.node.path + '：未完成；' + error.message);
+                            } else {
+                                log(item.destination + '：' + message);
+                                completed++;
+                                const row = rowsById.get(item.videoId);
+                                if (row && !organized.has(String(item.videoId))) {
+                                    organized.add(String(item.videoId));
+                                    try {
                                         mediaRecords.remember(row);
                                         mediaRecords.save();
+                                    } catch (error) {
+                                        log('保存整理记录失败：' + error.message);
                                     }
-                                } catch (error) {
-                                    observe(error);
-                                    outcome = 'failed';
-                                    failed++;
-                                    uncertain.add(String(item.videoId));
-                                    if (item.node.id === item.videoId) failedVideos.add(item.videoId);
-                                    log(item.node.path + '：未完成；' + error.message);
-                                    if (
-                                        error.stop ||
-                                        error.phase === 'drive-auth' ||
-                                        [401, 403].includes(error.status)
-                                    )
-                                        throw error;
                                 }
-                                meter('重命名文件', completed + failed + skipped, items.length);
                             }
+                            meter('重命名文件', completed + failed + skipped, items.length);
+                        };
+                        const runOne = async (item) => {
+                            verify();
+                            progress(
+                                `重命名 ${completed + failed + skipped + 1}/${items.length}：${item.node.name}`
+                            );
+                            if (failedVideos.has(item.videoId)) {
+                                skipped++;
+                                log('视频未完成，字幕保留：' + item.node.path);
+                                meter('重命名文件', completed + failed + skipped, items.length);
+                                return;
+                            }
+                            try {
+                                report(item, null, await writer.execute(item, verify));
+                            } catch (error) {
+                                report(item, error);
+                                if (
+                                    error.stop ||
+                                    error.phase === 'drive-auth' ||
+                                    [401, 403].includes(error.status)
+                                )
+                                    throw error;
+                            }
+                        };
+                        const parentFor = (unit) =>
+                            unit?.length === 1 ? writer.renameBatchParent(unit[0]) : undefined;
+                        const batchSize = 8;
+                        for (let index = 0; index < group.length;) {
+                            const unit = group[index];
+                            const parent = parentFor(unit);
+                            let end = index + 1;
+                            if (parent != null) {
+                                while (end - index < batchSize && parentFor(group[end]) === parent) end++;
+                            }
+                            const wave = group.slice(index, end);
+                            let batched = false;
+                            if (wave.length > 1) {
+                                progress('同目录批量改名：' + wave.length + ' 项');
+                                batched = await writer.executeRenameBatch(
+                                    wave.map(([item]) => item),
+                                    parent,
+                                    verify,
+                                    report
+                                );
+                            }
+                            if (!batched)
+                                for (const part of wave) for (const item of part) await runOne(item);
+                            index = end;
+                        }
                         return outcome;
                     },
                     checkStopped,
                     8,
-                    '同组先视频后字幕，同一源目录与目标目录依次执行'
+                    '同目录独立改名每批最多 8 项，共享目录复核；关联字幕随视频处理'
                 );
             } catch (error) {
                 interrupted = true;

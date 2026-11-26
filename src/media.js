@@ -763,50 +763,13 @@ function mediaEpisodeSubtitle(name) {
     }
     return { parsed, suffix: languageSuffix ?? '', resolution: mediaResolution(name) };
 }
-/** Links subtitles by saved association, matching basename, or episode metadata. */
 function mediaSubtitleLinks(siblings, parentId, history) {
     const videos = siblings.filter((node) => !node.directory && MEDIA_VIDEO.test(node.name));
     const linked = new Map(),
         unmatched = [],
         records = history?.load();
     const videosById = new Map(videos.map((video) => [String(video.id), video]));
-    const videosByStem = new Map();
-    const variableLengthStems = [];
-    for (const video of videos) {
-        const stem = mediaStem(video.name);
-        const key = stem.toLowerCase();
-        if (!videosByStem.has(key)) videosByStem.set(key, []);
-        videosByStem.get(key).push(video);
-        if (key.length !== stem.length) variableLengthStems.push(video);
-    }
-    const nameMatches = (name) => {
-        const stem = mediaStem(name);
-        const key = stem.toLowerCase();
-        // The suffix matcher slices the original stem. Keep that behavior when lowercasing changes its length.
-        if (key.length !== stem.length)
-            return videos.filter((video) => mediaSubtitleSuffix(video.name, name) !== null);
-        const candidates = new Set(videosByStem.get(key));
-        for (const separator of stem.matchAll(/[. _&+-]/g)) {
-            for (const video of videosByStem.get(key.slice(0, separator.index)) || []) candidates.add(video);
-        }
-        for (const video of variableLengthStems) candidates.add(video);
-        return [...candidates].filter((video) => mediaSubtitleSuffix(video.name, name) !== null);
-    };
-    const episodeKey = ({ season, episode, endEpisode }) => JSON.stringify([season, episode, endEpisode]);
-    let videosByEpisode;
-    const episodeMatches = (subtitle) => {
-        if (!videosByEpisode) {
-            videosByEpisode = new Map();
-            for (const video of videos) {
-                const parsed = parseMediaName(video.name);
-                if (parsed.standalone) continue;
-                const key = episodeKey(parsed);
-                if (!videosByEpisode.has(key)) videosByEpisode.set(key, []);
-                videosByEpisode.get(key).push({ video, parsed });
-            }
-        }
-        return videosByEpisode.get(episodeKey(subtitle)) || [];
-    };
+    const episodeVideos = new Map();
     for (const sub of siblings.filter((node) => !node.directory && MEDIA_SUB.test(node.name))) {
         const subParent = parentId ?? sub.parentId;
         const saved = history?.get(sub, subParent, records);
@@ -815,32 +778,36 @@ function mediaSubtitleLinks(siblings, parentId, history) {
             ? history.associated(saved, intended, parentId ?? intended?.parentId)
                 ? [intended]
                 : []
-            : nameMatches(sub.name);
+            : videos.filter((video) => mediaSubtitleSuffix(video.name, sub.name) !== null);
         const episode = !saved?.videoId && !candidates.length ? mediaEpisodeSubtitle(sub.name) : null;
         if (episode) {
             const subtitle = episode.parsed;
             const title = titleKey(subtitle.query);
             if (title)
-                for (const match of episodeMatches(subtitle)) {
-                    const { video, parsed } = match;
-                    if (!match.titles) {
+                for (const video of videos) {
+                    if (!episodeVideos.has(video)) {
+                        const parsed = parseMediaName(video.name);
                         const videoParent = parentId ?? video.parentId;
                         const original = history?.get(video, videoParent, records)?.original;
                         const record = mediaRecords.get({ ...video, parentId: videoParent });
-                        match.resolution = mediaResolution(video.name);
-                        match.titles = new Set(
-                            [
-                                parsed.query,
-                                record?.query,
-                                ...(record?.aliases || []),
-                                original && parseMediaName(original).query,
-                            ]
-                                .filter(Boolean)
-                                .map(titleKey)
-                        );
+                        const titles = [
+                            parsed.query,
+                            record?.query,
+                            ...(record?.aliases || []),
+                            original && parseMediaName(original).query,
+                        ];
+                        episodeVideos.set(video, {
+                            parsed,
+                            resolution: mediaResolution(video.name),
+                            titles: new Set(titles.filter(Boolean).map(titleKey)),
+                        });
                     }
-                    const { resolution, titles } = match;
+                    const { parsed, resolution, titles } = episodeVideos.get(video);
                     if (
+                        !parsed.standalone &&
+                        parsed.season === subtitle.season &&
+                        parsed.episode === subtitle.episode &&
+                        parsed.endEpisode === subtitle.endEpisode &&
                         (!episode.resolution || !resolution || episode.resolution === resolution) &&
                         (!parsed.year || !subtitle.year || parsed.year === subtitle.year) &&
                         titles.has(title)
@@ -1145,17 +1112,21 @@ function mediaOrganizerWriter(session, source, readSubtitleLinks) {
     const plannedSubtitles = new Map();
     const videoAnchors = new Map();
     const emptiedSeasonSources = new Map();
+    const validatedParents = new Map();
     let targetSnapshots = [];
     let checkPlan = () => {};
     const matchesMetadata = (expected, file) =>
         (expected.size == null || file.size == null || file.size === expected.size) &&
         (!expected.md5 || !file.md5 || file.md5.toLowerCase() === expected.md5.toLowerCase());
-    const targetScope = async (destination, children, check, expected) => {
+    const targetScope = async (destination, children, check, expected, resolvedParent) => {
         let parent = session.parent;
+        let exactFolders = true;
         const found = [];
         const parts = relativeParts(destination);
         for (const [index, part] of parts.entries()) {
             check();
+            const leaf = index === parts.length - 1;
+            if (leaf && exactFolders) resolvedParent?.(parent);
             const matches = (await children(parent)).filter(
                 (node) => node.name.normalize('NFKC').toLowerCase() === part.normalize('NFKC').toLowerCase()
             );
@@ -1179,6 +1150,7 @@ function mediaOrganizerWriter(session, source, readSubtitleLinks) {
                     throw new Error('已就位的文件发生变化，请重新生成预览：' + destination);
             }
             if (matches.length !== 1 || !matches[0].directory) break;
+            exactFolders &&= matches[0].name === part;
             parent = matches[0].id;
         }
         return JSON.stringify(found);
@@ -1381,6 +1353,7 @@ function mediaOrganizerWriter(session, source, readSubtitleLinks) {
         }));
     }
     async function validate(log) {
+        validatedParents.clear();
         const children = cachedDriveChildren(source, new Map(), checkPlan);
         const links = linksByDirectory(children);
         if (targetSnapshots.length)
@@ -1389,7 +1362,10 @@ function mediaOrganizerWriter(session, source, readSubtitleLinks) {
                 '执行前复核目标（文件）',
                 log,
                 async ([destination, expected], verify) => {
-                    if ((await targetScope(destination, children, verify)) !== expected)
+                    const snapshot = await targetScope(destination, children, verify, undefined, (id) => {
+                        validatedParents.set(destination, id);
+                    });
+                    if (snapshot !== expected)
                         throw new Error('整理目标已变化，请重新生成预览：' + destination);
                 },
                 checkPlan
@@ -1511,7 +1487,9 @@ function mediaOrganizerWriter(session, source, readSubtitleLinks) {
         const { node, destination } = item,
             name = relativeParts(destination).at(-1).toLowerCase();
         const bound = new Set([...bindings.values()].map((folder) => String(folder.id)));
+        const destinationParent = validatedParents.get(destination);
         return [
+            ...(destinationParent == null ? [] : ['source-parent:' + String(destinationParent)]),
             '源:' + node.parentId + ':' + node.name.toLowerCase(),
             '源:' + node.parentId + ':' + name,
             ...(node.ancestors || [])
@@ -1519,6 +1497,133 @@ function mediaOrganizerWriter(session, source, readSubtitleLinks) {
                 .map((folder) => '目录:' + folder.id),
         ];
     };
+    /** Returns the directory for a video-only rename that can share its validation and readback. */
+    function renameBatchParent(item) {
+        const { node, destination, videoId } = item;
+        const parent = validatedParents.get(destination);
+        if (
+            !bindings.size &&
+            node.id != null &&
+            node.id !== '' &&
+            node.id === videoId &&
+            !plannedSubtitles.has(String(videoId)) &&
+            parent === node.parentId &&
+            parent != null &&
+            node.name !== relativeParts(destination).at(-1)
+        )
+            return parent;
+    }
+    /** Writes independent names in order and verifies the resulting file IDs with one shared listing. */
+    async function executeRenameBatch(items, parentId, verify, report) {
+        verify();
+        const targets = items.map((item) => ({
+            item,
+            name: relativeParts(item.destination).at(-1),
+        }));
+        const keys = targets.flatMap(({ item, name }) => [
+            ...new Set([item.node.name, name].map((value) => value.normalize('NFKC').toLowerCase())),
+        ]);
+        if (new Set(keys).size !== keys.length) return false;
+        let nodes;
+        try {
+            const path = relativeParts(items[0].destination).slice(0, -1).join('/');
+            if ((await ensure(path, verify)) !== parentId) return false;
+            nodes = await source.children({ id: parentId });
+        } catch (error) {
+            verify();
+            if (error.stop || error.phase === 'drive-auth' || [401, 403].includes(error.status)) throw error;
+            return false;
+        }
+        const byId = new Map(nodes.map((node) => [node.id, node]));
+        const submitted = [];
+        let stopped;
+        for (const target of targets) {
+            const { item, name } = target;
+            try {
+                verify();
+                const original = item.node;
+                const current = byId.get(original.id);
+                if (
+                    !current ||
+                    current.directory ||
+                    current.name !== original.name ||
+                    !matchesMetadata(original, current)
+                )
+                    throw new Error('预览后原文件发生变化，请重新识别');
+                if ((original.md5 && !current.md5) || (original.size != null && current.size == null)) {
+                    report(item, null, await execute(item, verify));
+                    continue;
+                }
+                const nameKey = name.normalize('NFKC').toLowerCase();
+                if (
+                    nodes.some(
+                        (node) =>
+                            node.id !== original.id && node.name.normalize('NFKC').toLowerCase() === nameKey
+                    )
+                )
+                    throw new Error('目标已有同名项目，未覆盖');
+                await post('/userres/v1/file/rename', { fileId: original.id, newName: name });
+                submitted.push(target);
+            } catch (error) {
+                report(item, error);
+                if (error.stop || error.phase === 'drive-auth' || [401, 403].includes(error.status)) {
+                    stopped = error;
+                    break;
+                }
+            }
+        }
+        let pending = submitted;
+        try {
+            for (let attempt = 0; pending.length && attempt < 5; attempt++) {
+                if (attempt) await sleep(500);
+                const fresh = new Map(
+                    (await source.children({ id: parentId })).map((node) => [node.id, node])
+                );
+                const remaining = [];
+                for (const target of pending) {
+                    const { item, name } = target;
+                    const original = item.node;
+                    let found = fresh.get(original.id);
+                    if (!found || found.directory || found.name !== name) {
+                        remaining.push(target);
+                        continue;
+                    }
+                    let message = '已整理';
+                    try {
+                        if ((original.md5 && !found.md5) || (original.size != null && found.size == null))
+                            found = await mediaFileMetadata(found, source);
+                        if (!matchesMetadata(original, found)) {
+                            remaining.push(target);
+                            continue;
+                        }
+                        const before = { ...original };
+                        original.name = found.name;
+                        original.originalName ||= before.name;
+                        try {
+                            history?.organized(before, original);
+                        } catch (error) {
+                            message += '，原名记录保存失败：' + error.message;
+                        }
+                        report(item, null, message);
+                    } catch (error) {
+                        report(item, error);
+                        if (error.stop || error.phase === 'drive-auth' || [401, 403].includes(error.status))
+                            stopped ??= error;
+                    }
+                }
+                pending = remaining;
+            }
+        } catch (error) {
+            for (const { item } of pending) report(item, error);
+            pending = [];
+            if (error.stop || error.phase === 'drive-auth' || [401, 403].includes(error.status))
+                stopped ??= error;
+        }
+        for (const { item } of pending)
+            report(item, new Error('请求已提交但结果未确认，请刷新后重新识别；文件 ID：' + item.node.id));
+        if (stopped) throw stopped;
+        return true;
+    }
     async function execute(item, verify = checkPlan) {
         verify();
         const original = item.node,
@@ -1695,7 +1800,15 @@ function mediaOrganizerWriter(session, source, readSubtitleLinks) {
         }
         return count;
     }
-    return { prepare, validate, execute, executionKeys, recycleEmptySeasonSources };
+    return {
+        prepare,
+        validate,
+        execute,
+        executionKeys,
+        renameBatchParent,
+        executeRenameBatch,
+        recycleEmptySeasonSources,
+    };
 }
 
 const mediaStandardFolder = (name) =>
