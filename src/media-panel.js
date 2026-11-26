@@ -1130,11 +1130,14 @@ function initMediaOrganizer(flow) {
                         !reference.sourceYear &&
                         reference.workNumberedCount > 1
                     ) {
-                        const detail = await client.get('/tv/' + candidate.id);
-                        const episodeCount = (detail.seasons || [])
-                            .filter((season) => season.season_number > 0)
-                            .reduce((total, season) => total + (Number(season.episode_count) || 0), 0);
-                        if (episodeCount && reference.workNumberedCount > episodeCount) continue;
+                        try {
+                            const detail = await client.get('/tv/' + candidate.id);
+                            const episodeCount = mediaRegularEpisodeTotal(detail.seasons || []);
+                            if (episodeCount && reference.workNumberedCount > episodeCount) continue;
+                        } catch (error) {
+                            verify();
+                            if (error.stop) throw error;
+                        }
                     }
                     if (
                         !reference.sourceYear ||
@@ -1279,12 +1282,19 @@ function initMediaOrganizer(flow) {
                 }
             }
             for (const row of group) row.candidates = candidates;
+            exact = await narrowMediaCandidatesByEpisodes(
+                exact,
+                group,
+                (candidate) => client.get('/tv/' + candidate.id),
+                verify,
+                log
+            );
             log(
                 '作品搜索核对：' +
                     query +
                     ' · 返回 ' +
                     candidates.length +
-                    ' 个候选 · 片名、类型、年份符合 ' +
+                    ' 个候选 · 片名、类型、年份及集数核对后剩余 ' +
                     exact.length +
                     ' 个'
             );

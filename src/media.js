@@ -95,15 +95,16 @@ function mediaSeriesSearchTitle(value) {
     const season = mediaSeasonNumber(marker[0]);
     return query && season != null ? { query, season } : null;
 }
-/** Reads the episode range marked on a multi-season package folder. */
+/** Reads the regular episode range marked on a complete series or multi-season folder. */
 function mediaSeasonPackageRange(folders = []) {
     for (const folder of folders) {
         const text = String(folder).normalize('NFKC');
-        if (mediaSeasonNumbers(text).size < 2) continue;
-        const matches = [...text.matchAll(/(?:^|[^\d])(\d{1,3})\s*[-~]\s*(\d{1,3})\s*TV\b/gi)];
+        const seasons = mediaSeasonNumbers(text);
+        const matches = [...text.matchAll(/(?:^|[^\d])(\d{1,3})\s*[-~]\s*(\d{1,3})\s*TV\b(\s*全集)?/gi)];
         if (matches.length !== 1) continue;
         const start = Number(matches[0][1]),
             end = Number(matches[0][2]);
+        if (seasons.size < 2 && (seasons.size || start !== 1 || !matches[0][3])) continue;
         if (start > 0 && end >= start) return { start, end };
     }
     return null;
@@ -117,6 +118,16 @@ function mediaCountedSeasons(seasons) {
         )
         .sort((a, b) => a.season_number - b.season_number);
 }
+/** Returns the total when every regular season has a known count and the season numbers are consecutive. */
+function mediaRegularEpisodeTotal(seasons) {
+    const regular = seasons.filter((season) => season.season_number > 0);
+    const counted = mediaCountedSeasons(regular);
+    return counted.length === regular.length &&
+        counted.every((season, index) => season.season_number === index + 1)
+        ? counted.reduce((total, season) => total + season.episode_count, 0)
+        : 0;
+}
+
 /** Maps the package's episode number to a regular season and episode. */
 function mediaMapSeasonPackageEpisode(range, seasons, absoluteEpisode) {
     if (
@@ -127,17 +138,96 @@ function mediaMapSeasonPackageEpisode(range, seasons, absoluteEpisode) {
     )
         return null;
     const regular = mediaCountedSeasons(seasons);
-    if (
-        !regular.length ||
-        regular.reduce((total, season) => total + season.episode_count, 0) !== range.end - range.start + 1
-    )
-        return null;
+    if (mediaRegularEpisodeTotal(seasons) !== range.end - range.start + 1) return null;
     let offset = absoluteEpisode - range.start + 1;
     for (const season of regular) {
         if (offset <= season.episode_count) return { season: season.season_number, episode: offset };
         offset -= season.episode_count;
     }
     return null;
+}
+
+/** Compares same-title TV candidates using the episode numbers present in the selected files. */
+async function narrowMediaCandidatesByEpisodes(candidates, group, loadDetail, verify, log) {
+    const numbered = group
+        .filter((row) => row.explicitEpisode > 0 && !row.standalone)
+        .map((row) => ({
+            season: row.season,
+            episode: row.explicitEpisode,
+            end: row.endEpisode ?? row.explicitEpisode,
+            allowsAbsolute: row.explicitSeason == null,
+        }));
+    if (
+        candidates.length < 2 ||
+        !numbered.length ||
+        candidates.some((candidate) => candidate.media_type !== 'tv')
+    )
+        return candidates;
+
+    const first = group[0];
+    const range =
+        numbered.every(({ season }) => season == null) &&
+        group.every((row) => row.node.parentId === first.node.parentId)
+            ? mediaSeasonPackageRange(first.recognitionFolders)
+            : null;
+    const completeRange = range?.start === 1 && numbered.every(({ end }) => end <= range.end);
+    const evidence = [];
+    for (const candidate of candidates) {
+        verify();
+        let detail;
+        try {
+            detail = await loadDetail(candidate);
+        } catch (error) {
+            verify();
+            if (error.stop) throw error;
+            log('候选集数读取失败：TMDB ' + candidate.id + ' · ' + error.message);
+        }
+        verify();
+        const seasons = Array.isArray(detail?.seasons) ? detail.seasons : [];
+        const total = mediaRegularEpisodeTotal(seasons);
+        const seasonCounts = new Map(
+            seasons
+                .filter((season) => Number.isInteger(season.episode_count) && season.episode_count > 0)
+                .map((season) => [season.season_number, season.episode_count])
+        );
+        let verified = 0;
+        let conflict = false;
+        for (const { season, episode, end, allowsAbsolute } of numbered) {
+            const count = season == null ? total : seasonCounts.get(season);
+            if (!count) continue;
+            if (
+                end <= count ||
+                (allowsAbsolute &&
+                    end === episode &&
+                    season != null &&
+                    mediaMapAbsoluteSeasonEpisode(seasons, season, episode))
+            ) {
+                verified++;
+            } else {
+                conflict = true;
+                break;
+            }
+        }
+        const exactPack = !!(completeRange && total && total === range.end - range.start + 1);
+        evidence.push({ candidate, conflict, exactPack, verified: verified === numbered.length, total });
+        log(
+            '候选集数核对：TMDB ' +
+                candidate.id +
+                (total ? ' · 正片 ' + total + ' 集' : '') +
+                (conflict
+                    ? ' · 文件集号超出范围'
+                    : exactPack
+                      ? ' · 与整包集数一致'
+                      : verified === numbered.length
+                        ? ' · 覆盖选中集号'
+                        : ' · 集数资料不足')
+        );
+    }
+    const remaining = evidence.filter((entry) => !entry.conflict);
+    const exact = remaining.filter((entry) => entry.exactPack);
+    if (exact.length === 1 && remaining.every((entry) => entry.total)) return [exact[0].candidate];
+    if (remaining.length === 1 && remaining[0].verified) return [remaining[0].candidate];
+    return remaining.length > 1 ? remaining.map((entry) => entry.candidate) : candidates;
 }
 /** Maps a series-wide episode number to the specified season. */
 function mediaMapAbsoluteSeasonEpisode(seasons, seasonNumber, absoluteEpisode) {

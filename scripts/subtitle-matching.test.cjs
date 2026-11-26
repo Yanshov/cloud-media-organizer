@@ -16,7 +16,7 @@ function loadMatcher(storage = new Map(), fetchRequest = fetch, binaryRequest) {
     return vm.runInNewContext(
         '(() => {\n' +
             body +
-            '\nreturn { subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive };\n})()',
+            '\nreturn { subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode };\n})()',
         {
             window: { fetch: fetchRequest },
             AbortController,
@@ -113,6 +113,76 @@ test('MKV checks reuse confirmed tracks for the same account and fingerprint and
     await createDrive('account-b').inspectEmbedded(node);
     await createDrive('account-a').inspectEmbedded({ ...node, md5: 'b'.repeat(32) });
     assert.equal(reads, 4);
+});
+
+test('same-title TV candidates use episode coverage and explicit complete-pack counts', async () => {
+    const matcher = loadMatcher();
+    const candidates = [224, 300].map((id) => ({ id, media_type: 'tv' }));
+    const details = (candidate) => ({
+        seasons: [
+            { season_number: 0, episode_count: 2 },
+            { season_number: 1, episode_count: candidate.id },
+        ],
+    });
+    const run = (row, load = details) =>
+        matcher.narrowMediaCandidatesByEpisodes(
+            candidates,
+            [{ node: { parentId: 'series' }, ...row }],
+            load,
+            () => {},
+            () => {}
+        );
+    assert.deepEqual(
+        Array.from(await run({ explicitEpisode: 250 }), ({ id }) => id),
+        [300]
+    );
+    assert.deepEqual(
+        Array.from(await run({ explicitEpisode: 93 }), ({ id }) => id),
+        [224, 300]
+    );
+    const folder = '[DBD-Raws][游戏王 怪兽之决斗][001-224TV全集+SP]';
+    const example = { explicitEpisode: 93, recognitionFolders: [folder] };
+    assert.deepEqual(
+        Array.from(await run(example), ({ id }) => id),
+        [224]
+    );
+    assert.deepEqual(
+        Array.from(
+            await run(example, (candidate) => {
+                if (candidate.id === 300) throw new Error('Temporary lookup error');
+                return details(candidate);
+            }),
+            ({ id }) => id
+        ),
+        [224, 300]
+    );
+    const range = matcher.mediaSeasonPackageRange([folder]);
+    const mapped = matcher.mediaMapSeasonPackageEpisode(range, details(candidates[0]).seasons, 93);
+    assert.equal(mapped.season, 1);
+    assert.equal(mapped.episode, 93);
+    assert.equal(matcher.mediaSeasonPackageRange(['S02 001-024TV全集']), null);
+});
+
+test('candidate checks compare explicit season numbers and both ends of an episode range', async () => {
+    const matcher = loadMatcher();
+    const candidates = [12, 24].map((id) => ({ id, media_type: 'tv' }));
+    const rows = [{ node: {}, season: 2, explicitSeason: 2, explicitEpisode: 12, endEpisode: 13 }];
+    const results = await matcher.narrowMediaCandidatesByEpisodes(
+        candidates,
+        rows,
+        (candidate) => ({
+            seasons: [
+                { season_number: 1, episode_count: 24 },
+                { season_number: 2, episode_count: candidate.id },
+            ],
+        }),
+        () => {},
+        () => {}
+    );
+    assert.deepEqual(
+        Array.from(results, ({ id }) => id),
+        [24]
+    );
 });
 
 const special = {

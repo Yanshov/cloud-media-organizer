@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      1.0.10
+// @version      1.0.11
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -186,7 +186,7 @@ SOFTWARE.
             (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1))
     )
         return;
-    const VERSION = '1.0.10';
+    const VERSION = '1.0.11';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const nativeFetch = page.fetch.bind(page);
     const capture = { token: '' };
@@ -1842,11 +1842,12 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
     function mediaSeasonPackageRange(folders = []) {
         for (const folder of folders) {
             const text = String(folder).normalize('NFKC');
-            if (mediaSeasonNumbers(text).size < 2) continue;
-            const matches = [...text.matchAll(/(?:^|[^\d])(\d{1,3})\s*[-~]\s*(\d{1,3})\s*TV\b/gi)];
+            const seasons = mediaSeasonNumbers(text);
+            const matches = [...text.matchAll(/(?:^|[^\d])(\d{1,3})\s*[-~]\s*(\d{1,3})\s*TV\b(\s*全集)?/gi)];
             if (matches.length !== 1) continue;
             const start = Number(matches[0][1]),
                 end = Number(matches[0][2]);
+            if (seasons.size < 2 && (seasons.size || start !== 1 || !matches[0][3])) continue;
             if (start > 0 && end >= start) return { start, end };
         }
         return null;
@@ -1861,6 +1862,14 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             )
             .sort((a, b) => a.season_number - b.season_number);
     }
+    function mediaRegularEpisodeTotal(seasons) {
+        const regular = seasons.filter((season) => season.season_number > 0);
+        const counted = mediaCountedSeasons(regular);
+        return counted.length === regular.length &&
+            counted.every((season, index) => season.season_number === index + 1)
+            ? counted.reduce((total, season) => total + season.episode_count, 0)
+            : 0;
+    }
     function mediaMapSeasonPackageEpisode(range, seasons, absoluteEpisode) {
         if (
             !range ||
@@ -1870,17 +1879,93 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         )
             return null;
         const regular = mediaCountedSeasons(seasons);
-        if (
-            !regular.length ||
-            regular.reduce((total, season) => total + season.episode_count, 0) !== range.end - range.start + 1
-        )
-            return null;
+        if (mediaRegularEpisodeTotal(seasons) !== range.end - range.start + 1) return null;
         let offset = absoluteEpisode - range.start + 1;
         for (const season of regular) {
             if (offset <= season.episode_count) return { season: season.season_number, episode: offset };
             offset -= season.episode_count;
         }
         return null;
+    }
+    async function narrowMediaCandidatesByEpisodes(candidates, group, loadDetail, verify, log) {
+        const numbered = group
+            .filter((row) => row.explicitEpisode > 0 && !row.standalone)
+            .map((row) => ({
+                season: row.season,
+                episode: row.explicitEpisode,
+                end: row.endEpisode ?? row.explicitEpisode,
+                allowsAbsolute: row.explicitSeason == null,
+            }));
+        if (
+            candidates.length < 2 ||
+            !numbered.length ||
+            candidates.some((candidate) => candidate.media_type !== 'tv')
+        )
+            return candidates;
+        const first = group[0];
+        const range =
+            numbered.every(({ season }) => season == null) &&
+            group.every((row) => row.node.parentId === first.node.parentId)
+                ? mediaSeasonPackageRange(first.recognitionFolders)
+                : null;
+        const completeRange = range?.start === 1 && numbered.every(({ end }) => end <= range.end);
+        const evidence = [];
+        for (const candidate of candidates) {
+            verify();
+            let detail;
+            try {
+                detail = await loadDetail(candidate);
+            } catch (error) {
+                verify();
+                if (error.stop) throw error;
+                log('候选集数读取失败：TMDB ' + candidate.id + ' · ' + error.message);
+            }
+            verify();
+            const seasons = Array.isArray(detail?.seasons) ? detail.seasons : [];
+            const total = mediaRegularEpisodeTotal(seasons);
+            const seasonCounts = new Map(
+                seasons
+                    .filter((season) => Number.isInteger(season.episode_count) && season.episode_count > 0)
+                    .map((season) => [season.season_number, season.episode_count])
+            );
+            let verified = 0;
+            let conflict = false;
+            for (const { season, episode, end, allowsAbsolute } of numbered) {
+                const count = season == null ? total : seasonCounts.get(season);
+                if (!count) continue;
+                if (
+                    end <= count ||
+                    (allowsAbsolute &&
+                        end === episode &&
+                        season != null &&
+                        mediaMapAbsoluteSeasonEpisode(seasons, season, episode))
+                ) {
+                    verified++;
+                } else {
+                    conflict = true;
+                    break;
+                }
+            }
+            const exactPack = !!(completeRange && total && total === range.end - range.start + 1);
+            evidence.push({ candidate, conflict, exactPack, verified: verified === numbered.length, total });
+            log(
+                '候选集数核对：TMDB ' +
+                    candidate.id +
+                    (total ? ' · 正片 ' + total + ' 集' : '') +
+                    (conflict
+                        ? ' · 文件集号超出范围'
+                        : exactPack
+                          ? ' · 与整包集数一致'
+                          : verified === numbered.length
+                            ? ' · 覆盖选中集号'
+                            : ' · 集数资料不足')
+            );
+        }
+        const remaining = evidence.filter((entry) => !entry.conflict);
+        const exact = remaining.filter((entry) => entry.exactPack);
+        if (exact.length === 1 && remaining.every((entry) => entry.total)) return [exact[0].candidate];
+        if (remaining.length === 1 && remaining[0].verified) return [remaining[0].candidate];
+        return remaining.length > 1 ? remaining.map((entry) => entry.candidate) : candidates;
     }
     function mediaMapAbsoluteSeasonEpisode(seasons, seasonNumber, absoluteEpisode) {
         if (!Number.isInteger(seasonNumber) || seasonNumber < 1 || !Number.isInteger(absoluteEpisode))
@@ -5308,11 +5393,14 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                             !reference.sourceYear &&
                             reference.workNumberedCount > 1
                         ) {
-                            const detail3 = await client.get('/tv/' + candidate.id);
-                            const episodeCount = (detail3.seasons || [])
-                                .filter((season) => season.season_number > 0)
-                                .reduce((total, season) => total + (Number(season.episode_count) || 0), 0);
-                            if (episodeCount && reference.workNumberedCount > episodeCount) continue;
+                            try {
+                                const detail3 = await client.get('/tv/' + candidate.id);
+                                const episodeCount = mediaRegularEpisodeTotal(detail3.seasons || []);
+                                if (episodeCount && reference.workNumberedCount > episodeCount) continue;
+                            } catch (error) {
+                                verify();
+                                if (error.stop) throw error;
+                            }
                         }
                         if (
                             !reference.sourceYear ||
@@ -5458,12 +5546,19 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                     }
                 }
                 for (const row of group) row.candidates = candidates;
+                exact = await narrowMediaCandidatesByEpisodes(
+                    exact,
+                    group,
+                    (candidate) => client.get('/tv/' + candidate.id),
+                    verify,
+                    log
+                );
                 log(
                     '作品搜索核对：' +
                         query +
                         ' · 返回 ' +
                         candidates.length +
-                        ' 个候选 · 片名、类型、年份符合 ' +
+                        ' 个候选 · 片名、类型、年份及集数核对后剩余 ' +
                         exact.length +
                         ' 个'
                 );
