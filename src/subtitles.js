@@ -3021,8 +3021,14 @@ function subtitleCoverageState(row) {
         ? 'unconfirmed'
         : 'missing';
 }
+/** Allows online subtitle matching once a numbered film has its own confirmed title. */
 function subtitleCanSupplement(row) {
-    return !subtitleCovered(row) && !row.writeBlocked && !row.identityRecheck;
+    return (
+        !subtitleCovered(row) &&
+        !row.writeBlocked &&
+        !row.identityRecheck &&
+        (!row.media?.numberedMovie || row.parsed.workResolved)
+    );
 }
 function subtitleCheckIncomplete(row) {
     return !!(

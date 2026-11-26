@@ -16,7 +16,7 @@ function loadMatcher(storage = new Map(), fetchRequest = fetch, binaryRequest) {
     return vm.runInNewContext(
         '(() => {\n' +
             body +
-            '\nreturn { subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, mediaOrganizerWriter, mediaSubtitleLinks, mediaFileHistory, inspectExistingSubtitles, subtitleCoverageState };\n})()',
+            '\nreturn { subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, mediaOrganizerWriter, mediaSubtitleLinks, mediaFileHistory, inspectExistingSubtitles, subtitleCoverageState, subtitleCanSupplement, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, mediaCanonicalResolver };\n})()',
         {
             window: { fetch: fetchRequest },
             AbortController,
@@ -365,6 +365,43 @@ test('MKV checks reuse confirmed tracks for the same account and fingerprint and
     await createDrive('account-b').inspectEmbedded(node);
     await createDrive('account-a').inspectEmbedded({ ...node, md5: 'b'.repeat(32) });
     assert.equal(reads, 4);
+});
+
+test('numbered films show movie candidates per file while ordinary episode numbering still works', async () => {
+    const {
+        parseMediaName,
+        mediaCandidatePreference,
+        mediaRecognitionGroup,
+        mediaCanonicalResolver,
+        subtitleCanSupplement,
+    } = loadMatcher();
+    const collection = ['来自：云添加', '原盘电影合集70T'];
+    for (const title of ['加勒比海盗', '星际迷航']) {
+        const folders = [...collection, title];
+        const groups = ['1.mkv', '2.mkv', '3.mkv'].map((name, index) => {
+            const parsed = parseMediaName(name, folders);
+            assert.equal(parsed.query, title);
+            assert.equal(parsed.tv, false);
+            assert.equal(parsed.episode, null);
+            assert.equal(parsed.numberedMovie, true);
+            const row = { ...parsed, node: { id: index + 1, parentId: 'collection' } };
+            assert.equal(mediaCandidatePreference(row).type, 'movie');
+            assert.equal(subtitleCanSupplement({ media: row, parsed: { workResolved: false } }), false);
+            assert.equal(subtitleCanSupplement({ media: row, parsed: { workResolved: true } }), true);
+            return mediaRecognitionGroup(row, false);
+        });
+        assert.equal(new Set(groups).size, 3);
+    }
+
+    const resolve = mediaCanonicalResolver({
+        search: () => assert.fail('Collection title is not a film ID'),
+    });
+    assert.equal(await resolve({ name: '1.mkv' }, [...collection, '加勒比海盗']), null);
+    assert.equal(parseMediaName('1.mkv', ['动画']).episode, 1);
+    assert.equal(parseMediaName('01.srt').episode, 1);
+    assert.equal(parseMediaName('1.mkv', [...collection, 'Season 01']).episode, 1);
+    assert.equal(parseMediaName('Series.S01E02.mkv', collection).episode, 2);
+    assert.equal(parseMediaName('E01.mkv', collection).tv, true);
 });
 
 test('same-title TV candidates use episode coverage and explicit complete-pack counts', async () => {

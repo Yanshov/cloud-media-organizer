@@ -261,6 +261,7 @@ function mediaBracketTitle(name) {
     const prefix = stem.slice(0, stem.indexOf('[')).replace(/\]+$/, '').trim();
     return { title, release: parts[0] !== title ? parts[0] : prefix };
 }
+/** Reads the work title and season or episode markers from the file and its folders. */
 function parseMediaName(name, folders = []) {
     const stem = mediaStem(name)
         .normalize('NFKC')
@@ -288,9 +289,8 @@ function parseMediaName(name, folders = []) {
         stem.match(/(?:^|[. _-])SE?(\d{1,2})[. _-]+(?:EP?[. _-]*)?(\d{1,3})(?=$|[. _-])/i) ||
         stem.match(/(?:^|[. _-])(\d{1,2})x(\d{1,3})(?:-(\d{1,3}))?/i);
     const cn = stem.match(/第\s*(\d{1,3})\s*[集话]/),
-        simple =
-            stem.match(/(?:^|[. _-])(?:EP?|Episode)[. _-]*(\d{1,3})(?:$|[. _-])/i) ||
-            stem.match(/^(\d{1,3})$/);
+        simple = stem.match(/(?:^|[. _-])(?:EP?|Episode)[. _-]*(\d{1,3})(?:$|[. _-])/i),
+        numberOnly = stem.match(/^(\d{1,3})$/);
     // Common anime releases put the episode after a spaced dash, before technical tags.
     const dashEpisode = stem.match(
         /\s+-\s+(\d{1,3})(?:v\d+)?\s*(?:\((?:BDRemux|BluRay|BDRip|WEB[ ._-]?(?:DL|Rip)|REMUX|HDTV)\b[^()]*\)\s*)?((?:\[[^\]]+\]\s*)*)$/i
@@ -306,12 +306,19 @@ function parseMediaName(name, folders = []) {
             : null;
     const seasonHint =
         [stem, ...[...folders].reverse()].map(mediaSeasonNumber).find((value) => value !== null) ?? null;
+    const numberedMovie =
+        !!numberOnly &&
+        seasonHint === null &&
+        folders.some((folder) =>
+            /(?:电影|電影)\s*(?:合集|系列)|^(?:电影|電影|Movies?)$/i.test(folder.trim())
+        );
+    const simpleEpisode = simple || (!numberedMovie && numberOnly);
     const episode = ep
         ? Number(ep[2])
         : cn
           ? Number(cn[1])
-          : simple
-            ? Number(simple[1])
+          : simpleEpisode
+            ? Number(simpleEpisode[1])
             : bracketEpisode
               ? Number(bracketEpisode.match(/\d+/)[0])
               : numberedEpisode
@@ -372,7 +379,8 @@ function parseMediaName(name, folders = []) {
     return {
         query,
         standalone,
-        year: yearMatch?.[1] || inheritedYear?.[0] || '',
+        numberedMovie,
+        year: numberedMovie ? '' : yearMatch?.[1] || inheritedYear?.[0] || '',
         season,
         episode,
         endEpisode: ep?.[3] ? Number(ep[3]) : null,
@@ -1899,6 +1907,7 @@ function mediaCanonicalResolver(client, check = () => {}) {
               : node.name;
         const explicit = parseMediaName(nameToParse);
         const parsed = !node.directory && explicit.tv ? parseMediaName(nameToParse, folders) : explicit;
+        if (parsed.numberedMovie) return null;
         if (!explicit.query && parsed.year && parsed.query.endsWith(' ' + parsed.year))
             parsed.query = parsed.query.slice(0, -5).trimEnd();
         if (!parsed.query || (node.directory && (!parsed.year || parsed.season != null))) return null;
@@ -2625,6 +2634,7 @@ const mediaRecords = (() => {
 function mediaCandidatePreference(row) {
     if (row.type && row.match)
         return { type: row.type, reason: '已确认作品为' + (row.type === 'movie' ? '电影' : '剧集') };
+    if (row.numberedMovie) return { type: 'movie', reason: '电影目录中的编号文件，请确认单部片名' };
     if (row.aiType === 'movie' && (row.explicitSeason != null || row.explicitEpisode != null))
         return { type: '', conflict: true, reason: '电影识别与文件季集信息冲突，请确认作品类型' };
     if (row.aiType)
@@ -2667,8 +2677,8 @@ function mediaRecordScopeConflict(row, type, detail) {
         : '';
 }
 function mediaRecognitionGroup(row, aiEnabled) {
-    // Isolate movies before asking AI; never apply one movie title to siblings.
-    if (aiEnabled && (!row.tv || row.standalone)) return 'file:' + row.node.id;
+    // A collection title can supply candidates for every file, but each film needs its own identity.
+    if (row.numberedMovie || (aiEnabled && (!row.tv || row.standalone))) return 'file:' + row.node.id;
     return JSON.stringify([
         titleKey(row.query) || row.node.id,
         row.node.parentId,

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      1.0.19
+// @version      1.0.20
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -186,7 +186,7 @@ SOFTWARE.
             (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1))
     )
         return;
-    const VERSION = '1.0.19';
+    const VERSION = '1.0.20';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const nativeFetch = page.fetch.bind(page);
     const capture = { token: '' };
@@ -2027,9 +2027,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             stem.match(/(?:^|[. _-])SE?(\d{1,2})[. _-]+(?:EP?[. _-]*)?(\d{1,3})(?=$|[. _-])/i) ||
             stem.match(/(?:^|[. _-])(\d{1,2})x(\d{1,3})(?:-(\d{1,3}))?/i);
         const cn = stem.match(/第\s*(\d{1,3})\s*[集话]/),
-            simple =
-                stem.match(/(?:^|[. _-])(?:EP?|Episode)[. _-]*(\d{1,3})(?:$|[. _-])/i) ||
-                stem.match(/^(\d{1,3})$/);
+            simple = stem.match(/(?:^|[. _-])(?:EP?|Episode)[. _-]*(\d{1,3})(?:$|[. _-])/i),
+            numberOnly = stem.match(/^(\d{1,3})$/);
         const dashEpisode = stem.match(
             /\s+-\s+(\d{1,3})(?:v\d+)?\s*(?:\((?:BDRemux|BluRay|BDRip|WEB[ ._-]?(?:DL|Rip)|REMUX|HDTV)\b[^()]*\)\s*)?((?:\[[^\]]+\]\s*)*)$/i
         );
@@ -2045,12 +2044,19 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 : null;
         const seasonHint =
             [stem, ...[...folders].reverse()].map(mediaSeasonNumber).find((value) => value !== null) ?? null;
+        const numberedMovie =
+            !!numberOnly &&
+            seasonHint === null &&
+            folders.some((folder) =>
+                /(?:电影|電影)\s*(?:合集|系列)|^(?:电影|電影|Movies?)$/i.test(folder.trim())
+            );
+        const simpleEpisode = simple || (!numberedMovie && numberOnly);
         const episode = ep
             ? Number(ep[2])
             : cn
               ? Number(cn[1])
-              : simple
-                ? Number(simple[1])
+              : simpleEpisode
+                ? Number(simpleEpisode[1])
                 : bracketEpisode
                   ? Number(bracketEpisode.match(/\d+/)[0])
                   : numberedEpisode
@@ -2112,7 +2118,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         return {
             query,
             standalone,
-            year: yearMatch?.[1] || inheritedYear?.[0] || '',
+            numberedMovie,
+            year: numberedMovie ? '' : yearMatch?.[1] || inheritedYear?.[0] || '',
             season,
             episode,
             endEpisode: ep?.[3] ? Number(ep[3]) : null,
@@ -3642,6 +3649,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                   : node.name;
             const explicit = parseMediaName(nameToParse);
             const parsed = !node.directory && explicit.tv ? parseMediaName(nameToParse, folders) : explicit;
+            if (parsed.numberedMovie) return null;
             if (!explicit.query && parsed.year && parsed.query.endsWith(' ' + parsed.year))
                 parsed.query = parsed.query.slice(0, -5).trimEnd();
             if (!parsed.query || (node.directory && (!parsed.year || parsed.season != null))) return null;
@@ -4367,6 +4375,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
     function mediaCandidatePreference(row) {
         if (row.type && row.match)
             return { type: row.type, reason: '已确认作品为' + (row.type === 'movie' ? '电影' : '剧集') };
+        if (row.numberedMovie) return { type: 'movie', reason: '电影目录中的编号文件，请确认单部片名' };
         if (row.aiType === 'movie' && (row.explicitSeason != null || row.explicitEpisode != null))
             return { type: '', conflict: true, reason: '电影识别与文件季集信息冲突，请确认作品类型' };
         if (row.aiType)
@@ -4412,7 +4421,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             : '';
     }
     function mediaRecognitionGroup(row, aiEnabled) {
-        if (aiEnabled && (!row.tv || row.standalone)) return 'file:' + row.node.id;
+        if (row.numberedMovie || (aiEnabled && (!row.tv || row.standalone))) return 'file:' + row.node.id;
         return JSON.stringify([
             titleKey(row.query) || row.node.id,
             row.node.parentId,
@@ -5185,6 +5194,10 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                         try {
                             await choose(item, match);
                             await validateEpisode(item);
+                            if (item.numberedMovie && readyRow(item)) {
+                                mediaRecords.remember(item);
+                                mediaRecords.save();
+                            }
                         } catch (error) {
                             item.error = error.message;
                         }
@@ -5582,6 +5595,15 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                     }
                 }
                 checkStopped();
+                if (group[0].numberedMovie) {
+                    for (const row of group) row.error = mediaCandidatePreference(row).reason;
+                    if (query) {
+                        const options = await client.search(query);
+                        verify();
+                        for (const row of group) row.candidates = options;
+                    }
+                    return;
+                }
                 if (!query) {
                     group.forEach((row) => {
                         row.matchFailure = 'unmatched';
@@ -5856,7 +5878,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             }
         }
         async function recoverWorkFromSubtitle(row, verify) {
-            if (!client || readyRow(row)) return;
+            if (!client || readyRow(row) || row.numberedMovie) return;
             const hint = flow.subtitleWorkHints(row);
             if (!hint) return;
             const preference = mediaCandidatePreference(row);
@@ -6007,10 +6029,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 const credential = ui.get('tmdbKey').value.trim();
                 client = credential ? tmdbClient(credential) : null;
                 for (const node of collected.videos) {
-                    const parsed = parseMediaName(node.name, [
-                        ...parentPath.split('/').filter(Boolean),
-                        ...node.folders,
-                    ]);
+                    const recognitionFolders = [...parentPath.split('/').filter(Boolean), ...node.folders];
+                    const parsed = parseMediaName(node.name, recognitionFolders);
                     node.originalPath = '/' + [parentPath, node.path].filter(Boolean).join('/');
                     for (const sub of collected.linked.get(node.id))
                         sub.originalPath = '/' + [parentPath, sub.path].filter(Boolean).join('/');
@@ -6019,9 +6039,9 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                     const row = {
                         node,
                         ...parsed,
-                        recognitionFolders: [...parentPath.split('/').filter(Boolean), ...node.folders],
+                        recognitionFolders,
                         explicitSeason: explicit.season,
-                        explicitEpisode: explicit.episode,
+                        explicitEpisode: parsed.numberedMovie ? null : explicit.episode,
                         explicitYear: explicit.year,
                         originalFolder,
                         sourceYear: parsed.year,
@@ -9728,7 +9748,12 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             : 'missing';
     }
     function subtitleCanSupplement(row) {
-        return !subtitleCovered(row) && !row.writeBlocked && !row.identityRecheck;
+        return (
+            !subtitleCovered(row) &&
+            !row.writeBlocked &&
+            !row.identityRecheck &&
+            (!row.media?.numberedMovie || row.parsed.workResolved)
+        );
     }
     function subtitleCheckIncomplete(row) {
         return !!(

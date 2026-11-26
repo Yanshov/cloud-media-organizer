@@ -708,6 +708,10 @@ function initMediaOrganizer(flow) {
                     try {
                         await choose(item, match);
                         await validateEpisode(item);
+                        if (item.numberedMovie && readyRow(item)) {
+                            mediaRecords.remember(item);
+                            mediaRecords.save();
+                        }
                     } catch (error) {
                         item.error = error.message;
                     }
@@ -1097,6 +1101,15 @@ function initMediaOrganizer(flow) {
                 }
             }
             checkStopped();
+            if (group[0].numberedMovie) {
+                for (const row of group) row.error = mediaCandidatePreference(row).reason;
+                if (query) {
+                    const options = await client.search(query);
+                    verify();
+                    for (const row of group) row.candidates = options;
+                }
+                return;
+            }
             if (!query) {
                 group.forEach((row) => {
                     row.matchFailure = 'unmatched';
@@ -1369,7 +1382,7 @@ function initMediaOrganizer(flow) {
         }
     }
     async function recoverWorkFromSubtitle(row, verify) {
-        if (!client || readyRow(row)) return;
+        if (!client || readyRow(row) || row.numberedMovie) return;
         const hint = flow.subtitleWorkHints(row);
         if (!hint) return;
         const preference = mediaCandidatePreference(row);
@@ -1520,10 +1533,8 @@ function initMediaOrganizer(flow) {
             const credential = ui.get('tmdbKey').value.trim();
             client = credential ? tmdbClient(credential) : null;
             for (const node of collected.videos) {
-                const parsed = parseMediaName(node.name, [
-                    ...parentPath.split('/').filter(Boolean),
-                    ...node.folders,
-                ]);
+                const recognitionFolders = [...parentPath.split('/').filter(Boolean), ...node.folders];
+                const parsed = parseMediaName(node.name, recognitionFolders);
                 node.originalPath = '/' + [parentPath, node.path].filter(Boolean).join('/');
                 for (const sub of collected.linked.get(node.id))
                     sub.originalPath = '/' + [parentPath, sub.path].filter(Boolean).join('/');
@@ -1532,9 +1543,9 @@ function initMediaOrganizer(flow) {
                 const row = {
                     node,
                     ...parsed,
-                    recognitionFolders: [...parentPath.split('/').filter(Boolean), ...node.folders],
+                    recognitionFolders,
                     explicitSeason: explicit.season,
-                    explicitEpisode: explicit.episode,
+                    explicitEpisode: parsed.numberedMovie ? null : explicit.episode,
                     explicitYear: explicit.year,
                     originalFolder,
                     sourceYear: parsed.year,
