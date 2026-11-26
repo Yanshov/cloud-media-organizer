@@ -763,6 +763,40 @@ function mediaEpisodeSubtitle(name) {
     }
     return { parsed, suffix: languageSuffix ?? '', resolution: mediaResolution(name) };
 }
+
+/** Reads a title and a single release episode number from an unseasoned subtitle filename. */
+function mediaReleaseSubtitle(name) {
+    const { title, episode, sourceSeason, named, pattern, stem } = subtitleEpisodeName(name, {});
+    if (
+        !title ||
+        sourceSeason != null ||
+        !Number.isInteger(episode) ||
+        episode < 1 ||
+        named.standalone ||
+        named.endEpisode != null ||
+        /(?:^|[ ._\[(])\d{1,3}[ ._]*[-~][ ._]*(?:EP?)?\d{1,3}(?!\d)/i.test(stem) ||
+        /网络版|網絡版|ネット版|\bweb[ ._-]+edition\b/i.test(stem)
+    )
+        return null;
+    const tail = pattern.split('{episode}')[1];
+    if (tail == null) return null;
+    const suffix = mediaSubtitleSuffix('episode.mkv', 'episode' + tail.replace(/^\]/, '') + '.srt');
+    if (suffix === null) return null;
+    return {
+        parsed: { ...named, query: title, episode },
+        suffix,
+        resolution: mediaResolution(name),
+    };
+}
+
+/** Normalizes the release alias used for the Duel Monsters series. */
+function mediaReleaseTitleKey(title) {
+    const normalized = titleKey(title);
+    return /^(?:(?:游戏|遊戲)王(?:dm|怪[兽獸]之[决決][斗鬥])|yugiohduelmonsters)$/u.test(normalized)
+        ? 'yugiohduelmonsters'
+        : normalized;
+}
+
 function mediaSubtitleLinks(siblings, parentId, history) {
     const videos = siblings.filter((node) => !node.directory && MEDIA_VIDEO.test(node.name));
     const linked = new Map(),
@@ -779,10 +813,14 @@ function mediaSubtitleLinks(siblings, parentId, history) {
                 ? [intended]
                 : []
             : videos.filter((video) => mediaSubtitleSuffix(video.name, sub.name) !== null);
-        const episode = !saved?.videoId && !candidates.length ? mediaEpisodeSubtitle(sub.name) : null;
+        const useReleaseNumber = parentId != null && !candidates.length;
+        const explicitEpisode = !saved?.videoId && !candidates.length ? mediaEpisodeSubtitle(sub.name) : null;
+        const releaseEpisode = useReleaseNumber && !explicitEpisode ? mediaReleaseSubtitle(sub.name) : null;
+        const episode = explicitEpisode || releaseEpisode;
         if (episode) {
             const subtitle = episode.parsed;
-            const title = titleKey(subtitle.query);
+            const keyOf = releaseEpisode ? mediaReleaseTitleKey : titleKey;
+            const title = keyOf(subtitle.query);
             if (title)
                 for (const video of videos) {
                     if (!episodeVideos.has(video)) {
@@ -800,9 +838,10 @@ function mediaSubtitleLinks(siblings, parentId, history) {
                             parsed,
                             resolution: mediaResolution(video.name),
                             titles: new Set(titles.filter(Boolean).map(titleKey)),
+                            releaseTitles: new Set(titles.filter(Boolean).map(mediaReleaseTitleKey)),
                         });
                     }
-                    const { parsed, resolution, titles } = episodeVideos.get(video);
+                    const { parsed, resolution, titles, releaseTitles } = episodeVideos.get(video);
                     if (
                         !parsed.standalone &&
                         parsed.season === subtitle.season &&
@@ -810,12 +849,12 @@ function mediaSubtitleLinks(siblings, parentId, history) {
                         parsed.endEpisode === subtitle.endEpisode &&
                         (!episode.resolution || !resolution || episode.resolution === resolution) &&
                         (!parsed.year || !subtitle.year || parsed.year === subtitle.year) &&
-                        titles.has(title)
+                        (releaseEpisode ? releaseTitles : titles).has(title)
                     )
                         candidates.push(video);
                 }
         }
-        if (candidates.length !== 1) {
+        if (candidates.length !== 1 || (saved?.videoId && String(candidates[0].id) !== saved.videoId)) {
             unmatched.push(sub);
             continue;
         }

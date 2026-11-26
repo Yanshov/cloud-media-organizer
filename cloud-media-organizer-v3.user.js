@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      1.0.15
+// @version      1.0.16
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -186,7 +186,7 @@ SOFTWARE.
             (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1))
     )
         return;
-    const VERSION = '1.0.15';
+    const VERSION = '1.0.16';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const nativeFetch = page.fetch.bind(page);
     const capture = { token: '' };
@@ -2498,6 +2498,35 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         }
         return { parsed, suffix: languageSuffix ?? '', resolution: mediaResolution(name) };
     }
+    function mediaReleaseSubtitle(name) {
+        const { title, episode, sourceSeason, named, pattern, stem } = subtitleEpisodeName(name, {});
+        if (
+            !title ||
+            sourceSeason != null ||
+            !Number.isInteger(episode) ||
+            episode < 1 ||
+            named.standalone ||
+            named.endEpisode != null ||
+            /(?:^|[ ._\[(])\d{1,3}[ ._]*[-~][ ._]*(?:EP?)?\d{1,3}(?!\d)/i.test(stem) ||
+            /网络版|網絡版|ネット版|\bweb[ ._-]+edition\b/i.test(stem)
+        )
+            return null;
+        const tail = pattern.split('{episode}')[1];
+        if (tail == null) return null;
+        const suffix = mediaSubtitleSuffix('episode.mkv', 'episode' + tail.replace(/^\]/, '') + '.srt');
+        if (suffix === null) return null;
+        return {
+            parsed: { ...named, query: title, episode },
+            suffix,
+            resolution: mediaResolution(name),
+        };
+    }
+    function mediaReleaseTitleKey(title) {
+        const normalized = titleKey(title);
+        return /^(?:(?:游戏|遊戲)王(?:dm|怪[兽獸]之[决決][斗鬥])|yugiohduelmonsters)$/u.test(normalized)
+            ? 'yugiohduelmonsters'
+            : normalized;
+    }
     function mediaSubtitleLinks(siblings, parentId, history) {
         const videos = siblings.filter((node) => !node.directory && MEDIA_VIDEO.test(node.name));
         const linked = /* @__PURE__ */ new Map(),
@@ -2514,10 +2543,16 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                     ? [intended]
                     : []
                 : videos.filter((video2) => mediaSubtitleSuffix(video2.name, sub.name) !== null);
-            const episode = !saved?.videoId && !candidates.length ? mediaEpisodeSubtitle(sub.name) : null;
+            const useReleaseNumber = parentId != null && !candidates.length;
+            const explicitEpisode =
+                !saved?.videoId && !candidates.length ? mediaEpisodeSubtitle(sub.name) : null;
+            const releaseEpisode =
+                useReleaseNumber && !explicitEpisode ? mediaReleaseSubtitle(sub.name) : null;
+            const episode = explicitEpisode || releaseEpisode;
             if (episode) {
                 const subtitle = episode.parsed;
-                const title = titleKey(subtitle.query);
+                const keyOf = releaseEpisode ? mediaReleaseTitleKey : titleKey;
+                const title = keyOf(subtitle.query);
                 if (title)
                     for (const video2 of videos) {
                         if (!episodeVideos.has(video2)) {
@@ -2535,9 +2570,10 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                                 parsed: parsed2,
                                 resolution: mediaResolution(video2.name),
                                 titles: new Set(titles2.filter(Boolean).map(titleKey)),
+                                releaseTitles: new Set(titles2.filter(Boolean).map(mediaReleaseTitleKey)),
                             });
                         }
-                        const { parsed, resolution, titles } = episodeVideos.get(video2);
+                        const { parsed, resolution, titles, releaseTitles } = episodeVideos.get(video2);
                         if (
                             !parsed.standalone &&
                             parsed.season === subtitle.season &&
@@ -2545,12 +2581,12 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                             parsed.endEpisode === subtitle.endEpisode &&
                             (!episode.resolution || !resolution || episode.resolution === resolution) &&
                             (!parsed.year || !subtitle.year || parsed.year === subtitle.year) &&
-                            titles.has(title)
+                            (releaseEpisode ? releaseTitles : titles).has(title)
                         )
                             candidates.push(video2);
                     }
             }
-            if (candidates.length !== 1) {
+            if (candidates.length !== 1 || (saved?.videoId && String(candidates[0].id) !== saved.videoId)) {
                 unmatched.push(sub);
                 continue;
             }

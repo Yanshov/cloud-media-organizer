@@ -94,6 +94,42 @@ test('directory subtitle links preserve ambiguous basenames and match season, ep
     );
 });
 
+test('a folder links separately named Duel Monsters subtitles by the same release episode', async () => {
+    const { mediaSubtitleLinks, inspectExistingSubtitles, subtitleCoverageState } = loadMatcher();
+    const videos = Array.from({ length: 49 }, (_, index) => {
+        const episode = index + 176;
+        return {
+            id: String(episode),
+            name: '[DBD-Raws][Yu-Gi-Oh! Duel Monsters][' + episode + '][1080P][BDRip][HEVC-10bit][FLAC].mkv',
+        };
+    });
+    const subtitles = [153, 175, ...videos.map((video) => Number(video.id))].map((episode) => ({
+        id: 'sub-' + episode,
+        name: '游戏王DM ' + episode + '.ass',
+    }));
+    const { linked, unmatched } = mediaSubtitleLinks([...videos, ...subtitles], '42');
+    assert.equal(linked.size, 49);
+    assert.deepEqual(
+        Array.from(unmatched, ({ id }) => id),
+        ['sub-153', 'sub-175']
+    );
+    for (const video of videos) assert.equal(linked.get(video.id)?.[0].id, 'sub-' + video.id);
+
+    const duplicate = { ...videos[0], id: 'duplicate', name: videos[0].name.replace('1080P', '720P') };
+    const otherSeries = { id: 'other-series', name: '游戏王GX 176.ass' };
+    const ambiguous = mediaSubtitleLinks([videos[0], duplicate, subtitles[2], otherSeries], '42');
+    assert.equal(ambiguous.linked.size, 0);
+    assert.equal(ambiguous.unmatched.length, 2);
+    assert.equal(mediaSubtitleLinks([...videos, ...subtitles], undefined).linked.size, 0);
+
+    const row = { node: videos[0], subtitles: linked.get(videos[0].id) };
+    const bytes = new TextEncoder().encode(
+        '[Events]\nDialogue: 0,0:00:01.00,0:00:09.00,Default,,0,0,0,,这是中文字幕'
+    );
+    await inspectExistingSubtitles(row, { read: async () => bytes }, 'zh-cn,zh-tw,zh');
+    assert.equal(subtitleCoverageState(row), 'complete');
+});
+
 test('confirmed in-place video renames share one directory readback per batch', async () => {
     const files = Array.from({ length: 8 }, (_, index) => ({
         id: String(index + 1),
