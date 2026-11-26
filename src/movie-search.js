@@ -35,7 +35,7 @@ async function findMovieForImport(client, input) {
     throw new Error('请补充完整片名或年份 · ' + examples.join(' / '));
 }
 
-/** Prefers explicit disc releases, then REMUX, then 2160p and 1080p, choosing the largest MKV per tier. */
+/** Excludes Dolby Vision and selects the largest MKV in the best disc, REMUX, 2160p or 1080p tier. */
 function selectMovieRelease(streams, rejectedHashes = new Set()) {
     let best;
     for (const entry of streams) {
@@ -49,6 +49,7 @@ function selectMovieRelease(streams, rejectedHashes = new Set()) {
             .join('\n');
         const size = details.match(/💾\s*(\d+(?:\.\d+)?)\s*(GB|MB|TB)\b/i);
         const label = [entry.name, details, filename].join(' ').replace(/_/g, ' ');
+        if (/杜比视界|\b(?:dv\d*|dovi|dolby[ .-]*vision|dvhe|dvh1)\b/i.test(label)) continue;
         const resolution = /\b(?:2160p|4k|uhd)\b/i.test(label) ? 2160 : /\b1080p\b/i.test(label) ? 1080 : 0;
         const remux = /\b(?:bd)?remux\b/i.test(label);
         const disc =

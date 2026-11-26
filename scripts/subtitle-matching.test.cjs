@@ -117,6 +117,44 @@ test('movie releases prefer disc markers and REMUX across resolutions before siz
     assert.equal(selectMovieRelease([web4k, terabyte]).bytes, 0.1 * 1024 ** 4);
 });
 
+test('movie selection filters Dolby Vision tags while allowing HDR and Dolby audio', () => {
+    const { selectMovieRelease } = loadMatcher();
+    const regular = {
+        infoHash: 'a'.repeat(40),
+        behaviorHints: { filename: 'Example.2160p.REMUX.HDR10.TrueHD.Atmos.mkv' },
+        title: '💾 70 GB',
+    };
+    const tags = [
+        'DV',
+        'DV8',
+        'DoVi',
+        'Dolby.Vision',
+        'Dolby Vision',
+        'Dolby_Vision',
+        'DolbyVision',
+        '杜比视界',
+        'DV.HDR10',
+        'DV.HDR10+',
+        'dvhe',
+        'dvh1',
+    ];
+    for (const tag of tags) {
+        for (const field of ['filename', 'title', 'description', 'name']) {
+            const tagged = { ...regular, infoHash: 'b'.repeat(40), title: '💾 90 GB' };
+            if (field === 'filename')
+                tagged.behaviorHints = { filename: 'Example.2160p.REMUX.' + tag + '.mkv' };
+            else tagged[field] = (tagged[field] || '') + ' ' + tag;
+            assert.equal(selectMovieRelease([tagged]), undefined, tag + ' in ' + field);
+            assert.equal(selectMovieRelease([tagged, regular]).hash, regular.infoHash);
+        }
+    }
+    assert.equal(
+        selectMovieRelease([{ ...regular, description: 'Dolby Atmos Dolby Digital Plus HDR10+' }]).hash,
+        regular.infoHash
+    );
+    assert.equal(selectMovieRelease([regular], new Set([regular.infoHash])), undefined);
+});
+
 test('movie import logs outcomes and searches the next distinct candidate after code 353', async () => {
     for (const outcome of ['resolve-rejected', 'create-rejected', 'submitted', 'uncertain', 'other-error']) {
         const filename = 'Example.2018.2160p.BluRay.REMUX.mkv';
@@ -172,6 +210,11 @@ test('movie import logs outcomes and searches the next distinct candidate after 
                 assert.ok(url.endsWith('/tt1234567.json'));
                 catalogReads++;
                 const streams = [
+                    {
+                        infoHash: 'c'.repeat(40),
+                        behaviorHints: { filename: 'Example.2160p.REMUX.DV.HDR.mkv' },
+                        title: '💾 100 GB',
+                    },
                     { infoHash: 'A'.repeat(40), behaviorHints: { filename }, title: '💾 80 GB' },
                     {
                         infoHash: 'b'.repeat(40),
@@ -181,7 +224,7 @@ test('movie import logs outcomes and searches the next distinct candidate after 
                 ];
                 onload({
                     status: 200,
-                    response: { streams: exhaustCatalog ? streams.slice(0, 1) : streams },
+                    response: { streams: exhaustCatalog ? streams.slice(0, 2) : streams },
                 });
             },
             { location: { href: 'https://www.guangyapan.com/#/home/all/42-Movies' } }
