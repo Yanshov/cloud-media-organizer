@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      1.0.12
+// @version      1.0.13
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -186,7 +186,7 @@ SOFTWARE.
             (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1))
     )
         return;
-    const VERSION = '1.0.12';
+    const VERSION = '1.0.13';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const nativeFetch = page.fetch.bind(page);
     const capture = { token: '' };
@@ -2504,7 +2504,43 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             unmatched = [],
             records = history?.load();
         const videosById = new Map(videos.map((video) => [String(video.id), video]));
-        const episodeVideos = /* @__PURE__ */ new Map();
+        const videosByStem = /* @__PURE__ */ new Map();
+        const variableLengthStems = [];
+        for (const video of videos) {
+            const stem = mediaStem(video.name);
+            const key = stem.toLowerCase();
+            if (!videosByStem.has(key)) videosByStem.set(key, []);
+            videosByStem.get(key).push(video);
+            if (key.length !== stem.length) variableLengthStems.push(video);
+        }
+        const nameMatches = (name) => {
+            const stem = mediaStem(name);
+            const key = stem.toLowerCase();
+            if (key.length !== stem.length)
+                return videos.filter((video) => mediaSubtitleSuffix(video.name, name) !== null);
+            const candidates = new Set(videosByStem.get(key));
+            for (const separator of stem.matchAll(/[. _&+-]/g)) {
+                for (const video of videosByStem.get(key.slice(0, separator.index)) || [])
+                    candidates.add(video);
+            }
+            for (const video of variableLengthStems) candidates.add(video);
+            return [...candidates].filter((video) => mediaSubtitleSuffix(video.name, name) !== null);
+        };
+        const episodeKey = ({ season, episode, endEpisode }) => JSON.stringify([season, episode, endEpisode]);
+        let videosByEpisode;
+        const episodeMatches = (subtitle) => {
+            if (!videosByEpisode) {
+                videosByEpisode = /* @__PURE__ */ new Map();
+                for (const video of videos) {
+                    const parsed = parseMediaName(video.name);
+                    if (parsed.standalone) continue;
+                    const key = episodeKey(parsed);
+                    if (!videosByEpisode.has(key)) videosByEpisode.set(key, []);
+                    videosByEpisode.get(key).push({ video, parsed });
+                }
+            }
+            return videosByEpisode.get(episodeKey(subtitle)) || [];
+        };
         for (const sub of siblings.filter((node) => !node.directory && MEDIA_SUB.test(node.name))) {
             const subParent = parentId ?? sub.parentId;
             const saved = history?.get(sub, subParent, records);
@@ -2513,36 +2549,32 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 ? history.associated(saved, intended, parentId ?? intended?.parentId)
                     ? [intended]
                     : []
-                : videos.filter((video2) => mediaSubtitleSuffix(video2.name, sub.name) !== null);
+                : nameMatches(sub.name);
             const episode = !saved?.videoId && !candidates.length ? mediaEpisodeSubtitle(sub.name) : null;
             if (episode) {
                 const subtitle = episode.parsed;
                 const title = titleKey(subtitle.query);
                 if (title)
-                    for (const video2 of videos) {
-                        if (!episodeVideos.has(video2)) {
-                            const parsed2 = parseMediaName(video2.name);
+                    for (const match of episodeMatches(subtitle)) {
+                        const { video: video2, parsed } = match;
+                        if (!match.titles) {
                             const videoParent = parentId ?? video2.parentId;
                             const original = history?.get(video2, videoParent, records)?.original;
                             const record = mediaRecords.get({ ...video2, parentId: videoParent });
-                            const titles2 = [
-                                parsed2.query,
-                                record?.query,
-                                ...(record?.aliases || []),
-                                original && parseMediaName(original).query,
-                            ];
-                            episodeVideos.set(video2, {
-                                parsed: parsed2,
-                                resolution: mediaResolution(video2.name),
-                                titles: new Set(titles2.filter(Boolean).map(titleKey)),
-                            });
+                            match.resolution = mediaResolution(video2.name);
+                            match.titles = new Set(
+                                [
+                                    parsed.query,
+                                    record?.query,
+                                    ...(record?.aliases || []),
+                                    original && parseMediaName(original).query,
+                                ]
+                                    .filter(Boolean)
+                                    .map(titleKey)
+                            );
                         }
-                        const { parsed, resolution, titles } = episodeVideos.get(video2);
+                        const { resolution, titles } = match;
                         if (
-                            !parsed.standalone &&
-                            parsed.season === subtitle.season &&
-                            parsed.episode === subtitle.episode &&
-                            parsed.endEpisode === subtitle.endEpisode &&
                             (!episode.resolution || !resolution || episode.resolution === resolution) &&
                             (!parsed.year || !subtitle.year || parsed.year === subtitle.year) &&
                             titles.has(title)

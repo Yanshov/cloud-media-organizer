@@ -16,13 +16,14 @@ function loadMatcher(storage = new Map(), fetchRequest = fetch, binaryRequest) {
     return vm.runInNewContext(
         '(() => {\n' +
             body +
-            '\nreturn { subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, mediaOrganizerWriter };\n})()',
+            '\nreturn { subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, mediaOrganizerWriter, mediaSubtitleLinks };\n})()',
         {
             window: { fetch: fetchRequest },
             AbortController,
             TextDecoder,
             TextEncoder,
             URL,
+            location: { host: 'www.guangyapan.com' },
             setTimeout,
             clearTimeout,
             GM_getValue: (key, fallback) => storage.get(key) ?? fallback,
@@ -31,6 +32,34 @@ function loadMatcher(storage = new Map(), fetchRequest = fetch, binaryRequest) {
         }
     );
 }
+
+test('directory subtitle links preserve ambiguous basenames and match season, episode, and resolution', () => {
+    const { mediaSubtitleLinks } = loadMatcher();
+    const names = [
+        'A.mkv',
+        'A.en.mp4',
+        'İstanbul.mkv',
+        'Series.S01E02.1080p.BluRay.mkv',
+        'Series.S01E02.2160p.BluRay.mkv',
+        'Series.S02E02.1080p.BluRay.mkv',
+        'A.zh-CN.srt',
+        'A.en.srt',
+        'İstanbul.zh-CN.ass',
+        'Series.S01E02.2160p.WEB-DL.zh-CN.ass',
+        'Series.S03E02.2160p.WEB-DL.zh-CN.ass',
+    ];
+    const files = names.map((name, id) => ({ id: String(id), name }));
+    const { linked, unmatched } = mediaSubtitleLinks(files, '42');
+    assert.deepEqual(Array.from(linked.keys()), ['0', '2', '4']);
+    assert.deepEqual(
+        Array.from(linked.values(), ([sub]) => sub.suffix),
+        ['.zh-CN', '.zh-CN', '.zh-CN']
+    );
+    assert.deepEqual(
+        Array.from(unmatched, (sub) => sub.name),
+        [names[7], names[10]]
+    );
+});
 
 test('in-place renames reuse the previous readback and still check existing names', async () => {
     const items = ['Old1.mkv', 'Old2.mkv', 'Old3.mkv'].map((name, index) => ({
