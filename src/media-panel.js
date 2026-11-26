@@ -1720,7 +1720,6 @@ function initMediaOrganizer(flow) {
                 const items = [],
                     paths = new Map(),
                     conflicts = new Set(),
-                    reportedConflicts = new Set(),
                     without = [];
                 const included = rows.filter((r) => r.include),
                     sourceLists = cachedDriveChildren(source, new Map(), checkStopped);
@@ -1833,7 +1832,6 @@ function initMediaOrganizer(flow) {
                         let parentId = targetSession.parent;
                         let exactFolders = true;
                         const parts = relativeParts(item.destination);
-                        const existingPath = targetPath ? [targetPath] : [];
                         for (let i = 0; i < parts.length; i++) {
                             verify();
                             const name = parts[i],
@@ -1844,7 +1842,6 @@ function initMediaOrganizer(flow) {
                             if (!matches.length) break;
                             const [match] = matches,
                                 leaf = i === parts.length - 1;
-                            existingPath.push(match.name);
                             if (
                                 matches.length > 1 ||
                                 (leaf
@@ -1852,17 +1849,7 @@ function initMediaOrganizer(flow) {
                                     : !match.directory)
                             ) {
                                 conflicts.add(item.videoId);
-                                const reason =
-                                    matches.length > 1
-                                        ? '同一位置有 ' + matches.length + ' 个同名项目'
-                                        : leaf
-                                          ? '目标已有同名' + (match.directory ? '目录' : '文件')
-                                          : '目标目录位置被同名文件占用';
-                                const message = reason + ' · /' + existingPath.join('/');
-                                if (!reportedConflicts.has(message)) {
-                                    reportedConflicts.add(message);
-                                    log('目标同名冲突 · ' + message);
-                                }
+                                log('目标同名冲突，视频及字幕已跳过：' + item.destination);
                                 break;
                             }
                             if (leaf) {
@@ -1884,11 +1871,11 @@ function initMediaOrganizer(flow) {
                     8,
                     '共享目录列表合并读取，按完整预览判定冲突'
                 );
+                for (const row of rows)
+                    if (conflicts.has(row.node.id))
+                        row.error = '目标同名冲突，请修改名称或取消此项；本次已跳过';
                 const accepted = items.filter((item) => !conflicts.has(item.videoId));
-                if (!accepted.length) {
-                    const firstConflict = reportedConflicts.values().next().value;
-                    throw new Error(firstConflict || '本次选区生成了相同的目标路径，请调整后重试');
-                }
+                if (!accepted.length) throw new Error('所有已匹配项目存在同名冲突，请调整后重试');
                 checkStopped();
                 mediaRecords.save();
                 const changes = accepted.filter((item) => !item.atDestination);

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      1.0.21
+// @version      1.0.20
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -186,7 +186,7 @@ SOFTWARE.
             (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1))
     )
         return;
-    const VERSION = '1.0.21';
+    const VERSION = '1.0.20';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const nativeFetch = page.fetch.bind(page);
     const capture = { token: '' };
@@ -6216,7 +6216,6 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                     const items = [],
                         paths = /* @__PURE__ */ new Map(),
                         conflicts = /* @__PURE__ */ new Set(),
-                        reportedConflicts = /* @__PURE__ */ new Set(),
                         without = [];
                     const included = rows.filter((r) => r.include),
                         sourceLists = cachedDriveChildren(source, /* @__PURE__ */ new Map(), checkStopped);
@@ -6329,7 +6328,6 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                             let parentId = targetSession.parent;
                             let exactFolders = true;
                             const parts = relativeParts(item.destination);
-                            const existingPath = targetPath ? [targetPath] : [];
                             for (let i = 0; i < parts.length; i++) {
                                 verify();
                                 const name = parts[i],
@@ -6340,7 +6338,6 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                                 if (!matches.length) break;
                                 const [match] = matches,
                                     leaf = i === parts.length - 1;
-                                existingPath.push(match.name);
                                 if (
                                     matches.length > 1 ||
                                     (leaf
@@ -6348,17 +6345,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                                         : !match.directory)
                                 ) {
                                     conflicts.add(item.videoId);
-                                    const reason =
-                                        matches.length > 1
-                                            ? '同一位置有 ' + matches.length + ' 个同名项目'
-                                            : leaf
-                                              ? '目标已有同名' + (match.directory ? '目录' : '文件')
-                                              : '目标目录位置被同名文件占用';
-                                    const message = reason + ' · /' + existingPath.join('/');
-                                    if (!reportedConflicts.has(message)) {
-                                        reportedConflicts.add(message);
-                                        log('目标同名冲突 · ' + message);
-                                    }
+                                    log('目标同名冲突，视频及字幕已跳过：' + item.destination);
                                     break;
                                 }
                                 if (leaf) {
@@ -6380,11 +6367,11 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                         8,
                         '共享目录列表合并读取，按完整预览判定冲突'
                     );
+                    for (const row of rows)
+                        if (conflicts.has(row.node.id))
+                            row.error = '目标同名冲突，请修改名称或取消此项；本次已跳过';
                     const accepted = items.filter((item) => !conflicts.has(item.videoId));
-                    if (!accepted.length) {
-                        const firstConflict = reportedConflicts.values().next().value;
-                        throw new Error(firstConflict || '本次选区生成了相同的目标路径，请调整后重试');
-                    }
+                    if (!accepted.length) throw new Error('所有已匹配项目存在同名冲突，请调整后重试');
                     checkStopped();
                     mediaRecords.save();
                     const changes = accepted.filter((item) => !item.atDestination);
