@@ -240,17 +240,7 @@ test('movie search advances manually before and after imports and logs service o
             { location: { href: 'https://www.guangyapan.com/#/home/all/42-Movies' } }
         );
         matcher.capture.token = 'test-token';
-        const controls = new Map([
-            ['#movieSearchQuery', { value: 'Example' }],
-            ['#movieSearchSize', { toggleAttribute() {} }],
-            ['#movieImport', {}],
-            ['#movieNext', { disabled: true, hidden: false }],
-            ['button[type=submit]', {}],
-        ]);
-        const form = { querySelector: (selector) => controls.get(selector) };
-        matcher.initMovieSearch({ movieSearch: form, get: () => ({ value: 'test-key' }) }, (line) =>
-            logs.push(line)
-        );
+        const { controls, form } = setupImportForm(matcher, logs);
         await form.onsubmit({ preventDefault() {} });
         const button = controls.get('#movieImport');
         const next = controls.get('#movieNext');
@@ -337,6 +327,150 @@ test('movie search advances manually before and after imports and logs service o
             }
         }
     }
+});
+
+/** Creates the search form used by the import controller. */
+function setupImportForm(matcher, logs) {
+    const controls = new Map([
+        ['#movieSearchType', { value: 'movie' }],
+        ['#movieSearchQuery', { value: 'Example', setAttribute() {} }],
+        ['#movieEpisodeFields', { hidden: true }],
+        ['#movieSearchSeason', { value: '1' }],
+        ['#movieSearchEpisode', { value: '1' }],
+        ['#movieSearchSize', { toggleAttribute() {} }],
+        ['#movieImport', { disabled: true }],
+        ['#movieNext', { disabled: true, hidden: false }],
+        ['button[type=submit]', {}],
+    ]);
+    const form = { querySelector: (selector) => controls.get(selector) };
+    matcher.initMovieSearch({ movieSearch: form, get: () => ({ value: 'test-key' }) }, (line) =>
+        logs.push(line)
+    );
+    return { controls, form };
+}
+
+test('series search verifies episodes and imports only the selected member of a nested season pack', async () => {
+    const filename = (number) => 'Example.S01E0' + number + '.1080p.REMUX.mkv';
+    const hash = 'a'.repeat(40);
+    const storage = new Map();
+    const submitted = [];
+    const catalog = [];
+    let wrongIndex = true;
+    const matcher = loadMatcher(
+        storage,
+        async (url, options) => {
+            const pathname = new URL(url).pathname;
+            if (pathname === '/3/search/multi')
+                return Response.json({
+                    results: [
+                        { id: 10, title: 'Example', media_type: 'movie', release_date: '2012-01-01' },
+                        { id: 11, name: 'Example', media_type: 'tv', first_air_date: '2012-01-01' },
+                    ],
+                });
+            if (pathname === '/3/tv/11')
+                return Response.json({
+                    id: 11,
+                    name: 'Example',
+                    seasons: [{ season_number: 1, episode_count: 2 }],
+                });
+            if (pathname === '/3/tv/11/external_ids') return Response.json({ imdb_id: 'tt1234567' });
+            if (pathname === '/3/tv/11/season/1')
+                return Response.json({ episodes: [{ episode_number: 1 }, { episode_number: 2 }] });
+            if (pathname === '/v1/user/me') return Response.json({ sub: 'test-account' });
+            if (pathname === '/userres/v1/file/get_file_list') return Response.json({ data: { list: [] } });
+            if (pathname === '/cloudcollection/v1/resolve_res')
+                return Response.json({
+                    data: {
+                        btResInfo: {
+                            subfiles: [
+                                {
+                                    isDir: true,
+                                    fileName: 'Season 1',
+                                    subfiles: [
+                                        {
+                                            fileName: filename(1),
+                                            fileIndex: wrongIndex ? 8 : 4,
+                                            fileSize: 1000,
+                                        },
+                                        { fileName: filename(2), fileIndex: 5, fileSize: 1100 },
+                                    ],
+                                },
+                            ],
+                        },
+                    },
+                });
+            assert.equal(pathname, '/cloudcollection/v1/create_task');
+            submitted.push(JSON.parse(options.body));
+            return Response.json({ data: { taskId: 'test-task-' + submitted.length } });
+        },
+        ({ url, onload }) => {
+            catalog.push(new URL(url).pathname);
+            onload({
+                status: 200,
+                response: {
+                    streams: [
+                        {
+                            infoHash: hash,
+                            fileIdx: 5,
+                            behaviorHints: { filename: filename(2) },
+                            title: '💾 2 GB',
+                        },
+                        {
+                            infoHash: hash,
+                            fileIdx: 4,
+                            behaviorHints: { filename: filename(1) },
+                            title: '💾 1 GB',
+                        },
+                        {
+                            infoHash: 'b'.repeat(40),
+                            fileIdx: 0,
+                            behaviorHints: { filename: 'Example.S01E01E02.1080p.REMUX.mkv' },
+                            title: '💾 3 GB',
+                        },
+                    ],
+                },
+            });
+        },
+        { location: { href: 'https://www.guangyapan.com/#/home/all/42-TV' } }
+    );
+    matcher.capture.token = 'test-token';
+    const { controls, form } = setupImportForm(matcher, []);
+    const search = () => form.onsubmit({ preventDefault() {} });
+    const type = controls.get('#movieSearchType');
+    const episode = controls.get('#movieSearchEpisode');
+    const output = controls.get('#movieSearchSize');
+    const button = controls.get('#movieImport');
+    type.value = 'tv';
+    type.onchange();
+    assert.equal(controls.get('#movieEpisodeFields').hidden, false);
+    await search();
+    assert.equal(catalog.at(-1), '/stream/series/tt1234567:1:1.json');
+    assert.equal(output.textContent, '1 GB');
+    await button.onclick();
+    assert.match(output.textContent, /未能唯一确认/);
+    assert.equal(submitted.length, 0);
+    wrongIndex = false;
+    await button.onclick();
+    assert.deepEqual(submitted[0].fileIndexes, [4]);
+    assert.equal(submitted[0].newName, filename(1));
+    episode.value = '2';
+    episode.oninput();
+    assert.equal(button.disabled, true);
+    await search();
+    assert.equal(catalog.at(-1), '/stream/series/tt1234567:1:2.json');
+    assert.equal(output.textContent, '2 GB');
+    await button.onclick();
+    assert.deepEqual(submitted[1].fileIndexes, [5]);
+    const receipts = storage.get('guangya-movie-imports-v1').map(([, entry]) => entry);
+    assert.equal(receipts[1].match, 'tv:11');
+    assert.equal(receipts[1].season, 1);
+    assert.equal(receipts[1].episode, 2);
+    episode.value = '3';
+    episode.oninput();
+    await search();
+    assert.match(output.textContent, /未找到第 1 季第 3 集/);
+    assert.equal(catalog.length, 2);
+    assert.equal(button.disabled, true);
 });
 
 test('movie import receipts only resolve verified files from completed tasks in the current account', async () => {

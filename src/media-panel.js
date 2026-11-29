@@ -29,7 +29,7 @@ function initMediaOrganizer(flow) {
     ui.moveSettings(['mediaSettings'], 'TMDB 设置', '#settingsBasics');
     ui.moveSettings(['mediaAISettings'], '大模型识别', '#settingsModels');
     ui.get('tmdbKey').value = GM_getValue('cross-drive-tmdb-key', '');
-    initMovieSearch(ui, (message) => flow.log('电影入库', message));
+    initMovieSearch(ui, (message) => flow.log('影视入库', message));
     const storedAI = GM_getValue('cross-drive-media-ai', {});
     const aiSaved = migrateMediaAISettings(storedAI);
     if (aiSaved !== storedAI) GM_setValue('cross-drive-media-ai', aiSaved);
@@ -1625,7 +1625,7 @@ function initMediaOrganizer(flow) {
                                     row.type === 'tv' ? '' : row.node.id,
                                 ]);
                                 row.reusedRecord = true;
-                                if (!record) log('复用云添加影片识别 · ' + row.node.name + ' → ' + row.title);
+                                if (!record) log('复用云添加作品识别 · ' + row.node.name + ' → ' + row.title);
                                 return;
                             }
                         } catch (error) {

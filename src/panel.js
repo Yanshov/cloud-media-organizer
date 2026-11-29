@@ -181,6 +181,10 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .workspace-header.dragging{cursor:grabbing}.workspace-header.pinned{cursor:default}.workspace-window-actions{display:flex;align-items:center;gap:8px}
 .workspace-movie-search{display:flex;align-items:center;gap:6px;flex:1;min-width:0;font-size:14px;cursor:default}
 .workspace-movie-search input{width:clamp(100px,22cqw,260px);flex:0 1 auto;margin:0;padding:5px 9px;user-select:text}
+.workspace-movie-search select{width:auto;flex:none;margin:0;padding:5px 6px}
+.workspace-episode-fields:not([hidden]){display:flex;gap:4px;flex:none}
+.workspace-episode-fields label{display:flex;align-items:center;gap:3px;margin:0;white-space:nowrap}
+.workspace-movie-search .workspace-episode-fields input{width:3.3em;flex:none;padding:5px 4px}
 .workspace-movie-search button{padding:5px 9px;white-space:nowrap;flex:none}
 .workspace-movie-search output{color:var(--muted);min-width:0;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .workspace-movie-search output[data-found]{color:var(--text);font-weight:600;font-variant-numeric:tabular-nums}
@@ -354,6 +358,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 @container(max-height:660px){#workspaceSettings .sync-item label{margin:2px 0}#workspaceSettings .sync-item input:not([type=checkbox]),#workspaceSettings .sync-item select{min-height:34px;padding-block:4px}#settingsBasics{margin-bottom:10px}}
 @container(max-width:790px){
     .workspace-header,.workspace-body{--surface-pad:12px}
+    .workspace-header:has(.workspace-episode-fields:not([hidden])){height:auto;min-height:52px;flex-wrap:wrap;gap:5px;padding-block:6px}
+    .workspace-movie-search:has(.workspace-episode-fields:not([hidden])){order:1;flex-basis:100%;flex-wrap:wrap}
     .settings-heading,.settings-appearance{flex-wrap:wrap}
     #settingsBasics{grid-template-columns:minmax(0,1fr);gap:10px;margin-bottom:10px}
     #settingsModels{grid-template-columns:minmax(0,1fr);grid-template-rows:auto;align-content:start;flex-basis:auto;flex-grow:0}
@@ -362,8 +368,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 }
 @container(max-width:620px){
     .workspace-header:has(.workspace-movie-search:not([hidden])){height:auto;min-height:52px;flex-wrap:wrap;gap:5px;padding-block:6px}
-    .workspace-movie-search{order:1;flex-basis:100%}
-    .workspace-movie-search input{width:auto;flex:1}
+    .workspace-movie-search{order:1;flex-basis:100%;flex-wrap:wrap}
+    .workspace-movie-search input[type=search]{width:auto;min-width:8em;flex:1}
     .workspace-movie-search output{max-width:42cqw}
 }
 @container(max-height:660px){
@@ -394,12 +400,17 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         <div class="workspace-overlay" hidden><div class="box" id="toolDialog" role="dialog" aria-modal="false" aria-labelledby="workspaceTitle" tabindex="-1">
         <header class="workspace-header">
             <h2 id="workspaceTitle">影视整理</h2>
-            <form id="movieSearch" class="workspace-movie-search" aria-label="搜索电影入库">
+            <form id="movieSearch" class="workspace-movie-search" aria-label="搜索影视资源入库">
+                <select id="movieSearchType" aria-label="作品类型"><option value="movie">电影</option><option value="tv">剧集</option></select>
                 <input id="movieSearchQuery" type="search" placeholder="输入电影名" aria-label="电影名，可加年份" autocomplete="off" maxlength="160" required>
+                <span id="movieEpisodeFields" class="workspace-episode-fields" hidden>
+                    <label>季<input id="movieSearchSeason" type="number" min="0" step="1" value="1" required disabled></label>
+                    <label>集<input id="movieSearchEpisode" type="number" min="1" step="1" value="1" required disabled></label>
+                </span>
                 <button type="submit">搜索</button>
                 <output id="movieSearchSize" for="movieSearchQuery" role="status" aria-live="polite"></output>
                 <button id="movieImport" type="button" disabled>入库</button>
-                <button id="movieNext" type="button" title="重新搜索同一部电影，跳过已展示的种子" disabled>下一候选</button>
+                <button id="movieNext" type="button" title="重新搜索当前电影或单集，跳过已展示的种子" disabled>下一候选</button>
             </form>
             <div class="workspace-window-actions">
                 <button id="settingsWorkspace" type="button" aria-controls="workspaceSettings" aria-expanded="false">设置</button>
