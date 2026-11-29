@@ -1,12 +1,4 @@
-if (
-    typeof navigator !== 'undefined' &&
-    (navigator.userAgentData?.mobile ||
-        /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
-        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1))
-)
-    return;
-
-const VERSION = '1.0.30';
+const VERSION = '1.0.31';
 const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
 const nativeFetch = page.fetch.bind(page);
 const capture = { token: '' };

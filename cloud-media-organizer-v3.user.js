@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      1.0.30
+// @version      1.0.31
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,14 +180,7 @@ SOFTWARE.
 */
 (() => {
     'use strict';
-    if (
-        typeof navigator !== 'undefined' &&
-        (navigator.userAgentData?.mobile ||
-            /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
-            (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1))
-    )
-        return;
-    const VERSION = '1.0.30';
+    const VERSION = '1.0.31';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const nativeFetch = page.fetch.bind(page);
     const capture = { token: '' };
@@ -935,6 +928,63 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
     .workspace-movie-search input[type=search]{width:auto;min-width:8em;flex:1}
     .workspace-movie-search output{max-width:42cqw}
 }
+@media(max-width:900px) and (pointer:coarse){
+    :host{right:8px!important;bottom:calc(8px + env(safe-area-inset-bottom))!important}
+    #toggle{width:56px;height:56px;border-radius:16px;touch-action:manipulation}
+    button{min-height:42px;touch-action:manipulation}
+    .box{border-radius:12px}
+    .workspace-header{padding-top:max(8px,env(safe-area-inset-top))}
+    .tool-statusbar{padding-bottom:max(8px,env(safe-area-inset-bottom))}
+}
+@container(max-width:820px){
+    .workspace-header:has(.workspace-movie-search:not([hidden])){
+        height:auto;min-height:0;flex-wrap:wrap;justify-content:space-between;gap:6px;padding:8px 10px
+    }
+    .workspace-header h2{font-size:17px}
+    .workspace-window-actions{gap:3px}
+    .workspace-window-actions button{display:grid;place-items:center;width:38px;height:40px;padding:5px;font-size:0}
+    .workspace-window-actions svg{width:20px;height:20px}
+    .workspace-movie-search{display:grid;flex:1 0 100%;width:100%;gap:5px;grid-template-columns:auto minmax(0,1fr) auto auto;
+        grid-template-areas:'type query query search' 'episode episode . .' 'size size import next'}
+    .workspace-movie-search #movieSearchType{grid-area:type;width:100%;min-width:0;min-height:42px;padding:5px}
+    .workspace-movie-search #movieSearchQuery{grid-area:query;width:100%;min-width:0;min-height:42px;padding:6px 8px;font-size:16px}
+    .workspace-movie-search button[type=submit]{grid-area:search;min-height:42px;padding:6px 9px}
+    .workspace-movie-search .workspace-episode-fields:not([hidden]){grid-area:episode;display:flex;justify-content:flex-start;gap:8px}
+    .workspace-movie-search .workspace-episode-fields label{display:flex;align-items:center;gap:4px;margin:0;font-size:14px}
+    .workspace-movie-search .workspace-episode-fields input{width:4.2em;min-height:42px;margin:0;padding:5px}
+    .workspace-movie-search output{grid-area:size;align-self:center;max-width:none;white-space:normal;overflow-wrap:anywhere;line-height:1.3}
+    .workspace-movie-search #movieImport{grid-area:import}
+    .workspace-movie-search #movieNext{grid-area:next}
+    .workspace-movie-search:has(#movieEpisodeFields[hidden]){grid-template-areas:'type query query search' 'size size import next'}
+    .workspace-window-actions #settingsWorkspace,.workspace-window-actions #pinWorkspace,.workspace-window-actions #closeWorkspace{font-size:0}
+    .tool-surface{padding:10px var(--surface-pad) 0}
+    .tool-commandbar{gap:6px;margin-bottom:8px;padding-bottom:8px}
+    .tool-commandbar button{min-height:42px;padding:6px 8px;font-size:14px}
+    .tool-statusbar{gap:6px;padding-block:6px}
+    .tool-status-text{min-width:0;flex-basis:100%}
+    :is(#subtitleRows,#mediaRows){grid-template-columns:minmax(0,1fr);gap:8px}
+    #subtitleSummary{grid-template-columns:minmax(0,1fr);gap:6px;padding:8px}
+    .tool-list-heading{align-items:flex-start;gap:6px}
+    .tool-list-heading select{max-width:min(48vw,210px);font-size:14px}
+    #subtitleFilters{gap:5px}
+    #subtitleFilters select{max-width:145px;padding:6px;font-size:14px}
+    #settingsWorkspace .settings-main{padding:10px}
+    #settingsWorkspace .settings-heading{align-items:flex-start;gap:8px}
+    #settingsWorkspace .settings-title{flex:1 1 100%}
+    #settingsWorkspace .settings-appearance{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%;gap:8px}
+    #settingsWorkspace .settings-appearance label{min-width:0;margin:0}
+    #settingsWorkspace .settings-appearance select{width:100%;min-width:0}
+    #settingsWorkspace #backToTools{width:100%;min-height:44px}
+    #settingsBasics .sync-item{padding:10px}
+    #settingsModels .sync-item{padding:10px}
+    #settingsModels .sync-item>section{overflow:visible}
+    #settingsModels .sync-item:has(#mediaAISettings)>section{display:flex}
+    #subtitleAccountSettings>div{grid-template-columns:minmax(0,1fr)}
+    #subtitleLog{height:34dvh}
+}
+@media(max-width:700px) and (orientation:landscape){
+    #toggle{width:48px;height:48px}
+}
 @container(max-height:660px){
     #workspaceSettings .settings-appearance{padding:0;gap:6px}
     #settingsModels .sync-item h3{margin-bottom:6px;font-size:18px}
@@ -1035,9 +1085,28 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             const header = root.querySelector('.workspace-header'),
                 movieSearch = root.querySelector('#movieSearch'),
                 pin = root.querySelector('#pinWorkspace');
+            const compactScreen = () =>
+                page.matchMedia?.('(max-width: 700px)').matches ||
+                page.navigator?.userAgentData?.mobile ||
+                /Android|iPhone|iPad|iPod|Mobile/i.test(page.navigator?.userAgent || '') ||
+                (page.navigator?.platform === 'MacIntel' && page.navigator.maxTouchPoints > 1);
             const place = (point) => {
                 const width = page.innerWidth,
                     height = page.innerHeight;
+                if (compactScreen()) {
+                    const margin2 = 8;
+                    const left2 = Math.min(margin2, Math.max(0, width - 1));
+                    const top2 = Math.min(margin2, Math.max(0, height - 1));
+                    dialog.style.transform = 'none';
+                    dialog.style.transformOrigin = 'top left';
+                    dialog.style.maxWidth = dialog.style.maxHeight = 'none';
+                    dialog.style.width = Math.max(1, width - margin2 * 2) + 'px';
+                    dialog.style.height = Math.max(1, height - margin2 * 2) + 'px';
+                    dialog.style.left = left2 + 'px';
+                    dialog.style.top = top2 + 'px';
+                    sizeSelect.title = '手机端自动使用当前屏幕可用尺寸';
+                    return { left: left2, top: top2 };
+                }
                 const ratio =
                     Number.isFinite(page.devicePixelRatio) && page.devicePixelRatio > 0
                         ? page.devicePixelRatio

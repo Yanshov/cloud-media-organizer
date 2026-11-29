@@ -74,6 +74,21 @@ test('movie search accepts a unique numbered title before its subtitle and prese
     );
 });
 
+test('the userscript runs on mobile and provides a touch-sized single-column workspace', () => {
+    const core = fs.readFileSync(path.join(source, 'core.js'), 'utf8');
+    const panel = fs.readFileSync(path.join(source, 'panel.js'), 'utf8');
+    assert.doesNotMatch(core, /navigator\.userAgentData\?\.mobile[\s\S]{0,220}?\breturn\s*;/);
+    assert.match(panel, /const compactScreen = \(\) =>/);
+    assert.match(panel, /dialog\.style\.width = Math\.max\(1, width - margin \* 2\)/);
+    assert.match(panel, /@container\(max-width:820px\)/);
+    assert.match(panel, /#toggle\{width:56px;height:56px/);
+    assert.match(
+        panel,
+        /grid-template-areas:'type query query search' 'episode episode \. \.' 'size size import next'/
+    );
+    assert.match(panel, /:is\(#subtitleRows,#mediaRows\)\{grid-template-columns:minmax\(0,1fr\)/);
+});
+
 test('AI identification sends compact deduplicated file context with the required identity rules', async () => {
     let requestBody;
     const matcher = loadMatcher(new Map(), fetch, undefined, {
