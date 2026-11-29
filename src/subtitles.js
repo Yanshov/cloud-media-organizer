@@ -3299,27 +3299,31 @@ function createSubtitleReviewer(ai, language, log = () => {}, check = () => {}) 
                             const episode = subtitleEpisodeIdentity(candidate.name, row.parsed);
                             return {
                                 index,
-                                source: candidate.source,
-                                name: String(candidate.name || '').slice(0, 300),
-                                release:
-                                    candidate.release === candidate.name
-                                        ? undefined
-                                        : String(candidate.release || '').slice(0, 200),
-                                language: candidate.language,
-                                bilingual: !!candidate.bilingual,
-                                season: episode.season,
-                                episode: episode.episode,
+                                name: String(candidate.name || '').slice(0, 200),
+                                ...(candidate.release && candidate.release !== candidate.name
+                                    ? { release: String(candidate.release).slice(0, 120) }
+                                    : {}),
+                                ...(candidate.language ? { language: candidate.language } : {}),
+                                ...(candidate.bilingual ? { bilingual: true } : {}),
+                                ...(episode.season != null ? { season: episode.season } : {}),
+                                ...(episode.episode != null ? { episode: episode.episode } : {}),
                             };
                         });
                         const result = await ai.disambiguateSubtitle({
                             work: {
                                 title: row.parsed.query,
-                                aliases: row.parsed.aliases || [],
-                                year: row.parsed.year || '',
+                                aliases: [...new Set(row.parsed.aliases || [])]
+                                    .filter(
+                                        (alias) =>
+                                            String(alias).normalize('NFKC').trim().toLowerCase() !==
+                                            String(row.parsed.query).normalize('NFKC').trim().toLowerCase()
+                                    )
+                                    .slice(0, 8)
+                                    .map((alias) => String(alias).slice(0, 80)),
+                                ...(row.parsed.year ? { year: row.parsed.year } : {}),
                                 tv: !!row.parsed.tv,
-                                season: row.parsed.season,
-                                episode: row.parsed.episode,
-                                tmdbId: row.parsed.tmdbId || '',
+                                ...(row.parsed.season != null ? { season: row.parsed.season } : {}),
+                                ...(row.parsed.episode != null ? { episode: row.parsed.episode } : {}),
                             },
                             candidates: samples,
                         });
