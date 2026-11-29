@@ -17,12 +17,17 @@ function mediaWorkNames(detail) {
         ),
     ].slice(0, 40);
 }
-/** Loads TMDB work metadata and verifies aliases against the requested work. */
-async function mediaWorkDetail(client, type, id, check = () => {}) {
+/** Loads and verifies the TMDB detail shared by movie search and organizer scans. */
+async function mediaWorkBaseDetail(client, type, id, check = () => {}) {
     check();
     const detail = await client.get(`/${type}/${id}`, { append_to_response: 'alternative_titles' });
     check();
     if (String(detail.id) !== String(id)) throw new Error('作品资料编号与目标不一致');
+    return detail;
+}
+/** Loads the work detail and adds verified English aliases when available. */
+async function mediaWorkDetail(client, type, id, check = () => {}) {
+    const detail = await mediaWorkBaseDetail(client, type, id, check);
     const result = { ...detail, workAliases: mediaWorkNames(detail) };
     // Original titles already include Japanese. English is an optional extra, never a prerequisite.
     try {

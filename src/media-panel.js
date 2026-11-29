@@ -1569,25 +1569,28 @@ function initMediaOrganizer(flow) {
             prefetch = flow.prefetchEmbedded(context);
             mediaWorkCounts(rows);
             const groups = new Map();
+            const imported = await matchImportedMovies(rows, context, checkStopped, log);
             await batchStage(
                 rows,
                 '复用整理记录与核对季集（视频）',
                 log,
                 async (row, verify) => {
-                    const saved = mediaRecords.get(row.node);
+                    const record = mediaRecords.get(row.node);
+                    const importedMovie = imported.get(row.node.id);
+                    const saved = record || importedMovie;
                     if (saved && !mediaSkipBonusVideo(row.node)) {
                         try {
                             Object.assign(row, {
-                                query: saved.query,
-                                sourceYear: saved.sourceYear,
-                                season: saved.season,
-                                episode: saved.episode,
-                                endEpisode: saved.endEpisode,
+                                query: record ? saved.query : row.query,
+                                sourceYear: record ? saved.sourceYear : row.sourceYear,
+                                season: saved.season ?? null,
+                                episode: saved.episode ?? null,
+                                endEpisode: saved.endEpisode ?? null,
                                 aiAssisted: saved.aiAssisted,
                             });
                             await choose(row, saved.match);
                             await validateEpisode(row);
-                            const conflict = mediaRecordScopeConflict(row, saved.type, row.detail);
+                            const conflict = mediaRecordScopeConflict(row, row.type, row.detail);
                             if (conflict) {
                                 const parsed = parseMediaName(row.node.name, row.recognitionFolders);
                                 Object.assign(row, parsed, {
@@ -1614,6 +1617,7 @@ function initMediaOrganizer(flow) {
                                 return 'skipped';
                             }
                             if (readyRow(row)) {
+                                if (importedMovie && !record) row.query = importedMovie.query;
                                 row.group = JSON.stringify([
                                     row.node.parentId,
                                     row.type,
@@ -1621,6 +1625,7 @@ function initMediaOrganizer(flow) {
                                     row.type === 'tv' ? '' : row.node.id,
                                 ]);
                                 row.reusedRecord = true;
+                                if (!record) log('复用云添加影片识别 · ' + row.node.name + ' → ' + row.title);
                                 return;
                             }
                         } catch (error) {

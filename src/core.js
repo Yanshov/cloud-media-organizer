@@ -6,7 +6,7 @@ if (
 )
     return;
 
-const VERSION = '1.0.27';
+const VERSION = '1.0.28';
 const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
 const nativeFetch = page.fetch.bind(page);
 const capture = { token: '' };
@@ -263,13 +263,18 @@ function titleKey(value) {
 function guangyaAuthHeaders(token) {
     return { 'Content-Type': 'application/json;charset=utf-8', Authorization: 'Bearer ' + token, dt: '4' };
 }
-async function requestGuangya(session, endpoint, body) {
+/** Posts JSON to Guangya with the current verified session. */
+async function requestGuangya(session, endpoint, body, { cloud = false, timeout } = {}) {
     const token = await session.getToken();
-    return requestJson('https://api.guangyapan.com' + endpoint, {
-        method: 'POST',
-        headers: guangyaAuthHeaders(token),
-        body: JSON.stringify(body),
-    });
+    return requestJson(
+        'https://api.guangyapan.com' + endpoint,
+        {
+            method: 'POST',
+            headers: { ...guangyaAuthHeaders(token), ...(cloud ? capture.cloudHeaders : {}) },
+            body: JSON.stringify(body),
+        },
+        timeout
+    );
 }
 function nonNegativeInteger(value) {
     if ((typeof value !== 'number' && typeof value !== 'string') || String(value).trim() === '') return null;

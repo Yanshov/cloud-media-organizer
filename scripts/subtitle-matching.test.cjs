@@ -16,7 +16,7 @@ function loadMatcher(storage = new Map(), fetchRequest = fetch, binaryRequest, e
     return vm.runInNewContext(
         '(() => {\n' +
             body +
-            '\nreturn { subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, mediaOrganizerWriter, mediaSubtitleLinks, mediaFileHistory, inspectExistingSubtitles, subtitleCoverageState, subtitleCanSupplement, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, mediaCanonicalResolver, findMovieForImport, initMovieSearch, selectMovieRelease };\n})()',
+            '\nreturn { subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, mediaOrganizerWriter, mediaSubtitleLinks, mediaFileHistory, inspectExistingSubtitles, subtitleCoverageState, subtitleCanSupplement, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, mediaCanonicalResolver, findMovieForImport, initMovieSearch, selectMovieRelease, rememberMovieImport, matchImportedMovies };\n})()',
         {
             window: { fetch: fetchRequest },
             AbortController,
@@ -171,14 +171,16 @@ test('movie search advances manually before and after imports and logs service o
         let catalogReads = 0;
         let rejectResource = true;
         let exhaustCatalog = false;
+        const storage = new Map();
         const matcher = loadMatcher(
-            new Map(),
+            storage,
             async (url, options) => {
                 const pathname = new URL(url).pathname;
                 calls.push(pathname);
                 if (pathname === '/3/search/multi')
                     return Response.json({ results: [{ id: 1, title: 'Example', media_type: 'movie' }] });
-                if (pathname === '/3/movie/1') return Response.json({ imdb_id: 'tt1234567' });
+                if (pathname === '/3/movie/1')
+                    return Response.json({ id: 1, title: 'Example', imdb_id: 'tt1234567' });
                 if (pathname === '/v1/user/me') return Response.json({ sub: 'test-account' });
                 if (pathname === '/cloudcollection/v1/resolve_res')
                     return Response.json(
@@ -195,6 +197,7 @@ test('movie search advances manually before and after imports and logs service o
                                                   )
                                                       ? nextFilename
                                                       : filename,
+                                                  fileSize: 1000,
                                                   fileIndex: 7,
                                               },
                                           ],
@@ -267,6 +270,14 @@ test('movie search advances manually before and after imports and logs service o
             assert.equal(controls.get('#movieSearchSize').textContent, '80 GB');
         }
         await button.onclick();
+        const receipts = storage.get('guangya-movie-imports-v1') || [];
+        if (['submitted', 'manual-next'].includes(outcome)) {
+            assert.equal(receipts.length, 1);
+            assert.equal(receipts[0][1].taskId, 'test-task');
+            assert.equal(receipts[0][1].account, 'test-account');
+            assert.equal(receipts[0][1].match, 'movie:1');
+            assert.equal(receipts[0][1].filename, filename);
+        } else assert.equal(receipts.length, 0);
         const text = logs.join('\n');
         assert.match(text, /入库开始/);
         assert.match(text, /解析磁力 · resolve_res/);
@@ -326,6 +337,67 @@ test('movie search advances manually before and after imports and logs service o
             }
         }
     }
+});
+
+test('movie import receipts only resolve verified files from completed tasks in the current account', async () => {
+    const filename = 'LUCY_BD_UHD_REMUX-BLUEBIRD.mkv';
+    const storage = new Map();
+    const rows = [{ node: { id: '101', parentId: '42', name: filename, size: 1000 } }];
+    let account = 'account-a';
+    let tasks;
+    let taskReads = 0;
+    /** Mocks the authenticated task lookup used by organizer scans. */
+    const fetchRequest = async (url, options) => {
+        if (url.endsWith('/v1/user/me')) return Response.json({ sub: account });
+        assert.ok(url.endsWith('/cloudcollection/v1/list_task'));
+        assert.deepEqual(JSON.parse(options.body), { taskIds: ['task-1'] });
+        taskReads++;
+        if (!tasks) return Response.json({ code: 353, msg: '查询失败' });
+        return Response.json({ data: { list: tasks } });
+    };
+    const original = loadMatcher(storage);
+    original.rememberMovieImport(
+        'account-a',
+        { id: '42' },
+        { id: 240832, title: '超体' },
+        {
+            taskId: 'task-1',
+            file: { name: filename, size: 1000 },
+        }
+    );
+    const reloaded = loadMatcher(storage, fetchRequest);
+    const logs = [];
+    const completed = { taskId: 'task-1', fileId: '101', status: 2 };
+    const lookup = (targets = rows, breadcrumbs = [{ id: '42' }]) =>
+        reloaded.matchImportedMovies(
+            targets,
+            { session: reloaded.createGuangyaSession(reloaded.capture.token, '42'), source: { breadcrumbs } },
+            () => {},
+            (message) => logs.push(message)
+        );
+    reloaded.capture.token = 'token-a';
+    tasks = [completed];
+    assert.equal((await lookup()).get('101').match, 'movie:240832');
+    assert.equal((await lookup()).get('101').query, '超体');
+    for (const change of [{ status: 1 }, { status: 3 }, { fileDeleted: true }, { fileId: '102' }]) {
+        tasks = [{ ...completed, ...change }];
+        assert.equal((await lookup()).size, 0);
+    }
+    tasks = [{ ...completed, fileId: '83', isDir: true }];
+    const nested = [{ node: { ...rows[0].node, parentId: '83' } }];
+    assert.equal((await lookup(nested, [{ id: '42' }, { id: '83' }])).get('101').match, 'movie:240832');
+    assert.equal((await lookup(nested, [{ id: '84' }, { id: '83' }])).size, 0);
+    const before = taskReads;
+    assert.equal((await lookup([{ node: { ...rows[0].node, size: 1001 } }])).size, 0);
+    assert.equal(taskReads, before);
+    tasks = undefined;
+    assert.equal((await lookup()).size, 0);
+    assert.match(logs.at(-1), /云添加记录暂未核对/);
+    account = 'account-b';
+    reloaded.capture.token = 'token-b';
+    const beforeSwitch = taskReads;
+    assert.equal((await lookup()).size, 0);
+    assert.equal(taskReads, beforeSwitch);
 });
 
 test('directory scans distinguish unavailable subtitles from checked subtitles with no matching language', async () => {

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      1.0.27
+// @version      1.0.28
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -187,7 +187,7 @@ SOFTWARE.
             (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1))
     )
         return;
-    const VERSION = '1.0.27';
+    const VERSION = '1.0.28';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const nativeFetch = page.fetch.bind(page);
     const capture = { token: '' };
@@ -439,13 +439,17 @@ SOFTWARE.
             dt: '4',
         };
     }
-    async function requestGuangya(session, endpoint, body) {
+    async function requestGuangya(session, endpoint, body, { cloud = false, timeout } = {}) {
         const token = await session.getToken();
-        return requestJson('https://api.guangyapan.com' + endpoint, {
-            method: 'POST',
-            headers: guangyaAuthHeaders(token),
-            body: JSON.stringify(body),
-        });
+        return requestJson(
+            'https://api.guangyapan.com' + endpoint,
+            {
+                method: 'POST',
+                headers: { ...guangyaAuthHeaders(token), ...(cloud ? capture.cloudHeaders : {}) },
+                body: JSON.stringify(body),
+            },
+            timeout
+        );
     }
     function nonNegativeInteger(value) {
         if ((typeof value !== 'number' && typeof value !== 'string') || String(value).trim() === '')
@@ -4360,11 +4364,15 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             ),
         ].slice(0, 40);
     }
-    async function mediaWorkDetail(client, type, id, check = () => {}) {
+    async function mediaWorkBaseDetail(client, type, id, check = () => {}) {
         check();
         const detail = await client.get(`/${type}/${id}`, { append_to_response: 'alternative_titles' });
         check();
         if (String(detail.id) !== String(id)) throw new Error('作品资料编号与目标不一致');
+        return detail;
+    }
+    async function mediaWorkDetail(client, type, id, check = () => {}) {
+        const detail = await mediaWorkBaseDetail(client, type, id, check);
         const result = { ...detail, workAliases: mediaWorkNames(detail) };
         try {
             const english = await client.get(`/${type}/${id}`, { language: 'en-US' });
@@ -4511,7 +4519,11 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 typeof info?.fileName === 'string' &&
                 key(info.fileName) === key(filename)
             )
-                return { index: null, name: basename(info.fileName) };
+                return {
+                    index: null,
+                    name: basename(info.fileName),
+                    size: nonNegativeInteger(info.fileSize),
+                };
             throw new Error('光鸭未返回种子文件清单');
         }
         if (!Array.isArray(list)) throw new Error('光鸭返回的种子文件清单格式异常');
@@ -4525,7 +4537,114 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         const { file, index } = matches[0];
         const fileIndex = nonNegativeInteger(file.fileIndex ?? index);
         if (fileIndex == null) throw new Error('光鸭返回的正片编号有误');
-        return { index: fileIndex, name: basename(file.fileName) };
+        return { index: fileIndex, name: basename(file.fileName), size: nonNegativeInteger(file.fileSize) };
+    }
+    const MOVIE_IMPORTS_KEY = 'guangya-movie-imports-v1';
+    function rememberMovieImport(account, folder, movie, { taskId, file }) {
+        const imports = new Map(GM_getValue(MOVIE_IMPORTS_KEY, []));
+        const key = JSON.stringify([account, taskId]);
+        imports.delete(key);
+        imports.set(key, {
+            account,
+            taskId,
+            folderId: folder.id,
+            filename: file.name,
+            size: file.size,
+            match: 'movie:' + movie.id,
+            query: movie.title,
+        });
+        evict(imports, 200);
+        GM_setValue(MOVIE_IMPORTS_KEY, [...imports]);
+    }
+    async function matchImportedMovies(rows, { session, source }, check, log) {
+        const matched = /* @__PURE__ */ new Map();
+        const imports = GM_getValue(MOVIE_IMPORTS_KEY, []);
+        if (!imports.length) return matched;
+        const candidates = rows.filter(
+            (row) => !mediaSkipBonusVideo(row.node) && !mediaRecords.get(row.node)
+        );
+        if (!candidates.length) return matched;
+        const selected = /* @__PURE__ */ new Map();
+        const breadcrumbs = source.breadcrumbs.map(({ id }, index, folders) => ({
+            id,
+            parentId: folders[index - 1]?.id ?? '0',
+        }));
+        for (const { node } of candidates) {
+            const name = node.name.normalize('NFC');
+            if (!selected.has(name)) selected.set(name, []);
+            selected.get(name).push({ ...node, ancestors: [...breadcrumbs, ...(node.ancestors || [])] });
+        }
+        const related = [];
+        for (const [, entry] of imports) {
+            const name = entry.filename.normalize('NFC');
+            const files = selected
+                .get(name)
+                ?.filter(
+                    (node) =>
+                        (node.parentId === entry.folderId ||
+                            node.ancestors.some(({ parentId }) => parentId === entry.folderId)) &&
+                        (!entry.size || node.size === entry.size)
+                );
+            if (files?.length) related.push({ entry, files });
+        }
+        if (!related.length) return matched;
+        const account = await guangyaAccount(session.token);
+        check();
+        if (!account) return matched;
+        const pending = new Map(
+            related
+                .filter(({ entry }) => entry.account === account)
+                .map((receipt) => [receipt.entry.taskId, receipt])
+        );
+        const ids = [...pending.keys()];
+        const conflicts = /* @__PURE__ */ new Set();
+        for (let offset = 0; offset < ids.length; offset += 50) {
+            check();
+            try {
+                const response = await requestGuangya(
+                    session,
+                    '/cloudcollection/v1/list_task',
+                    { taskIds: ids.slice(offset, offset + 50) },
+                    { cloud: true, timeout: 6e3 }
+                );
+                check();
+                await session.getToken();
+                check();
+                if (guangyaCode(response) !== 0) throw apiError('查询云添加任务', response);
+                const tasks = response.data?.list ?? [];
+                if (!Array.isArray(tasks)) throw new Error('云添加任务列表格式异常');
+                for (const task of tasks) {
+                    if (!task) continue;
+                    const receipt = pending.get(taskIdOf(task));
+                    const fileId = decimalId(task.fileId);
+                    if (!receipt || !fileId || Number(task.status) !== 2 || task.fileDeleted) continue;
+                    const { entry, files } = receipt;
+                    const landed = files.filter((node) => {
+                        if (!task.isDir) return node.id === fileId && node.parentId === entry.folderId;
+                        return (
+                            entry.size > 0 &&
+                            node.parentId === fileId &&
+                            node.ancestors.some(
+                                (folder) => folder.id === fileId && folder.parentId === entry.folderId
+                            )
+                        );
+                    });
+                    if (landed.length !== 1) continue;
+                    const { id } = landed[0];
+                    if (conflicts.has(id)) continue;
+                    if (matched.has(id) && matched.get(id).match !== entry.match) {
+                        matched.delete(id);
+                        conflicts.add(id);
+                    } else matched.set(id, entry);
+                }
+            } catch (error) {
+                check();
+                if (error.accountChanged) throw error;
+                log('云添加记录暂未核对 · ' + error.message);
+                return /* @__PURE__ */ new Map();
+            }
+        }
+        return matched;
     }
     async function importMovieRelease(release, folder, session, request = requestJson, log = () => {}) {
         let createSent = false;
@@ -4581,7 +4700,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         const taskId = taskIdOf(created.data) || taskIdOf(created);
         if (!taskId)
             throw Object.assign(new Error('光鸭未返回任务号，请在「云添加」核对'), { uncertain: true });
-        return taskId;
+        return { taskId, file };
     }
     function initMovieSearch(ui, log) {
         const form = ui.movieSearch;
@@ -4639,9 +4758,9 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 if (!next) {
                     const client = tmdbClient(credential);
                     const matched = await findMovieForImport(client, query);
-                    const detail = await client.get('/movie/' + matched.id);
+                    const detail = await mediaWorkBaseDetail(client, 'movie', matched.id);
                     if (revision !== queryRevision) return;
-                    movie = { title: matched.title, imdbId: detail.imdb_id };
+                    movie = { id: matched.id, title: detail.title || matched.title, imdbId: detail.imdb_id };
                 }
                 const candidate = selectMovieRelease(await searchTorrentioMovie(movie.imdbId), seenHashes);
                 if (revision !== queryRevision) return;
@@ -4710,12 +4829,18 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                     log('入库已有提交记录 · ' + submitted.get(key));
                     return display(submitted.get(key));
                 }
-                const taskId = await importMovieRelease(candidate, folder, session, requestJson, log);
+                const receipt = await importMovieRelease(candidate, folder, session, requestJson, log);
+                const { taskId } = receipt;
                 const message = '已提交 · ' + folder.path;
                 submitted.set(key, message);
                 evict(submitted, 100);
                 display(message, message + '\n任务号 ' + taskId);
                 log('入库已提交 · 任务号 ' + taskId + ' · 目标 ' + folder.path);
+                try {
+                    rememberMovieImport(account, folder, movie, receipt);
+                } catch (error) {
+                    log('未能保存影片识别记录 · ' + error.message);
+                }
             } catch (error) {
                 log((error.uncertain ? '入库结果待确认 · ' : '入库失败 · ') + error.message);
                 if (error.resourceRejected) {
@@ -6326,25 +6451,28 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 prefetch = flow.prefetchEmbedded(context);
                 mediaWorkCounts(rows);
                 const groups = /* @__PURE__ */ new Map();
+                const imported = await matchImportedMovies(rows, context, checkStopped, log);
                 await batchStage(
                     rows,
                     '复用整理记录与核对季集（视频）',
                     log,
                     async (row, verify) => {
-                        const saved = mediaRecords.get(row.node);
+                        const record = mediaRecords.get(row.node);
+                        const importedMovie = imported.get(row.node.id);
+                        const saved = record || importedMovie;
                         if (saved && !mediaSkipBonusVideo(row.node)) {
                             try {
                                 Object.assign(row, {
-                                    query: saved.query,
-                                    sourceYear: saved.sourceYear,
-                                    season: saved.season,
-                                    episode: saved.episode,
-                                    endEpisode: saved.endEpisode,
+                                    query: record ? saved.query : row.query,
+                                    sourceYear: record ? saved.sourceYear : row.sourceYear,
+                                    season: saved.season ?? null,
+                                    episode: saved.episode ?? null,
+                                    endEpisode: saved.endEpisode ?? null,
                                     aiAssisted: saved.aiAssisted,
                                 });
                                 await choose(row, saved.match);
                                 await validateEpisode(row);
-                                const conflict = mediaRecordScopeConflict(row, saved.type, row.detail);
+                                const conflict = mediaRecordScopeConflict(row, row.type, row.detail);
                                 if (conflict) {
                                     const parsed = parseMediaName(row.node.name, row.recognitionFolders);
                                     Object.assign(row, parsed, {
@@ -6371,6 +6499,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                                     return 'skipped';
                                 }
                                 if (readyRow(row)) {
+                                    if (importedMovie && !record) row.query = importedMovie.query;
                                     row.group = JSON.stringify([
                                         row.node.parentId,
                                         row.type,
@@ -6378,6 +6507,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                                         row.type === 'tv' ? '' : row.node.id,
                                     ]);
                                     row.reusedRecord = true;
+                                    if (!record)
+                                        log('复用云添加影片识别 · ' + row.node.name + ' → ' + row.title);
                                     return;
                                 }
                             } catch (error) {
