@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      1.0.32
+// @version      1.0.33
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
     'use strict';
-    const VERSION = '1.0.32';
+    const VERSION = '1.0.33';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const nativeFetch = page.fetch.bind(page);
     const capture = { token: '' };
@@ -4530,8 +4530,9 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             const filename = entry?.behaviorHints?.filename;
             if (typeof hash !== 'string' || !/^[a-f0-9]{40}$/i.test(hash)) continue;
             if (excludedHashes.has(hash.toLowerCase())) continue;
-            if (typeof filename !== 'string' || !/\.mkv$/i.test(filename) || mediaBonusName(filename))
-                continue;
+            if (typeof filename !== 'string' || mediaBonusName(filename)) continue;
+            const format = filename.match(/\.(mkv|mp4)$/i)?.[1].toLowerCase();
+            if (!format) continue;
             if (
                 episode &&
                 !subtitleEpisodeIdentity(filename.split(/[\\/]/).at(-1).slice(0, -4), episode).matched
@@ -4546,7 +4547,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             if (/杜比视界|\b(?:dv\d*|dovi|dolby[ .-]*vision|dvhe|dvh1)\b/i.test(label)) continue;
             const unit = size[2].toUpperCase();
             const bytes = Number(size[1]) * { MB: 1024 ** 2, GB: 1024 ** 3, TB: 1024 ** 4 }[unit];
-            if (!Number.isFinite(bytes) || bytes <= 0 || (best && bytes <= best.bytes)) continue;
+            if (!Number.isFinite(bytes) || bytes <= 0) continue;
+            if (best && (format === best.format ? bytes <= best.bytes : format === 'mp4')) continue;
             const resolution = /\b(?:2160p|4k|uhd)\b/i.test(label)
                 ? 2160
                 : /\b1080p\b/i.test(label)
@@ -4565,6 +4567,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             }
             best = {
                 filename,
+                format,
                 hash: hash.toLowerCase(),
                 fileIndex: episode ? nonNegativeInteger(entry.fileIdx) : null,
                 episode,
@@ -4641,7 +4644,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 return [{ file: file2, index: fileIndex }];
             });
         const matches = matchesIn(list);
-        if (matches.length !== 1) throw new Error('光鸭未能唯一确认所选正片 MKV');
+        if (matches.length !== 1) throw new Error('光鸭未能唯一确认所选视频');
         const { file, index } = matches[0];
         if (index == null) throw new Error('光鸭返回的正片编号有误');
         return { index, name: basename(file.fileName), size: nonNegativeInteger(file.fileSize) };
@@ -4924,14 +4927,18 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 if (revision !== queryRevision) return;
                 const candidate = selectMovieRelease(streams, seenHashes, episode);
                 if (!candidate) {
-                    const message = next ? '暂无其他符合规则的 MKV' : '无符合规则的 MKV';
+                    const message = next ? '暂无其他符合规则的 MKV 或 MP4' : '无符合规则的 MKV 或 MP4';
                     log(message);
                     return display(message);
                 }
                 release = candidate;
                 seenHashes.add(candidate.hash);
                 const source = candidate.disc ? '原盘标记' : candidate.remux ? 'REMUX' : '';
-                const quality = [candidate.resolution ? candidate.resolution + 'p' : '', source]
+                const quality = [
+                    candidate.format.toUpperCase(),
+                    candidate.resolution ? candidate.resolution + 'p' : '',
+                    source,
+                ]
                     .filter(Boolean)
                     .join(' ');
                 const title = episode

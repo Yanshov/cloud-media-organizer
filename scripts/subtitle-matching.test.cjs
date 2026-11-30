@@ -249,6 +249,20 @@ test('movie releases select the largest eligible MKV regardless of resolution or
     const terabyte = createRelease('2160p.WEB-DL', 1);
     terabyte.title = '💾 0.1 TB';
     assert.equal(selectMovieRelease([web4k, terabyte]).bytes, 0.1 * 1024 ** 4);
+    const mp4 = {
+        ...rejected,
+        behaviorHints: { filename: 'Example.MP4' },
+    };
+    const smallerMp4 = { ...mp4, title: '💾 75 GB' };
+    for (const streams of [
+        [mp4, web4k],
+        [web4k, mp4],
+    ]) {
+        assert.equal(selectMovieRelease(streams).filename, web4k.behaviorHints.filename);
+    }
+    assert.equal(selectMovieRelease([smallerMp4, mp4]).label, '110 GB');
+    assert.equal(selectMovieRelease([mp4]).format, 'mp4');
+    assert.equal(selectMovieRelease([{ ...mp4, description: 'DV HDR10' }]), undefined);
 });
 
 test('movie selection filters Dolby Vision tags while allowing HDR and Dolby audio', () => {
@@ -299,7 +313,7 @@ test('movie search advances manually before and after imports and logs service o
         'manual-next',
     ]) {
         const filename = 'Example.2018.1080p.WEB-DL.mkv';
-        const nextFilename = 'Example.2018.2160p.BluRay.REMUX.Other.mkv';
+        const nextFilename = 'Example.2018.2160p.Other.mp4';
         const calls = [];
         const logs = [];
         let catalogReads = 0;
@@ -387,7 +401,7 @@ test('movie search advances manually before and after imports and logs service o
             assert.equal(calls.length, previousRequests);
             assert.equal(controls.get('#movieSearchSize').textContent, '70 GB');
             await next.onclick();
-            assert.equal(controls.get('#movieSearchSize').textContent, '暂无其他符合规则的 MKV');
+            assert.equal(controls.get('#movieSearchSize').textContent, '暂无其他符合规则的 MKV 或 MP4');
             assert.equal(button.disabled, true);
             assert.equal(next.disabled, false);
             await form.onsubmit({ preventDefault() {} });
@@ -416,7 +430,7 @@ test('movie search advances manually before and after imports and logs service o
             const previousRequests = calls.length;
             exhaustCatalog = true;
             await next.onclick();
-            assert.equal(controls.get('#movieSearchSize').textContent, '暂无其他符合规则的 MKV');
+            assert.equal(controls.get('#movieSearchSize').textContent, '暂无其他符合规则的 MKV 或 MP4');
             assert.equal(button.disabled, true);
             assert.equal(next.disabled, false);
             exhaustCatalog = false;
@@ -484,7 +498,8 @@ function setupImportForm(matcher, logs) {
 }
 
 test('series search verifies episodes and imports only the selected member of a nested season pack', async () => {
-    const filename = (number) => 'Example.S01E0' + number + '.1080p.REMUX.mkv';
+    const filename = (number) =>
+        'Example.S01E0' + number + (number === 2 ? '.1080p.mp4' : '.1080p.REMUX.mkv');
     const hash = 'a'.repeat(40);
     const storage = new Map();
     const submitted = [];
