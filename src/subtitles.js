@@ -2837,6 +2837,7 @@ function subtitleReleaseEpisodeMatch(node, parsed, name) {
     }
     return false;
 }
+/** Uses the video stem when a matched Thunder candidate lacks a usable subtitle name. */
 function subtitleCandidateUploadName(row, candidate, name, ext) {
     try {
         return subtitleUploadName(name, ext);
@@ -2846,12 +2847,21 @@ function subtitleCandidateUploadName(row, candidate, name, ext) {
             !candidate.titleMatched ||
             candidate.hardMismatch ||
             candidate.opaque ||
-            !row.parsed?.tv ||
-            !exactSubtitleEpisode(candidate.embeddedVideoName || candidate.name, row.parsed) ||
             !['srt', 'ass', 'ssa', 'vtt'].includes(ext) ||
             candidate.ext !== ext
         )
             throw error;
+        if (row.parsed?.tv) {
+            if (!exactSubtitleEpisode(candidate.embeddedVideoName || candidate.name, row.parsed)) throw error;
+        } else if (
+            !row.parsed?.workResolved ||
+            name !== candidate.name ||
+            typeof name !== 'string' ||
+            !name.trim() ||
+            name.includes('.')
+        ) {
+            throw error;
+        }
         return subtitleUploadName(mediaStem(row.node.name) + '.' + ext, ext);
     }
 }

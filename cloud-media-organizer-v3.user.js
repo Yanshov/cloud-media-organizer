@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      1.0.33
+// @version      1.0.34
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
     'use strict';
-    const VERSION = '1.0.33';
+    const VERSION = '1.0.34';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const nativeFetch = page.fetch.bind(page);
     const capture = { token: '' };
@@ -10141,12 +10141,22 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                 !candidate.titleMatched ||
                 candidate.hardMismatch ||
                 candidate.opaque ||
-                !row.parsed?.tv ||
-                !exactSubtitleEpisode(candidate.embeddedVideoName || candidate.name, row.parsed) ||
                 !['srt', 'ass', 'ssa', 'vtt'].includes(ext) ||
                 candidate.ext !== ext
             )
                 throw error;
+            if (row.parsed?.tv) {
+                if (!exactSubtitleEpisode(candidate.embeddedVideoName || candidate.name, row.parsed))
+                    throw error;
+            } else if (
+                !row.parsed?.workResolved ||
+                name !== candidate.name ||
+                typeof name !== 'string' ||
+                !name.trim() ||
+                name.includes('.')
+            ) {
+                throw error;
+            }
             return subtitleUploadName(mediaStem(row.node.name) + '.' + ext, ext);
         }
     }
@@ -12711,7 +12721,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
         };
         const awaitingCheck = (row) => row.checkState && row.checkState !== 'done';
         const covered = (row) => !awaitingCheck(row) && subtitleCovered(row);
-        const searchLabels = { ...subtitleSearchLabels, choice: subtitleSearchLabels.unconfirmed };
+        const searchLabels = { ...subtitleSearchLabels, blocked: '已找到候选，暂不可补齐' };
         const readyToFill = (row) =>
             searching &&
             checkedScope !== null &&
@@ -12727,6 +12737,10 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
         const eligibleFill = (rows) => {
             const available = new Set(mergedSubtitleFillTargets(inventory, readyToFill, covered));
             return rows.filter((row) => available.has(row));
+        };
+        const fillSearchState = (row, canFill) => {
+            const state = subtitleSearchState(row);
+            return state === 'ready' && !canFill ? 'blocked' : state;
         };
         const videoState = (row, fillTargets = null) => {
             const media = row.media;
@@ -12783,7 +12797,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             return {
                 identity,
                 coverage,
-                search: subtitleSearchState(row),
+                search: fillSearchState(row, fillTargets?.has(row)),
                 execution,
                 canSearch,
                 canFill: fillTargets?.has(row) ?? false,
@@ -13192,9 +13206,10 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                 item.dataset.state = coverage2;
                 const badge = document.createElement('span');
                 badge.className = 'subtitle-badge';
+                const search = states.get(String(row.node.id))?.search;
                 const state =
                     searching && !pending && !embedded?.chinese && !row.writeBlocked
-                        ? searchLabels[subtitleSearchState(row)]
+                        ? searchLabels[search === 'choice' ? 'unconfirmed' : search]
                         : '';
                 badge.textContent = pendingFill(row)
                     ? '已找到字幕 · 待补齐'
@@ -14171,10 +14186,6 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                                         .join('；')
                             );
                         diag(
-                            '视频结果',
-                            `${row.node.name} · ${subtitleSearchLabels[subtitleSearchState(row)]}${row.selectedCandidate ? ' · ' + subtitleCandidateLabel(row.selectedCandidate) : ''}`
-                        );
-                        diag(
                             '单片耗时',
                             `${row.node.name} · ${((Date.now() - started) / 1e3).toFixed(1)} 秒`
                         );
@@ -14186,6 +14197,23 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                     8,
                     '复用整季缓存，迅雷、OpenSubtitles 和 AI 保持各自限速'
                 );
+                const fillTargets = new Set(eligibleFill(rows));
+                for (const row of rows) {
+                    const state = fillSearchState(row, fillTargets.has(row));
+                    const candidate = row.selectedCandidate;
+                    const blocker = state === 'blocked' && subtitleCandidateNameIssue(row, candidate);
+                    diag(
+                        '视频结果',
+                        [
+                            row.node.name,
+                            searchLabels[state],
+                            candidate && subtitleCandidateLabel(candidate),
+                            blocker,
+                        ]
+                            .filter(Boolean)
+                            .join(' · ')
+                    );
+                }
                 diag(
                     '整季缓存统计',
                     `命中 ${rows.filter((row) => row.seasonCacheHit).length}/${rows.filter((row) => row.parsed.tv).length} 个剧集视频，命中项已复用整季文件列表`
@@ -14235,7 +14263,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                     '找到候选 ' +
                     rows.filter((row) => row.autoCandidates?.length).length +
                     ' · 可补齐 ' +
-                    eligibleFill(rows).length +
+                    fillTargets.size +
                     (unconfirmed.length
                         ? ' · 同组字幕写入或关联待核对 ' + unconfirmed.length + ' 项，请查看日志'
                         : '');

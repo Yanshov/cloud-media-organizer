@@ -778,7 +778,7 @@ function initSubtitles(flow) {
     };
     const awaitingCheck = (row) => row.checkState && row.checkState !== 'done';
     const covered = (row) => !awaitingCheck(row) && subtitleCovered(row);
-    const searchLabels = { ...subtitleSearchLabels, choice: subtitleSearchLabels.unconfirmed };
+    const searchLabels = { ...subtitleSearchLabels, blocked: '已找到候选，暂不可补齐' };
     const readyToFill = (row) =>
         searching &&
         checkedScope !== null &&
@@ -794,6 +794,11 @@ function initSubtitles(flow) {
     const eligibleFill = (rows) => {
         const available = new Set(mergedSubtitleFillTargets(inventory, readyToFill, covered));
         return rows.filter((row) => available.has(row));
+    };
+    /** Reports whether a selected candidate passes the current fill checks. */
+    const fillSearchState = (row, canFill) => {
+        const state = subtitleSearchState(row);
+        return state === 'ready' && !canFill ? 'blocked' : state;
     };
     const videoState = (row, fillTargets = null) => {
         const media = row.media;
@@ -850,7 +855,7 @@ function initSubtitles(flow) {
         return {
             identity,
             coverage,
-            search: subtitleSearchState(row),
+            search: fillSearchState(row, fillTargets?.has(row)),
             execution,
             canSearch,
             canFill: fillTargets?.has(row) ?? false,
@@ -1251,9 +1256,10 @@ function initSubtitles(flow) {
             item.dataset.state = coverage;
             const badge = document.createElement('span');
             badge.className = 'subtitle-badge';
+            const search = states.get(String(row.node.id))?.search;
             const state =
                 searching && !pending && !embedded?.chinese && !row.writeBlocked
-                    ? searchLabels[subtitleSearchState(row)]
+                    ? searchLabels[search === 'choice' ? 'unconfirmed' : search]
                     : '';
             badge.textContent = pendingFill(row)
                 ? '已找到字幕 · 待补齐'
@@ -2208,10 +2214,6 @@ function initSubtitles(flow) {
                                     )
                                     .join('；')
                         );
-                    diag(
-                        '视频结果',
-                        `${row.node.name} · ${subtitleSearchLabels[subtitleSearchState(row)]}${row.selectedCandidate ? ' · ' + subtitleCandidateLabel(row.selectedCandidate) : ''}`
-                    );
                     diag('单片耗时', `${row.node.name} · ${((Date.now() - started) / 1000).toFixed(1)} 秒`);
                     meter(++done, rows.length);
                     flow.requestRender();
@@ -2221,6 +2223,23 @@ function initSubtitles(flow) {
                 8,
                 '复用整季缓存，迅雷、OpenSubtitles 和 AI 保持各自限速'
             );
+            const fillTargets = new Set(eligibleFill(rows));
+            for (const row of rows) {
+                const state = fillSearchState(row, fillTargets.has(row));
+                const candidate = row.selectedCandidate;
+                const blocker = state === 'blocked' && subtitleCandidateNameIssue(row, candidate);
+                diag(
+                    '视频结果',
+                    [
+                        row.node.name,
+                        searchLabels[state],
+                        candidate && subtitleCandidateLabel(candidate),
+                        blocker,
+                    ]
+                        .filter(Boolean)
+                        .join(' · ')
+                );
+            }
             diag(
                 '整季缓存统计',
                 `命中 ${rows.filter((row) => row.seasonCacheHit).length}/${rows.filter((row) => row.parsed.tv).length} 个剧集视频，命中项已复用整季文件列表`
@@ -2270,7 +2289,7 @@ function initSubtitles(flow) {
                 '找到候选 ' +
                 rows.filter((row) => row.autoCandidates?.length).length +
                 ' · 可补齐 ' +
-                eligibleFill(rows).length +
+                fillTargets.size +
                 (unconfirmed.length
                     ? ' · 同组字幕写入或关联待核对 ' + unconfirmed.length + ' 项，请查看日志'
                     : '');

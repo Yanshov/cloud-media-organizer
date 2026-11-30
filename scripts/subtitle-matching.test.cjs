@@ -16,7 +16,7 @@ function loadMatcher(storage = new Map(), fetchRequest = fetch, binaryRequest, e
     return vm.runInNewContext(
         '(() => {\n' +
             body +
-            '\nreturn { subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, mediaOrganizerWriter, mediaSubtitleLinks, mediaFileHistory, inspectExistingSubtitles, subtitleCoverageState, subtitleCanSupplement, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, mediaCanonicalResolver, findMovieForImport, initMovieSearch, selectMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
+            '\nreturn { subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, mediaOrganizerWriter, mediaSubtitleLinks, mediaFileHistory, inspectExistingSubtitles, subtitleCoverageState, subtitleCanSupplement, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, mediaCanonicalResolver, findMovieForImport, initMovieSearch, selectMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
         {
             window: { fetch: fetchRequest },
             AbortController,
@@ -1298,6 +1298,44 @@ test('local import and online candidates prepare the same subtitle and reject in
     const invalid = { ...entry, bytes: new TextEncoder().encode('<html>Not a subtitle</html>') };
     assert.equal((await plan(invalid))[0].state, 'invalid');
     await assert.rejects(prepare(row, invalid), /返回了 HTML 页面/);
+});
+
+test('a matched Thunder movie candidate with a bare title can reach the fill preview', async () => {
+    const matcher = loadMatcher();
+    const target = 'Mad.Detective.2007.CHINESE.1080p.BluRay.x264.DTS-FGT';
+    const row = {
+        node: { name: target + '.mkv' },
+        parsed: { query: '神探', year: '2007', tv: false, workResolved: true },
+        embedded: { unconfirmed: true, metadataUnconfirmed: true },
+        siblingNames: new Set(),
+    };
+    const candidate = { source: '迅雷', name: '神探', ext: 'srt', titleMatched: true, language: 'zh-cn' };
+    row.candidates = [candidate];
+    matcher.selectSubtitleCandidate(row, 'zh-cn');
+    assert.equal(row.selectedCandidate, candidate);
+    assert.equal(matcher.subtitleCoverageState(row), 'unconfirmed');
+    assert.equal(matcher.subtitleCanSupplement(row), true);
+    assert.equal(matcher.subtitleCandidateNameIssue(row, candidate), '');
+
+    const bytes = new TextEncoder().encode('1\n00:00:01,000 --> 00:00:09,000\n画面上是中文字幕。\n');
+    const prepare = (textBytes, ext = candidate.ext) =>
+        matcher.prepareOnlineSubtitle(
+            row,
+            candidate,
+            { language: 'zh-cn' },
+            { fetchFile: async () => ({ result: { fileName: candidate.name, ext }, bytes: textBytes }) },
+            () => {},
+            () => {}
+        );
+    const prepared = await prepare(bytes);
+    assert.equal(prepared.name, target + '.srt');
+    await assert.rejects(prepare(new TextEncoder().encode('<html>Not a subtitle</html>')), /HTML/);
+    const vtt = new TextEncoder().encode('WEBVTT\n\n00:00:01.000 --> 00:00:09.000\n画面上是中文字幕。\n');
+    await assert.rejects(prepare(vtt, 'vtt'), /扩展名/);
+    assert.match(matcher.subtitleCandidateNameIssue(row, { ...candidate, name: '神探.ass' }), /扩展名/);
+    assert.match(matcher.subtitleCandidateNameIssue(row, { ...candidate, titleMatched: false }), /扩展名/);
+    row.siblingNames.add(prepared.name.toLowerCase());
+    assert.match(matcher.subtitleCandidateNameIssue(row, candidate), /同名/);
 });
 
 test('online ranking prefers the matching release group among eligible candidates', () => {
