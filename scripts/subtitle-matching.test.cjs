@@ -1390,6 +1390,57 @@ test('a matched Thunder movie candidate with a bare title can reach the fill pre
     assert.match(matcher.subtitleCandidateNameIssue(row, candidate), /同名/);
 });
 
+test('film subtitle preflight handles truncated Thunder names and chooses a writable backup', async () => {
+    const matcher = loadMatcher();
+    const video = 'Mission.Impossible.Ghost.Protocol.2011.PROPER.2160p.BluRay.REMUX.HEVC-FGT';
+    const truncated = {
+        source: '迅雷',
+        name: 'Mission.Impossible.Ghost.Protocol.2011.BluRay.720p.x264.DTS-CnSCG.',
+        ext: 'srt',
+        titleMatched: true,
+        language: 'zh-cn',
+        bilingual: true,
+    };
+    const backup = { ...truncated, name: 'Mission.Impossible.Ghost.Protocol.2011.chs.srt', bilingual: false };
+    const row = {
+        node: { name: video + '.mkv' },
+        parsed: { query: '碟中谍4：幽灵协议', year: '2011', tv: false, workResolved: true },
+        candidates: [truncated, backup],
+        siblingNames: new Set(),
+    };
+    assert.equal(matcher.subtitleCandidateNameIssue(row, truncated), '');
+    matcher.selectSubtitleCandidate(row, 'zh-cn');
+    assert.equal(row.selectedCandidate, truncated);
+
+    const prepared = await matcher.prepareOnlineSubtitle(
+        row,
+        truncated,
+        { language: 'zh-cn' },
+        {
+            fetchFile: async () => ({
+                result: { fileName: truncated.name, ext: truncated.ext },
+                bytes: new TextEncoder().encode('1\n00:00:01,000 --> 00:00:09,000\n画面上是中文字幕。\n'),
+            }),
+        },
+        () => {},
+        () => {}
+    );
+    assert.equal(prepared.name, video + '.srt');
+    row.siblingNames.add(prepared.name.toLowerCase());
+    matcher.selectSubtitleCandidate(row, 'zh-cn');
+    assert.equal(row.autoCandidates[0], truncated);
+    assert.equal(row.selectedCandidate, backup);
+
+    row.siblingNames.clear();
+    const wrongExtension = { ...truncated, name: 'Mission.Impossible.Ghost.Protocol.2011.ass' };
+    row.candidates = [wrongExtension, backup];
+    matcher.selectSubtitleCandidate(row, 'zh-cn');
+    assert.equal(row.selectedCandidate, backup);
+    row.siblingNames.add(backup.name.toLowerCase());
+    matcher.selectSubtitleCandidate(row, 'zh-cn');
+    assert.match(matcher.subtitleCandidateNameIssue(row, row.selectedCandidate), /扩展名/);
+});
+
 test('online ranking prefers the matching release group among eligible candidates', () => {
     const matcher = loadMatcher();
     const candidate = (group) => ({

@@ -2857,8 +2857,8 @@ function subtitleCandidateUploadName(row, candidate, name, ext) {
             !row.parsed?.workResolved ||
             name !== candidate.name ||
             typeof name !== 'string' ||
-            !name.trim() ||
-            name.includes('.')
+            !name.replace(/[.\s]+$/, '') ||
+            (name.includes('.') && !name.trimEnd().endsWith('.'))
         ) {
             throw error;
         }
@@ -2877,6 +2877,16 @@ function subtitleUploadName(name, ext) {
     )
         throw new Error('字幕原名不可用或扩展名与正文格式不符，待处理');
     return name;
+}
+/** Reports whether a direct subtitle can use its planned name in the video directory. */
+function subtitleCandidateNameIssue(row, candidate) {
+    if (!candidate || isSubtitleArchive(candidate.ext)) return '';
+    try {
+        const name = subtitleCandidateUploadName(row, candidate, candidate.name, candidate.ext);
+        return row.siblingNames?.has(name.toLowerCase()) ? '目标目录已有同名项目，待处理：' + name : '';
+    } catch (error) {
+        return error.message;
+    }
 }
 function createSubtitleBodyReviewer(ai, log = () => {}, check = () => {}) {
     let parseFailures = 0;
@@ -3019,7 +3029,12 @@ function selectSubtitleCandidate(row, language) {
         );
     row.candidates = scored.map((item) => item.candidate);
     row.autoCandidates = scored.filter((item) => item.reliable).map((item) => item.candidate);
-    row.selectedCandidate = row.autoCandidates[0] || null;
+    row.selectedCandidate =
+        row.autoCandidates.find(
+            (candidate) => !candidate.opaque && !subtitleCandidateNameIssue(row, candidate)
+        ) ||
+        row.autoCandidates[0] ||
+        null;
     row.aiSuggested = !!row.selectedCandidate?.aiAccepted;
 }
 function subtitleCovered(row) {

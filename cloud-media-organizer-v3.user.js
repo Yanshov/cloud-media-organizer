@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      1.0.35
+// @version      1.0.36
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
     'use strict';
-    const VERSION = '1.0.35';
+    const VERSION = '1.0.36';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const nativeFetch = page.fetch.bind(page);
     const capture = { token: '' };
@@ -10181,8 +10181,8 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                 !row.parsed?.workResolved ||
                 name !== candidate.name ||
                 typeof name !== 'string' ||
-                !name.trim() ||
-                name.includes('.')
+                !name.replace(/[.\s]+$/, '') ||
+                (name.includes('.') && !name.trimEnd().endsWith('.'))
             ) {
                 throw error;
             }
@@ -10201,6 +10201,15 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
         )
             throw new Error('字幕原名不可用或扩展名与正文格式不符，待处理');
         return name;
+    }
+    function subtitleCandidateNameIssue(row, candidate) {
+        if (!candidate || isSubtitleArchive(candidate.ext)) return '';
+        try {
+            const name = subtitleCandidateUploadName(row, candidate, candidate.name, candidate.ext);
+            return row.siblingNames?.has(name.toLowerCase()) ? '目标目录已有同名项目，待处理：' + name : '';
+        } catch (error) {
+            return error.message;
+        }
     }
     function createSubtitleBodyReviewer(ai, log = () => {}, check = () => {}) {
         let parseFailures = 0;
@@ -10343,7 +10352,12 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             );
         row.candidates = scored.map((item) => item.candidate);
         row.autoCandidates = scored.filter((item) => item.reliable).map((item) => item.candidate);
-        row.selectedCandidate = row.autoCandidates[0] || null;
+        row.selectedCandidate =
+            row.autoCandidates.find(
+                (candidate) => !candidate.opaque && !subtitleCandidateNameIssue(row, candidate)
+            ) ||
+            row.autoCandidates[0] ||
+            null;
         row.aiSuggested = !!row.selectedCandidate?.aiAccepted;
     }
     function subtitleCovered(row) {
@@ -12525,15 +12539,6 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             if (known.has(id)) continue;
             known.add(id);
             row.subtitles.push(sub);
-        }
-    }
-    function subtitleCandidateNameIssue(row, candidate) {
-        if (!candidate || isSubtitleArchive(candidate.ext)) return '';
-        try {
-            const name = subtitleCandidateUploadName(row, candidate, candidate.name, candidate.ext);
-            return row.siblingNames?.has(name.toLowerCase()) ? '目标目录已有同名项目，待处理：' + name : '';
-        } catch (error) {
-            return error.message;
         }
     }
     function subtitleEpisodeRangeSummary(rows) {

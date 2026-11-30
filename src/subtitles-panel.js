@@ -556,15 +556,6 @@ async function recoverPanelSubtitles(drive, row, report, check) {
         row.subtitles.push(sub);
     }
 }
-function subtitleCandidateNameIssue(row, candidate) {
-    if (!candidate || isSubtitleArchive(candidate.ext)) return '';
-    try {
-        const name = subtitleCandidateUploadName(row, candidate, candidate.name, candidate.ext);
-        return row.siblingNames?.has(name.toLowerCase()) ? '目标目录已有同名项目，待处理：' + name : '';
-    } catch (error) {
-        return error.message;
-    }
-}
 function subtitleEpisodeRangeSummary(rows) {
     const ranges = [];
     const episodes = rows
