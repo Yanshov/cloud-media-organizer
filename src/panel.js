@@ -192,6 +192,10 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .movie-card-resource{font-weight:600;font-variant-numeric:tabular-nums}.movie-card p,.movie-card-episode{margin:4px 0}
 .movie-card p:empty{display:none}.movie-card p{line-height:1.4}
 .movie-card-filename{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.movie-episode-results{display:grid;gap:8px}
+.movie-episode-results:not(:empty){margin-top:8px}
+.movie-episode-results>.movie-release{border-top:1px solid var(--border);padding-top:8px;min-width:0}
+.movie-release h5{margin:0;font-size:14px}
 .movie-card label{display:flex;align-items:center;gap:4px;margin:0;font-size:14px}
 .movie-card input{width:4.2em;margin:0;padding:4px 6px}.movie-card button{padding:5px 9px;font-size:14px}
 .movie-card-import{background:var(--button);color:var(--button-text)}
@@ -468,16 +472,22 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                     <div class="movie-card-heading"><h4></h4><span class="movie-card-meta"></span></div>
                     <form class="movie-card-episode" aria-label="查找剧集资源" hidden>
                         <label>季<input name="season" type="number" min="0" step="1" value="1" required></label>
-                        <label>集<input name="episode" type="number" min="1" step="1" value="1" required></label>
-                        <button type="submit">查找本集</button>
+                        <button type="submit">查找整季</button>
+                        <button type="button" class="movie-import-season" disabled>一键入库</button>
                     </form>
+                    <p class="movie-card-status" role="status"></p>
+                    <div class="movie-episode-results"></div>
+                </article></template>
+                <template id="movieSearchRelease"><div class="movie-release">
+                    <h5 hidden></h5>
                     <p class="movie-card-resource"></p><p class="movie-card-filename"></p>
                     <p class="movie-card-status" role="status"></p>
                     <div class="movie-card-actions">
                         <button class="movie-card-import" type="button" title="保存到光鸭当前打开的目录" disabled>入库</button>
-                        <button class="movie-card-next" type="button" title="跳过这张卡片已展示的种子" disabled>下一候选</button>
+                        <button class="movie-card-previous" type="button" disabled>上一候选</button>
+                        <button class="movie-card-next" type="button" title="跳过当前电影或单集已展示的种子" disabled>下一候选</button>
                     </div>
-                </article></template>
+                </div></template>
             </section>
             <section id="subtitlePane" class="tool-pane" aria-labelledby="workspaceTitle" tabindex="0"></section>
             <section id="workspaceSettings" class="tool-pane" aria-labelledby="settingsTitle" hidden>

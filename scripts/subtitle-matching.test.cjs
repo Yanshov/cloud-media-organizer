@@ -390,7 +390,7 @@ test('movie search advances manually before and after imports and logs service o
         matcher.capture.token = 'test-token';
         const { input, results, form } = setupImportForm(matcher, logs);
         await form.onsubmit({ preventDefault() {} });
-        let { button, next, resource, status, filename: displayedFilename } = results.cards[0];
+        let { button, previous, next, resource, status, filename: displayedFilename } = results.cards[0];
         assert.equal(button.disabled, false);
         assert.equal(next.disabled, false);
         assert.equal(next.hidden, false);
@@ -402,6 +402,12 @@ test('movie search advances manually before and after imports and logs service o
             await next.onclick();
             assert.equal(calls.length, previousRequests);
             assert.match(resource.textContent, /MP4 .*70 GB/);
+            const requests = catalogReads;
+            previous.onclick();
+            assert.match(resource.textContent, /MKV .*80 GB/);
+            await next.onclick();
+            assert.match(resource.textContent, /MP4 .*70 GB/);
+            assert.equal(catalogReads, requests);
             assert.match(other.resource.textContent, /MKV .*80 GB/);
             assert.equal(other.button.disabled, false);
             await next.onclick();
@@ -409,7 +415,7 @@ test('movie search advances manually before and after imports and logs service o
             assert.equal(button.disabled, true);
             assert.equal(next.disabled, false);
             await form.onsubmit({ preventDefault() {} });
-            ({ button, next, resource, status, filename: displayedFilename } = results.cards[0]);
+            ({ button, previous, next, resource, status, filename: displayedFilename } = results.cards[0]);
             assert.match(resource.textContent, /MKV .*80 GB/);
         }
         await button.onclick();
@@ -453,6 +459,11 @@ test('movie search advances manually before and after imports and logs service o
             assert.equal(displayedFilename.textContent, nextFilename);
             assert.equal(button.disabled, false);
             assert.equal(next.disabled, false);
+            previous.onclick();
+            assert.match(status.textContent, /文件违规/);
+            assert.equal(button.disabled, true);
+            await next.onclick();
+            assert.equal(catalogReads, 3);
             rejectResource = false;
             await button.onclick();
             assert.ok(logs.some((line) => line.includes('入库已提交 · 任务号 test-task')));
@@ -502,39 +513,82 @@ function setupImportForm(matcher, logs) {
             this.cards.push(...cards);
         },
     };
-    const cloneNode = () => {
-        const episodeControls = {
-            '[name=season]': { value: '1' },
-            '[name=episode]': { value: '1' },
-            button: { disabled: false },
+    const cloneCard = () => {
+        const season = { value: '1' };
+        const batch = { disabled: true };
+        const episodeControls = { '[name=season]': season, '.movie-import-season': batch, button: {} };
+        const entries = {
+            rows: [],
+            replaceChildren(...rows) {
+                this.rows = rows;
+            },
+            append(...rows) {
+                this.rows.push(...rows);
+            },
         };
-        const card = {
+        return {
             heading: {},
             meta: {},
             episodeForm: { querySelector: (selector) => episodeControls[selector] },
+            season,
+            batch,
+            entries,
+            summary: {},
+            querySelector(selector) {
+                return {
+                    h4: this.heading,
+                    '.movie-card-meta': this.meta,
+                    form: this.episodeForm,
+                    '.movie-card-status': this.summary,
+                    '.movie-episode-results': this.entries,
+                }[selector];
+            },
+            get resource() {
+                return entries.rows[0]?.resource;
+            },
+            get filename() {
+                return entries.rows[0]?.filename;
+            },
+            get status() {
+                return entries.rows[0]?.status;
+            },
+            get button() {
+                return entries.rows[0]?.button;
+            },
+            get previous() {
+                return entries.rows[0]?.previous;
+            },
+            get next() {
+                return entries.rows[0]?.next;
+            },
+        };
+    };
+    const cloneRelease = () => {
+        const release = {
+            heading: {},
             resource: {},
             filename: {},
             status: {},
             button: { disabled: true },
+            previous: { disabled: true },
             next: { disabled: true, hidden: false },
-            episode: episodeControls['[name=episode]'],
         };
         const selectors = {
-            h4: card.heading,
-            '.movie-card-meta': card.meta,
-            form: card.episodeForm,
-            '.movie-card-resource': card.resource,
-            '.movie-card-filename': card.filename,
-            '.movie-card-status': card.status,
-            '.movie-card-import': card.button,
-            '.movie-card-next': card.next,
+            h5: release.heading,
+            '.movie-card-resource': release.resource,
+            '.movie-card-filename': release.filename,
+            '.movie-card-status': release.status,
+            '.movie-card-import': release.button,
+            '.movie-card-previous': release.previous,
+            '.movie-card-next': release.next,
         };
-        return { ...card, querySelector: (selector) => selectors[selector] };
+        return { ...release, querySelector: (selector) => selectors[selector] };
     };
     const elements = {
         '#movieSearchSummary': summary,
         '#movieSearchResults': results,
-        '#movieSearchCard': { content: { firstElementChild: { cloneNode } } },
+        '#movieSearchCard': { content: { firstElementChild: { cloneNode: cloneCard } } },
+        '#movieSearchRelease': { content: { firstElementChild: { cloneNode: cloneRelease } } },
     };
     const section = { querySelector: (selector) => elements[selector] };
     matcher.initMovieSearch(
@@ -544,7 +598,7 @@ function setupImportForm(matcher, logs) {
     return { input, form, results, summary };
 }
 
-test('series search verifies episodes and imports only the selected member of a nested season pack', async () => {
+test('season search and batch import use only verified members of a nested season pack', async () => {
     const filename = (number) =>
         'Example.S01E0' + number + (number === 2 ? '.1080p.mp4' : '.1080p.REMUX.mkv');
     const hash = 'a'.repeat(40);
@@ -639,39 +693,43 @@ test('series search verifies episodes and imports only the selected member of a 
     assert.equal(results.cards.length, 2);
     const [movie, series] = results.cards;
     assert.equal(movie.episodeForm.hidden, true);
-    const { episodeForm, episode, resource, status, button } = series;
+    const { episodeForm, entries, batch, season, summary } = series;
     assert.equal(episodeForm.hidden, false);
-    assert.equal(button.disabled, true);
+    assert.equal(batch.disabled, true);
     assert.ok(catalog.every((path) => !path.startsWith('/stream/series/')));
     const search = () => episodeForm.onsubmit({ preventDefault() {} });
     await search();
-    assert.equal(catalog.at(-1), '/stream/series/tt1234567:1:1.json');
-    assert.match(resource.textContent, /MKV .*1 GB/);
-    await button.onclick();
-    assert.match(status.textContent, /未能唯一确认/);
-    assert.equal(submitted.length, 0);
+    assert.deepEqual(catalog.filter((path) => path.startsWith('/stream/series/')).sort(), [
+        '/stream/series/tt1234567:1:1.json',
+        '/stream/series/tt1234567:1:2.json',
+    ]);
+    const [first, second] = entries.rows;
+    assert.match(first.resource.textContent, /MKV .*1 GB/);
+    assert.match(second.resource.textContent, /MP4 .*2 GB/);
+    assert.match(summary.textContent, /2\/2/);
+    await batch.onclick();
+    assert.match(first.status.textContent, /未能唯一确认/);
+    assert.match(summary.textContent, /已提交 1 集.*失败 1 集/);
+    assert.equal(submitted.length, 1);
+    assert.deepEqual(submitted[0].fileIndexes, [5]);
     wrongIndex = false;
-    await button.onclick();
-    assert.deepEqual(submitted[0].fileIndexes, [4]);
-    assert.equal(submitted[0].newName, filename(1));
-    episode.value = '2';
-    episode.oninput();
-    assert.equal(button.disabled, true);
     await search();
-    assert.equal(catalog.at(-1), '/stream/series/tt1234567:1:2.json');
-    assert.match(resource.textContent, /MP4 .*2 GB/);
-    await button.onclick();
-    assert.deepEqual(submitted[1].fileIndexes, [5]);
+    assert.equal(entries.rows[0], first);
+    await batch.onclick();
+    assert.equal(submitted.length, 2);
+    assert.deepEqual(submitted[1].fileIndexes, [4]);
+    assert.equal(submitted[1].newName, filename(1));
+    assert.equal(batch.disabled, true);
     const receipts = storage.get('guangya-movie-imports-v1').map(([, entry]) => entry);
     assert.equal(receipts[1].match, 'tv:11');
     assert.equal(receipts[1].season, 1);
-    assert.equal(receipts[1].episode, 2);
-    episode.value = '3';
-    episode.oninput();
+    assert.equal(receipts[1].episode, 1);
+    season.value = '3';
+    season.oninput();
     await search();
-    assert.match(status.textContent, /未找到第 1 季第 3 集/);
+    assert.match(summary.textContent, /未找到第 3 季/);
     assert.equal(catalog.filter((path) => path.startsWith('/stream/series/')).length, 2);
-    assert.equal(button.disabled, true);
+    assert.equal(batch.disabled, true);
 });
 
 test('movie import receipts only resolve verified files from completed tasks in the current account', async () => {
