@@ -181,13 +181,21 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .workspace-header.dragging{cursor:grabbing}.workspace-header.pinned{cursor:default}.workspace-window-actions{display:flex;align-items:center;gap:8px}
 .workspace-movie-search{display:flex;align-items:center;gap:6px;flex:1;min-width:0;font-size:14px;cursor:default}
 .workspace-movie-search input{width:clamp(100px,22cqw,260px);flex:0 1 auto;margin:0;padding:5px 9px;user-select:text}
-.workspace-movie-search select{width:auto;flex:none;margin:0;padding:5px 6px}
-.workspace-episode-fields:not([hidden]){display:flex;gap:4px;flex:none}
-.workspace-episode-fields label{display:flex;align-items:center;gap:3px;margin:0;white-space:nowrap}
-.workspace-movie-search .workspace-episode-fields input{width:3.3em;flex:none;padding:5px 4px}
 .workspace-movie-search button{padding:5px 9px;white-space:nowrap;flex:none}
-.workspace-movie-search output{color:var(--muted);min-width:0;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.workspace-movie-search output[data-found]{color:var(--text);font-weight:600;font-variant-numeric:tabular-nums}
+#movieResults{flex:none;margin-bottom:16px;padding-bottom:12px;border-bottom:1px solid var(--border)}
+#movieSearchSummary{margin:0 0 6px;color:var(--muted);font-size:14px}
+#movieSearchResults{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:8px;max-height:36cqh;overflow:auto;overscroll-behavior:contain}
+#movieSearchResults:empty{display:none}
+.movie-card{min-width:0;padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--panel)}
+.movie-card-heading,.movie-card-actions,.movie-card-episode{display:flex;align-items:center;flex-wrap:wrap;gap:6px 9px}
+.movie-card h4{line-height:1.4}.movie-card-meta,.movie-card-status,.movie-card-filename{color:var(--muted);font-size:13px}
+.movie-card-resource{font-weight:600;font-variant-numeric:tabular-nums}.movie-card p,.movie-card-episode{margin:4px 0}
+.movie-card p:empty{display:none}.movie-card p{line-height:1.4}
+.movie-card-filename{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.movie-card label{display:flex;align-items:center;gap:4px;margin:0;font-size:14px}
+.movie-card input{width:4.2em;margin:0;padding:4px 6px}.movie-card button{padding:5px 9px;font-size:14px}
+.movie-card-import{background:var(--button);color:var(--button-text)}
+.movie-card-import:hover:not(:disabled){background:var(--button-hover)}
 #settingsWorkspace{display:flex;align-items:center;gap:6px;padding:5px 10px;font-size:15px;white-space:nowrap}
 #settingsWorkspace svg{width:16px;height:16px;flex:none}
 #settingsWorkspace[aria-expanded=true]{background:var(--tint)}
@@ -358,19 +366,11 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 @container(max-height:660px){#workspaceSettings .sync-item label{margin:2px 0}#workspaceSettings .sync-item input:not([type=checkbox]),#workspaceSettings .sync-item select{min-height:34px;padding-block:4px}#settingsBasics{margin-bottom:10px}}
 @container(max-width:790px){
     .workspace-header,.workspace-body{--surface-pad:12px}
-    .workspace-header:has(.workspace-episode-fields:not([hidden])){height:auto;min-height:52px;flex-wrap:wrap;gap:5px;padding-block:6px}
-    .workspace-movie-search:has(.workspace-episode-fields:not([hidden])){order:1;flex-basis:100%;flex-wrap:wrap}
     .settings-heading,.settings-appearance{flex-wrap:wrap}
     #settingsBasics{grid-template-columns:minmax(0,1fr);gap:10px;margin-bottom:10px}
     #settingsModels{grid-template-columns:minmax(0,1fr);grid-template-rows:auto;align-content:start;flex-basis:auto;flex-grow:0}
     #settingsModels .sync-item>section{overflow:visible}
     .tool-list-heading{flex-wrap:wrap;gap:5px}#subtitleFilters{margin-left:auto}
-}
-@container(max-width:620px){
-    .workspace-header:has(.workspace-movie-search:not([hidden])){height:auto;min-height:52px;flex-wrap:wrap;gap:5px;padding-block:6px}
-    .workspace-movie-search{order:1;flex-basis:100%;flex-wrap:wrap}
-    .workspace-movie-search input[type=search]{width:auto;min-width:8em;flex:1}
-    .workspace-movie-search output{max-width:42cqw}
 }
 @media(max-width:900px) and (pointer:coarse){
     :host{right:8px!important;bottom:calc(8px + env(safe-area-inset-bottom))!important}
@@ -388,18 +388,11 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
     .workspace-window-actions{gap:3px}
     .workspace-window-actions button{display:grid;place-items:center;width:38px;height:40px;padding:5px;font-size:0}
     .workspace-window-actions svg{width:20px;height:20px}
-    .workspace-movie-search{display:grid;flex:1 0 100%;width:100%;gap:5px;grid-template-columns:auto minmax(0,1fr) auto auto;
-        grid-template-areas:'type query query search' 'episode episode . .' 'size size import next'}
-    .workspace-movie-search #movieSearchType{grid-area:type;width:100%;min-width:0;min-height:42px;padding:5px}
-    .workspace-movie-search #movieSearchQuery{grid-area:query;width:100%;min-width:0;min-height:42px;padding:6px 8px;font-size:16px}
-    .workspace-movie-search button[type=submit]{grid-area:search;min-height:42px;padding:6px 9px}
-    .workspace-movie-search .workspace-episode-fields:not([hidden]){grid-area:episode;display:flex;justify-content:flex-start;gap:8px}
-    .workspace-movie-search .workspace-episode-fields label{display:flex;align-items:center;gap:4px;margin:0;font-size:14px}
-    .workspace-movie-search .workspace-episode-fields input{width:4.2em;min-height:42px;margin:0;padding:5px}
-    .workspace-movie-search output{grid-area:size;align-self:center;max-width:none;white-space:normal;overflow-wrap:anywhere;line-height:1.3}
-    .workspace-movie-search #movieImport{grid-area:import}
-    .workspace-movie-search #movieNext{grid-area:next}
-    .workspace-movie-search:has(#movieEpisodeFields[hidden]){grid-template-areas:'type query query search' 'size size import next'}
+    .workspace-movie-search{order:1;flex:1 0 100%}
+    .workspace-movie-search #movieSearchQuery{width:auto;flex:1;min-height:42px;padding:6px 8px;font-size:16px}
+    .workspace-movie-search button{min-height:42px;padding:6px 9px}
+    #movieSearchResults{grid-template-columns:minmax(0,1fr);max-height:42cqh}
+    .movie-card button,.movie-card input{min-height:42px}
     .workspace-window-actions #settingsWorkspace,.workspace-window-actions #pinWorkspace,.workspace-window-actions #closeWorkspace{font-size:0}
     .tool-surface{padding:10px var(--surface-pad) 0}
     .tool-commandbar{gap:6px;margin-bottom:8px;padding-bottom:8px}
@@ -458,16 +451,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         <header class="workspace-header">
             <h2 id="workspaceTitle">影视整理</h2>
             <form id="movieSearch" class="workspace-movie-search" aria-label="搜索影视资源入库">
-                <select id="movieSearchType" aria-label="作品类型"><option value="movie">电影</option><option value="tv">剧集</option></select>
-                <input id="movieSearchQuery" type="search" placeholder="输入电影名" aria-label="电影名，可加年份" autocomplete="off" maxlength="160" required>
-                <span id="movieEpisodeFields" class="workspace-episode-fields" hidden>
-                    <label>季<input id="movieSearchSeason" type="number" min="0" step="1" value="1" required disabled></label>
-                    <label>集<input id="movieSearchEpisode" type="number" min="1" step="1" value="1" required disabled></label>
-                </span>
+                <input id="movieSearchQuery" type="search" placeholder="搜索电影或剧集" aria-label="电影名或剧名，可加年份" autocomplete="off" maxlength="160" required>
                 <button type="submit">搜索</button>
-                <output id="movieSearchSize" for="movieSearchQuery" role="status" aria-live="polite"></output>
-                <button id="movieImport" type="button" disabled>入库</button>
-                <button id="movieNext" type="button" title="重新搜索当前电影或单集，跳过已展示的种子" disabled>下一候选</button>
             </form>
             <div class="workspace-window-actions">
                 <button id="settingsWorkspace" type="button" aria-controls="workspaceSettings" aria-expanded="false">设置</button>
@@ -476,6 +461,24 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             </div>
         </header>
         <div class="workspace-body">
+            <section id="movieResults" aria-label="影视搜索结果" hidden>
+                <p id="movieSearchSummary" role="status"></p>
+                <div id="movieSearchResults" tabindex="0" aria-label="作品列表"></div>
+                <template id="movieSearchCard"><article class="movie-card">
+                    <div class="movie-card-heading"><h4></h4><span class="movie-card-meta"></span></div>
+                    <form class="movie-card-episode" aria-label="查找剧集资源" hidden>
+                        <label>季<input name="season" type="number" min="0" step="1" value="1" required></label>
+                        <label>集<input name="episode" type="number" min="1" step="1" value="1" required></label>
+                        <button type="submit">查找本集</button>
+                    </form>
+                    <p class="movie-card-resource"></p><p class="movie-card-filename"></p>
+                    <p class="movie-card-status" role="status"></p>
+                    <div class="movie-card-actions">
+                        <button class="movie-card-import" type="button" title="保存到光鸭当前打开的目录" disabled>入库</button>
+                        <button class="movie-card-next" type="button" title="跳过这张卡片已展示的种子" disabled>下一候选</button>
+                    </div>
+                </article></template>
+            </section>
             <section id="subtitlePane" class="tool-pane" aria-labelledby="workspaceTitle" tabindex="0"></section>
             <section id="workspaceSettings" class="tool-pane" aria-labelledby="settingsTitle" hidden>
                 <div class="settings-main">
@@ -726,10 +729,13 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             detail.append(summary, copy, log);
         }
         arrangeToolPane(pane);
+        const movieResults = root.querySelector('#movieResults');
+        pane.querySelector('.tool-surface').prepend(movieResults);
         const elements = new Map();
         const settingsSections = [];
         const ui = {
             movieSearch,
+            movieResults,
             get: (name) => {
                 if (!elements.has(name))
                     elements.set(

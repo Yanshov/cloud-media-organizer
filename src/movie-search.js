@@ -1,45 +1,31 @@
-/** Resolves a title and optional year to an unambiguous TMDB work of the chosen type. */
-async function findMovieForImport(client, input, type = 'movie') {
+/** Lists matching TMDB works, putting exact titles and title prefixes first. */
+async function searchImportWorks(client, input) {
     const query = input.normalize('NFKC').trim();
     const suffix = query.match(/\s*\(((?:19|20)\d{2})\)$|\s+((?:19|20)\d{2})$/);
     const year = Number(suffix?.[1] || suffix?.[2]) <= new Date().getFullYear() + 1 ? suffix : null;
     const title = year ? query.slice(0, year.index).trim() : query;
     const results = await client.search(title);
-    const date = (work) => (type === 'tv' ? work.first_air_date : work.release_date);
-    const candidates = results.filter(
-        (work) => work.media_type === type && (!year || date(work)?.startsWith(year[1] || year[2]))
-    );
     const queryKey = titleKey(title);
-    const names = (work) => [
-        work.title,
-        work.name,
-        work.original_title,
-        work.original_name,
-        ...(work.titleAliases || []),
-    ];
-    const exact = candidates.filter((movie) => names(movie).some((alias) => titleKey(alias) === queryKey));
-    if (exact.length === 1) return exact[0];
-    const prefixed = exact.length
-        ? exact
-        : candidates.filter((movie) =>
-              names(movie).some((alias) => {
-                  const normalized = String(alias || '')
-                      .normalize('NFKC')
-                      .trim();
-                  return normalized
-                      .split(/[:：]|\s+[-–—]\s+/u)
-                      .slice(0, -1)
-                      .some((prefix) => titleKey(prefix) === queryKey);
-              })
-          );
-    if (prefixed.length === 1) return prefixed[0];
-    if (candidates.length === 1) return candidates[0];
-    if (!candidates.length)
-        throw new Error('TMDB 未找到' + (type === 'tv' ? '剧集' : '电影') + '，请检查名称和年份');
-    const examples = (prefixed.length ? prefixed : candidates)
-        .slice(0, 3)
-        .map((work) => [work.title || work.name, date(work)?.slice(0, 4)].filter(Boolean).join(' '));
-    throw new Error('请补充完整片名或年份 · ' + examples.join(' / '));
+    const wantedYear = year?.[1] || year?.[2];
+    return results
+        .flatMap((item) => {
+            const type = item.media_type;
+            const title = item.title || item.name;
+            const year = (item.release_date || item.first_air_date || '').slice(0, 4);
+            if (!['movie', 'tv'].includes(type) || !title || (wantedYear && year !== wantedYear)) return [];
+            const names = [title, item.original_title, item.original_name, ...(item.titleAliases || [])]
+                .filter(Boolean)
+                .map(titleKey);
+            const rank = names.includes(queryKey)
+                ? 0
+                : names.some((name) => name.startsWith(queryKey))
+                  ? 1
+                  : names.some((name) => name.includes(queryKey))
+                    ? 2
+                    : 3;
+            return [{ id: item.id, type, title, year, rank }];
+        })
+        .sort((left, right) => left.rank - right.rank);
 }
 
 /** Selects the largest eligible MKV, or the largest eligible MP4 as a fallback. */
@@ -331,209 +317,262 @@ async function importMovieRelease(release, folder, session, request = requestJso
     return { taskId, file };
 }
 
-/** Connects movie and single-episode search and import to the workspace header. */
+/** Resolves the work and verifies the requested episode before searching for a resource. */
+async function loadImportWork(client, match, season, episode, check) {
+    const { id, type } = match;
+    const detail = await mediaWorkBaseDetail(client, type, id, check);
+    const work = {
+        id,
+        type,
+        title: detail.title || detail.name || match.title,
+        imdbId: detail.imdb_id,
+    };
+    if (type !== 'tv') return work;
+    if (!detail.seasons?.some((item) => item.season_number === season))
+        throw new Error('TMDB 未找到第 ' + season + ' 季');
+    const seriesPath = '/tv/' + id;
+    const [seasonDetail, ids] = await Promise.all([
+        client.get(seriesPath + '/season/' + season),
+        client.get(seriesPath + '/external_ids'),
+    ]);
+    check();
+    if (!seasonDetail.episodes?.some((item) => item.episode_number === episode))
+        throw new Error('TMDB 未找到第 ' + season + ' 季第 ' + episode + ' 集');
+    return {
+        ...work,
+        imdbId: ids.imdb_id,
+        episode: { tv: true, season, episode, seasons: detail.seasons },
+    };
+}
+
+/** Connects title search and independent resource cards to the workspace. */
 function initMovieSearch(ui, log) {
     const form = ui.movieSearch;
-    const typeInput = form.querySelector('#movieSearchType');
     const input = form.querySelector('#movieSearchQuery');
-    const episodeFields = form.querySelector('#movieEpisodeFields');
-    const seasonInput = form.querySelector('#movieSearchSeason');
-    const episodeInput = form.querySelector('#movieSearchEpisode');
-    const output = form.querySelector('#movieSearchSize');
-    const importButton = form.querySelector('#movieImport');
-    const nextButton = form.querySelector('#movieNext');
-    const searchButton = form.querySelector('button[type=submit]');
+    const section = ui.movieResults;
+    const summary = section.querySelector('#movieSearchSummary');
+    const results = section.querySelector('#movieSearchResults');
+    const template = section.querySelector('#movieSearchCard');
     const submitted = new Map();
-    const rejectedHashes = new Set();
-    const seenHashes = new Set();
-    let release;
-    let movie;
+    const submitting = new Set();
     let queryRevision = 0;
-    const display = (message, details = message, found = false) => {
-        output.textContent = message;
-        output.title = details;
-        output.toggleAttribute('data-found', found);
-    };
-    const reset = () => {
-        release = undefined;
-        movie = undefined;
-        rejectedHashes.clear();
-        seenHashes.clear();
-        display('');
-        importButton.disabled = true;
-        nextButton.disabled = true;
-    };
-    const invalidateQuery = () => {
-        queryRevision++;
-        reset();
-    };
-    input.oninput = seasonInput.oninput = episodeInput.oninput = invalidateQuery;
-    /** Keeps episode controls in sync with type and prevents editing the target during import. */
-    const updateFields = (importing = false) => {
-        const tv = typeInput.value === 'tv';
-        typeInput.disabled = input.disabled = importing;
-        seasonInput.disabled = episodeInput.disabled = importing || !tv;
-        episodeFields.hidden = !tv;
-        input.placeholder = tv ? '输入剧名' : '输入电影名';
-        input.setAttribute('aria-label', tv ? '剧名，可加年份' : '电影名，可加年份');
-    };
-    typeInput.onchange = () => {
-        invalidateQuery();
-        updateFields();
-    };
-    updateFields();
-    const search = async (next = false) => {
-        if (searchButton.disabled) return;
-        if (next) {
+
+    /** Keeps the episode, shown candidates and selected resource scoped to one result. */
+    const createCard = (match, client, revision) => {
+        const card = template.content.firstElementChild.cloneNode(true);
+        const name = card.querySelector('h4');
+        const meta = card.querySelector('.movie-card-meta');
+        const resource = card.querySelector('.movie-card-resource');
+        const filename = card.querySelector('.movie-card-filename');
+        const status = card.querySelector('.movie-card-status');
+        const episodeForm = card.querySelector('form');
+        const seasonInput = episodeForm.querySelector('[name=season]');
+        const episodeInput = episodeForm.querySelector('[name=episode]');
+        const episodeButton = episodeForm.querySelector('button');
+        const importButton = card.querySelector('.movie-card-import');
+        const nextButton = card.querySelector('.movie-card-next');
+        const tv = match.type === 'tv';
+        const seen = new Set();
+        let work, release;
+        name.textContent = match.title;
+        meta.textContent = [tv ? '剧集' : '电影', match.year].filter(Boolean).join(' · ');
+        episodeForm.hidden = !tv;
+        status.textContent = tv ? '选择季和集后查找资源' : '等待查询资源';
+
+        /** Disables controls during a request and prevents repeat submission of the current candidate. */
+        const setControls = (busy, blocked = false) => {
+            seasonInput.disabled = episodeInput.disabled = episodeButton.disabled = busy;
+            importButton.disabled = busy || !release || blocked;
+            nextButton.disabled = busy || (tv && !work);
+        };
+        const resetResource = () => {
             release = undefined;
-            importButton.disabled = nextButton.disabled = true;
-        } else reset();
-        const revision = queryRevision;
+            resource.textContent = '';
+            filename.textContent = filename.title = status.title = '';
+        };
+        const isCurrent = () => revision === queryRevision;
+        const checkCurrent = () => {
+            if (!isCurrent()) throw new Error('搜索已更新');
+        };
+
+        const searchRelease = async (next = false) => {
+            if (!isCurrent()) return;
+            if (!next) {
+                seen.clear();
+                work = undefined;
+            }
+            resetResource();
+            setControls(true);
+            status.textContent = '查找资源中…';
+            try {
+                if (!work) {
+                    const season = nonNegativeInteger(seasonInput.value);
+                    const episode = nonNegativeInteger(episodeInput.value);
+                    if (tv && (season == null || !episode)) throw new Error('请输入有效的季号和集号');
+                    work = await loadImportWork(client, match, season, episode, checkCurrent);
+                }
+                checkCurrent();
+                if (next)
+                    log('重新搜索下一候选 · ' + work.title + ' · 已排除 ' + seen.size + ' 个已展示种子');
+                const streams = await searchTorrentioMovie(work.imdbId, work.episode);
+                checkCurrent();
+                release = selectMovieRelease(streams, seen, work.episode);
+                if (!release) {
+                    status.textContent = seen.size
+                        ? '暂无其他符合规则的 MKV 或 MP4'
+                        : '无符合规则的 MKV 或 MP4';
+                    log(work.title + ' · ' + status.textContent);
+                    return;
+                }
+                seen.add(release.hash);
+                const quality = [
+                    release.format.toUpperCase(),
+                    release.resolution ? release.resolution + 'p' : '',
+                    release.disc ? '原盘标记' : release.remux ? 'REMUX' : '',
+                    release.label,
+                ].filter(Boolean);
+                resource.textContent = quality.join(' · ');
+                filename.textContent = filename.title = release.filename;
+                status.textContent = '';
+                const title = work.episode
+                    ? work.title + ' · 第 ' + work.episode.season + ' 季第 ' + work.episode.episode + ' 集'
+                    : work.title;
+                log('选中候选 · ' + title + ' · ' + resource.textContent + ' · ' + release.filename);
+            } catch (error) {
+                if (isCurrent()) {
+                    log('搜索失败 · ' + match.title + ' · ' + error.message);
+                    status.textContent = error.message;
+                }
+            } finally {
+                setControls(false);
+            }
+        };
+
+        seasonInput.oninput = episodeInput.oninput = () => {
+            work = undefined;
+            resetResource();
+            status.textContent = '点击「查找本集」';
+            setControls(false);
+        };
+        episodeForm.onsubmit = (event) => {
+            event.preventDefault();
+            if (!episodeButton.disabled) return searchRelease();
+        };
+        nextButton.onclick = () => {
+            if (!nextButton.disabled) return searchRelease(true);
+        };
+        importButton.onclick = async () => {
+            if (!isCurrent() || !release || importButton.disabled) return;
+            const folder = currentGuangyaFolder();
+            const token = capture.token;
+            if (!folder || !token) {
+                status.textContent = '请先打开光鸭的目标文件夹';
+                log('入库未开始 · ' + status.textContent);
+                return;
+            }
+            const candidate = release;
+            const session = createGuangyaSession(token, folder.id);
+            let reservedKey;
+            let blocked = false;
+            setControls(true);
+            status.textContent = '光鸭解析中…';
+            status.title = '';
+            log('入库开始 · ' + candidate.filename + ' · ' + candidate.label + ' · 目标 ' + folder.path);
+            try {
+                log('核对光鸭账号');
+                const account = await guangyaAccount(token);
+                if (!account) throw new Error('无法核对光鸭账号，请刷新后重试');
+                const key = JSON.stringify([
+                    account,
+                    folder.id,
+                    candidate.hash,
+                    candidate.episode ? (candidate.fileIndex ?? candidate.filename) : null,
+                ]);
+                if (submitted.has(key)) {
+                    status.textContent = submitted.get(key);
+                    log('入库已有提交记录 · ' + status.textContent);
+                    blocked = true;
+                    return;
+                }
+                if (submitting.has(key)) {
+                    status.textContent = '同一资源正在提交，请稍后查看';
+                    return;
+                }
+                submitting.add(key);
+                reservedKey = key;
+                const receipt = await importMovieRelease(candidate, folder, session, requestJson, log);
+                const { taskId } = receipt;
+                const message = '已提交 · ' + folder.path;
+                submitted.set(key, message);
+                evict(submitted, 100);
+                blocked = true;
+                status.textContent = message;
+                status.title = '任务号 ' + taskId;
+                log('入库已提交 · 任务号 ' + taskId + ' · 目标 ' + folder.path);
+                try {
+                    rememberMovieImport(account, folder, work, receipt);
+                } catch (error) {
+                    log('未能保存作品识别记录 · ' + error.message);
+                }
+            } catch (error) {
+                log((error.uncertain ? '入库结果待确认 · ' : '入库失败 · ') + error.message);
+                blocked = !!(error.resourceRejected || error.uncertain);
+                if (error.resourceRejected) log('可点击「下一候选」重新搜索，已排除当前种子');
+                if (error.uncertain && reservedKey) {
+                    submitted.set(reservedKey, error.message);
+                    evict(submitted, 100);
+                }
+                status.textContent = error.message;
+            } finally {
+                if (reservedKey) submitting.delete(reservedKey);
+                setControls(false, blocked);
+            }
+        };
+        return { card, tv, searchRelease };
+    };
+
+    const clear = () => {
+        results.replaceChildren();
+        summary.textContent = '';
+        return ++queryRevision;
+    };
+    input.oninput = () => {
+        clear();
+        section.hidden = true;
+    };
+    form.onsubmit = async (event) => {
+        event.preventDefault();
+        const revision = clear();
         const query = input.value.trim();
+        section.hidden = !query;
         if (!query) return;
         const credential = ui.get('tmdbKey').value.trim();
         if (!credential) {
+            summary.textContent = '请先填写 TMDB 密钥';
             ui.openSettings('mediaSettings');
             return;
         }
-        searchButton.disabled = true;
-        display('搜索中…');
-        const type = typeInput.value === 'tv' ? 'tv' : 'movie';
-        log(next ? '重新搜索下一候选 · 已排除 ' + seenHashes.size + ' 个已展示种子' : '搜索作品 · ' + query);
+        summary.textContent = '正在搜索「' + query + '」…';
+        section.scrollIntoView?.({ block: 'nearest' });
+        log('搜索作品 · ' + query);
         try {
-            if (!next) {
-                const season = nonNegativeInteger(seasonInput.value);
-                const episode = nonNegativeInteger(episodeInput.value);
-                if (type === 'tv' && (season == null || !episode)) throw new Error('请输入有效的季号和集号');
-                const client = tmdbClient(credential);
-                const matched = await findMovieForImport(client, query, type);
-                if (revision !== queryRevision) return;
-                const detail = await mediaWorkBaseDetail(client, type, matched.id);
-                if (revision !== queryRevision) return;
-                const work = {
-                    id: matched.id,
-                    type,
-                    title: detail.title || detail.name || matched.title || matched.name,
-                    imdbId: detail.imdb_id,
-                };
-                if (type === 'tv') {
-                    if (!detail.seasons?.some((item) => item.season_number === season))
-                        throw new Error('TMDB 未找到第 ' + season + ' 季');
-                    const [ids, seasonDetail] = await Promise.all([
-                        client.get('/tv/' + matched.id + '/external_ids'),
-                        client.get('/tv/' + matched.id + '/season/' + season),
-                    ]);
-                    if (revision !== queryRevision) return;
-                    if (!seasonDetail.episodes?.some((item) => item.episode_number === episode))
-                        throw new Error('TMDB 未找到第 ' + season + ' 季第 ' + episode + ' 集');
-                    work.imdbId = ids.imdb_id;
-                    work.episode = { tv: true, season, episode, seasons: detail.seasons };
-                }
-                movie = work;
-            }
-            const { imdbId, episode } = movie;
-            const streams = await searchTorrentioMovie(imdbId, episode);
+            const client = tmdbClient(credential);
+            const matches = await searchImportWorks(client, query);
             if (revision !== queryRevision) return;
-            const candidate = selectMovieRelease(streams, seenHashes, episode);
-            if (!candidate) {
-                const message = next ? '暂无其他符合规则的 MKV 或 MP4' : '无符合规则的 MKV 或 MP4';
-                log(message);
-                return display(message);
-            }
-            release = candidate;
-            seenHashes.add(candidate.hash);
-            const source = candidate.disc ? '原盘标记' : candidate.remux ? 'REMUX' : '';
-            const quality = [
-                candidate.format.toUpperCase(),
-                candidate.resolution ? candidate.resolution + 'p' : '',
-                source,
-            ]
-                .filter(Boolean)
-                .join(' ');
-            const title = episode
-                ? movie.title + ' · 第 ' + episode.season + ' 季第 ' + episode.episode + ' 集'
-                : movie.title;
-            display(candidate.label, title + '\n' + quality + '\n' + candidate.filename, true);
-            log(
-                '选中候选 · ' + title + ' · ' + quality + ' · ' + candidate.label + ' · ' + candidate.filename
+            summary.textContent = matches.length
+                ? '「' + query + '」 · ' + matches.length + ' 个作品'
+                : 'TMDB 未找到与「' + query + '」匹配的作品';
+            const cards = matches.map((match) => createCard(match, client, revision));
+            results.append(...cards.map(({ card }) => card));
+            await forEachConcurrent(
+                cards.filter(({ tv }) => !tv),
+                3,
+                ({ searchRelease }) => searchRelease()
             );
-            importButton.title = '保存到光鸭当前打开的目录';
-            importButton.disabled = false;
         } catch (error) {
-            if (revision === queryRevision) {
-                log('搜索失败 · ' + error.message);
-                display(error.message);
-            }
-        } finally {
-            searchButton.disabled = false;
-            nextButton.disabled = seenHashes.size === 0;
-        }
-    };
-    form.onsubmit = (event) => {
-        event.preventDefault();
-        return search();
-    };
-    nextButton.onclick = () => {
-        if (!nextButton.disabled) return search(true);
-    };
-    importButton.onclick = async () => {
-        if (!release || importButton.disabled) return;
-        const folder = currentGuangyaFolder();
-        const token = capture.token;
-        if (!folder || !token) {
-            const message = '请先打开光鸭的目标文件夹';
-            log('入库未开始 · ' + message);
-            return display(message);
-        }
-        const candidate = release;
-        const session = createGuangyaSession(token, folder.id);
-        let key;
-        importButton.disabled = nextButton.disabled = searchButton.disabled = true;
-        updateFields(true);
-        display('光鸭解析中…', '保存到 ' + folder.path);
-        log('入库开始 · ' + candidate.filename + ' · ' + candidate.label + ' · 目标 ' + folder.path);
-        try {
-            log('核对光鸭账号');
-            const account = await guangyaAccount(token);
-            if (!account) throw new Error('无法核对光鸭账号，请刷新后重试');
-            key = JSON.stringify([
-                account,
-                folder.id,
-                candidate.hash,
-                candidate.episode ? (candidate.fileIndex ?? candidate.filename) : null,
-            ]);
-            if (submitted.has(key)) {
-                log('入库已有提交记录 · ' + submitted.get(key));
-                return display(submitted.get(key));
-            }
-            const receipt = await importMovieRelease(candidate, folder, session, requestJson, log);
-            const { taskId } = receipt;
-            const message = '已提交 · ' + folder.path;
-            submitted.set(key, message);
-            evict(submitted, 100);
-            display(message, message + '\n任务号 ' + taskId);
-            log('入库已提交 · 任务号 ' + taskId + ' · 目标 ' + folder.path);
-            try {
-                rememberMovieImport(account, folder, movie, receipt);
-            } catch (error) {
-                log('未能保存作品识别记录 · ' + error.message);
-            }
-        } catch (error) {
-            log((error.uncertain ? '入库结果待确认 · ' : '入库失败 · ') + error.message);
-            if (error.resourceRejected) {
-                rejectedHashes.add(candidate.hash);
-                log('可点击「下一候选」重新搜索，已排除当前种子');
-            }
-            if (error.uncertain) {
-                submitted.set(key, error.message);
-                evict(submitted, 100);
-            }
-            display(error.message);
-        } finally {
-            updateFields();
-            searchButton.disabled = false;
-            importButton.disabled = submitted.has(key) || rejectedHashes.has(candidate.hash);
-            nextButton.disabled = seenHashes.size === 0;
+            if (revision !== queryRevision) return;
+            log('搜索失败 · ' + error.message);
+            summary.textContent = error.message;
         }
     };
 }

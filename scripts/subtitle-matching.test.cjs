@@ -16,7 +16,7 @@ function loadMatcher(storage = new Map(), fetchRequest = fetch, binaryRequest, e
     return vm.runInNewContext(
         '(() => {\n' +
             body +
-            '\nreturn { subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, mediaOrganizerWriter, mediaSubtitleLinks, mediaFileHistory, inspectExistingSubtitles, subtitleCoverageState, subtitleCanSupplement, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, mediaCanonicalResolver, findMovieForImport, initMovieSearch, selectMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
+            '\nreturn { subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, mediaOrganizerWriter, mediaSubtitleLinks, mediaFileHistory, inspectExistingSubtitles, subtitleCoverageState, subtitleCanSupplement, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, mediaCanonicalResolver, searchImportWorks, initMovieSearch, selectMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
         {
             window: { fetch: fetchRequest },
             AbortController,
@@ -35,32 +35,26 @@ function loadMatcher(storage = new Map(), fetchRequest = fetch, binaryRequest, e
     );
 }
 
-test('movie search accepts a unique numbered title before its subtitle and preserves ambiguous years', async () => {
-    const { findMovieForImport } = loadMatcher();
+test('import title search lists ambiguous movies and series and supports a year filter', async () => {
+    const { searchImportWorks } = loadMatcher();
     const movie = {
         id: 299536,
         media_type: 'movie',
         title: '复仇者联盟3：无限战争',
         release_date: '2018-04-25',
     };
-    const sequel = { ...movie, id: 2, title: '复仇者联盟30：另一部电影' };
-    const client = { search: async () => [sequel, movie] };
-    assert.equal((await findMovieForImport(client, '复仇者联盟3')).id, movie.id);
-    assert.equal((await findMovieForImport(client, '复仇者联盟 ３')).id, movie.id);
-    const remake = { ...movie, id: 3, release_date: '2020-01-01' };
-    const repeated = { search: async () => [movie, remake] };
-    await assert.rejects(findMovieForImport(repeated, '复仇者联盟3'), /年份/);
-    assert.equal((await findMovieForImport(repeated, '复仇者联盟3 2018')).id, movie.id);
-    const exact = { ...movie, id: 4, title: '复仇者联盟3' };
-    assert.equal(
-        (await findMovieForImport({ search: async () => [movie, exact] }, exact.title)).id,
-        exact.id
-    );
-    await assert.rejects(findMovieForImport(client, '复仇者联盟'), /完整片名/);
+    const series = { id: 3, media_type: 'tv', name: '复仇者联盟', first_air_date: '2010-01-01' };
+    const exact = { ...movie, id: 4, title: '复仇者联盟' };
+    const client = { search: async () => [movie, series, exact, { id: 9, media_type: 'person' }] };
+    const list = async (query) => Array.from(await searchImportWorks(client, query), (item) => item.id);
+    assert.deepEqual(await list('复仇者联盟'), [series.id, exact.id, movie.id]);
+    assert.deepEqual(await list('复仇者联盟 ２０１８'), [exact.id, movie.id]);
+    assert.deepEqual(await list('复仇者联盟 (2010)'), [series.id]);
+    assert.deepEqual(await list('复仇者联盟 2022'), []);
     const blade = { ...movie, title: 'Blade Runner 2049', id: 335984 };
     assert.equal(
         (
-            await findMovieForImport(
+            await searchImportWorks(
                 {
                     search: async (query) => {
                         assert.equal(query, blade.title);
@@ -69,7 +63,7 @@ test('movie search accepts a unique numbered title before its subtitle and prese
                 },
                 blade.title
             )
-        ).id,
+        )[0].id,
         blade.id
     );
 });
@@ -82,10 +76,7 @@ test('the userscript runs on mobile and provides a touch-sized single-column wor
     assert.match(panel, /dialog\.style\.width = Math\.max\(1, width - margin \* 2\)/);
     assert.match(panel, /@container\(max-width:820px\)/);
     assert.match(panel, /#toggle\{width:56px;height:56px/);
-    assert.match(
-        panel,
-        /grid-template-areas:'type query query search' 'episode episode \. \.' 'size size import next'/
-    );
+    assert.match(panel, /#movieSearchResults\{grid-template-columns:minmax\(0,1fr\);max-height:42cqh\}/);
     assert.match(panel, /:is\(#subtitleRows,#mediaRows\)\{grid-template-columns:minmax\(0,1fr\)/);
 });
 
@@ -326,9 +317,18 @@ test('movie search advances manually before and after imports and logs service o
                 const pathname = new URL(url).pathname;
                 calls.push(pathname);
                 if (pathname === '/3/search/multi')
-                    return Response.json({ results: [{ id: 1, title: 'Example', media_type: 'movie' }] });
+                    return Response.json({
+                        results: [
+                            { id: 1, title: 'Example', media_type: 'movie' },
+                            ...(outcome === 'manual-next'
+                                ? [{ id: 2, title: 'Example 2', media_type: 'movie' }]
+                                : []),
+                        ],
+                    });
                 if (pathname === '/3/movie/1')
                     return Response.json({ id: 1, title: 'Example', imdb_id: 'tt1234567' });
+                if (pathname === '/3/movie/2')
+                    return Response.json({ id: 2, title: 'Example 2', imdb_id: 'tt1234568' });
                 if (pathname === '/v1/user/me') return Response.json({ sub: 'test-account' });
                 if (pathname === '/cloudcollection/v1/resolve_res')
                     return Response.json(
@@ -365,7 +365,7 @@ test('movie search advances manually before and after imports and logs service o
                 );
             },
             ({ url, onload }) => {
-                assert.ok(url.endsWith('/tt1234567.json'));
+                assert.match(url, /\/tt123456[78]\.json$/);
                 catalogReads++;
                 const streams = [
                     {
@@ -388,26 +388,38 @@ test('movie search advances manually before and after imports and logs service o
             { location: { href: 'https://www.guangyapan.com/#/home/all/42-Movies' } }
         );
         matcher.capture.token = 'test-token';
-        const { controls, form } = setupImportForm(matcher, logs);
+        const { input, results, form } = setupImportForm(matcher, logs);
         await form.onsubmit({ preventDefault() {} });
-        const button = controls.get('#movieImport');
-        const next = controls.get('#movieNext');
+        let { button, next, resource, status, filename: displayedFilename } = results.cards[0];
         assert.equal(button.disabled, false);
         assert.equal(next.disabled, false);
         assert.equal(next.hidden, false);
         if (outcome === 'manual-next') {
+            const other = results.cards[1];
+            assert.equal(other.heading.textContent, 'Example 2');
+            assert.match(other.resource.textContent, /MKV .*80 GB/);
             const previousRequests = calls.length;
             await next.onclick();
             assert.equal(calls.length, previousRequests);
-            assert.equal(controls.get('#movieSearchSize').textContent, '70 GB');
+            assert.match(resource.textContent, /MP4 .*70 GB/);
+            assert.match(other.resource.textContent, /MKV .*80 GB/);
+            assert.equal(other.button.disabled, false);
             await next.onclick();
-            assert.equal(controls.get('#movieSearchSize').textContent, '暂无其他符合规则的 MKV 或 MP4');
+            assert.equal(status.textContent, '暂无其他符合规则的 MKV 或 MP4');
             assert.equal(button.disabled, true);
             assert.equal(next.disabled, false);
             await form.onsubmit({ preventDefault() {} });
-            assert.equal(controls.get('#movieSearchSize').textContent, '80 GB');
+            ({ button, next, resource, status, filename: displayedFilename } = results.cards[0]);
+            assert.match(resource.textContent, /MKV .*80 GB/);
         }
         await button.onclick();
+        if (outcome === 'manual-next') {
+            const other = results.cards[1];
+            await other.button.onclick();
+            assert.match(other.status.textContent, /已提交/);
+            assert.equal(other.next.disabled, false);
+            assert.equal(calls.filter((pathname) => pathname.endsWith('/create_task')).length, 1);
+        }
         const receipts = storage.get('guangya-movie-imports-v1') || [];
         if (['submitted', 'manual-next'].includes(outcome)) {
             assert.equal(receipts.length, 1);
@@ -430,15 +442,15 @@ test('movie search advances manually before and after imports and logs service o
             const previousRequests = calls.length;
             exhaustCatalog = true;
             await next.onclick();
-            assert.equal(controls.get('#movieSearchSize').textContent, '暂无其他符合规则的 MKV 或 MP4');
+            assert.equal(status.textContent, '暂无其他符合规则的 MKV 或 MP4');
             assert.equal(button.disabled, true);
             assert.equal(next.disabled, false);
             exhaustCatalog = false;
             await next.onclick();
             assert.equal(catalogReads, 3);
             assert.equal(calls.length, previousRequests);
-            assert.equal(controls.get('#movieSearchSize').textContent, '70 GB');
-            assert.ok(controls.get('#movieSearchSize').title.includes(nextFilename));
+            assert.match(resource.textContent, /MP4 .*70 GB/);
+            assert.equal(displayedFilename.textContent, nextFilename);
             assert.equal(button.disabled, false);
             assert.equal(next.disabled, false);
             rejectResource = false;
@@ -446,9 +458,8 @@ test('movie search advances manually before and after imports and logs service o
             assert.ok(logs.some((line) => line.includes('入库已提交 · 任务号 test-task')));
             assert.equal(button.disabled, true);
             assert.equal(next.disabled, false);
-            controls.get('#movieSearchQuery').oninput();
-            assert.equal(next.hidden, false);
-            assert.equal(next.disabled, true);
+            input.oninput();
+            assert.equal(results.cards.length, 0);
         } else {
             assert.match(text, /确认正片.*文件编号 7/);
             assert.match(text, /提交云添加任务 · create_task/);
@@ -459,7 +470,7 @@ test('movie search advances manually before and after imports and logs service o
             assert.equal(next.disabled, false);
             const submittedCount = calls.filter((path) => path === '/cloudcollection/v1/create_task').length;
             await next.onclick();
-            assert.equal(controls.get('#movieSearchSize').textContent, '70 GB');
+            assert.match(resource.textContent, /MP4 .*70 GB/);
             assert.equal(button.disabled, false);
             assert.equal(
                 calls.filter((path) => path === '/cloudcollection/v1/create_task').length,
@@ -477,24 +488,60 @@ test('movie search advances manually before and after imports and logs service o
     }
 });
 
-/** Creates the search form used by the import controller. */
+/** Provides the workspace form and result card controls for the import controller. */
 function setupImportForm(matcher, logs) {
-    const controls = new Map([
-        ['#movieSearchType', { value: 'movie' }],
-        ['#movieSearchQuery', { value: 'Example', setAttribute() {} }],
-        ['#movieEpisodeFields', { hidden: true }],
-        ['#movieSearchSeason', { value: '1' }],
-        ['#movieSearchEpisode', { value: '1' }],
-        ['#movieSearchSize', { toggleAttribute() {} }],
-        ['#movieImport', { disabled: true }],
-        ['#movieNext', { disabled: true, hidden: false }],
-        ['button[type=submit]', {}],
-    ]);
-    const form = { querySelector: (selector) => controls.get(selector) };
-    matcher.initMovieSearch({ movieSearch: form, get: () => ({ value: 'test-key' }) }, (line) =>
-        logs.push(line)
+    const input = { value: 'Example' };
+    const form = { querySelector: () => input };
+    const summary = {};
+    const results = {
+        cards: [],
+        replaceChildren() {
+            this.cards = [];
+        },
+        append(...cards) {
+            this.cards.push(...cards);
+        },
+    };
+    const cloneNode = () => {
+        const episodeControls = {
+            '[name=season]': { value: '1' },
+            '[name=episode]': { value: '1' },
+            button: { disabled: false },
+        };
+        const card = {
+            heading: {},
+            meta: {},
+            episodeForm: { querySelector: (selector) => episodeControls[selector] },
+            resource: {},
+            filename: {},
+            status: {},
+            button: { disabled: true },
+            next: { disabled: true, hidden: false },
+            episode: episodeControls['[name=episode]'],
+        };
+        const selectors = {
+            h4: card.heading,
+            '.movie-card-meta': card.meta,
+            form: card.episodeForm,
+            '.movie-card-resource': card.resource,
+            '.movie-card-filename': card.filename,
+            '.movie-card-status': card.status,
+            '.movie-card-import': card.button,
+            '.movie-card-next': card.next,
+        };
+        return { ...card, querySelector: (selector) => selectors[selector] };
+    };
+    const elements = {
+        '#movieSearchSummary': summary,
+        '#movieSearchResults': results,
+        '#movieSearchCard': { content: { firstElementChild: { cloneNode } } },
+    };
+    const section = { querySelector: (selector) => elements[selector] };
+    matcher.initMovieSearch(
+        { movieSearch: form, movieResults: section, get: () => ({ value: 'test-key' }) },
+        (line) => logs.push(line)
     );
-    return { controls, form };
+    return { input, form, results, summary };
 }
 
 test('series search verifies episodes and imports only the selected member of a nested season pack', async () => {
@@ -516,6 +563,8 @@ test('series search verifies episodes and imports only the selected member of a 
                         { id: 11, name: 'Example', media_type: 'tv', first_air_date: '2012-01-01' },
                     ],
                 });
+            if (pathname === '/3/movie/10')
+                return Response.json({ id: 10, title: 'Example', imdb_id: 'tt1234568' });
             if (pathname === '/3/tv/11')
                 return Response.json({
                     id: 11,
@@ -554,6 +603,8 @@ test('series search verifies episodes and imports only the selected member of a 
         },
         ({ url, onload }) => {
             catalog.push(new URL(url).pathname);
+            if (url.endsWith('/movie/tt1234568.json'))
+                return onload({ status: 200, response: { streams: [] } });
             onload({
                 status: 200,
                 response: {
@@ -583,20 +634,21 @@ test('series search verifies episodes and imports only the selected member of a 
         { location: { href: 'https://www.guangyapan.com/#/home/all/42-TV' } }
     );
     matcher.capture.token = 'test-token';
-    const { controls, form } = setupImportForm(matcher, []);
-    const search = () => form.onsubmit({ preventDefault() {} });
-    const type = controls.get('#movieSearchType');
-    const episode = controls.get('#movieSearchEpisode');
-    const output = controls.get('#movieSearchSize');
-    const button = controls.get('#movieImport');
-    type.value = 'tv';
-    type.onchange();
-    assert.equal(controls.get('#movieEpisodeFields').hidden, false);
+    const { results, form } = setupImportForm(matcher, []);
+    await form.onsubmit({ preventDefault() {} });
+    assert.equal(results.cards.length, 2);
+    const [movie, series] = results.cards;
+    assert.equal(movie.episodeForm.hidden, true);
+    const { episodeForm, episode, resource, status, button } = series;
+    assert.equal(episodeForm.hidden, false);
+    assert.equal(button.disabled, true);
+    assert.ok(catalog.every((path) => !path.startsWith('/stream/series/')));
+    const search = () => episodeForm.onsubmit({ preventDefault() {} });
     await search();
     assert.equal(catalog.at(-1), '/stream/series/tt1234567:1:1.json');
-    assert.equal(output.textContent, '1 GB');
+    assert.match(resource.textContent, /MKV .*1 GB/);
     await button.onclick();
-    assert.match(output.textContent, /未能唯一确认/);
+    assert.match(status.textContent, /未能唯一确认/);
     assert.equal(submitted.length, 0);
     wrongIndex = false;
     await button.onclick();
@@ -607,7 +659,7 @@ test('series search verifies episodes and imports only the selected member of a 
     assert.equal(button.disabled, true);
     await search();
     assert.equal(catalog.at(-1), '/stream/series/tt1234567:1:2.json');
-    assert.equal(output.textContent, '2 GB');
+    assert.match(resource.textContent, /MP4 .*2 GB/);
     await button.onclick();
     assert.deepEqual(submitted[1].fileIndexes, [5]);
     const receipts = storage.get('guangya-movie-imports-v1').map(([, entry]) => entry);
@@ -617,8 +669,8 @@ test('series search verifies episodes and imports only the selected member of a 
     episode.value = '3';
     episode.oninput();
     await search();
-    assert.match(output.textContent, /未找到第 1 季第 3 集/);
-    assert.equal(catalog.length, 2);
+    assert.match(status.textContent, /未找到第 1 季第 3 集/);
+    assert.equal(catalog.filter((path) => path.startsWith('/stream/series/')).length, 2);
     assert.equal(button.disabled, true);
 });
 
