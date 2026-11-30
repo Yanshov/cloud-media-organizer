@@ -219,7 +219,7 @@ test('AI subtitle review uses compact candidate input and retries with the reduc
     assert.equal('bilingual' in retryPayload.candidates[0], false);
 });
 
-test('movie releases prefer disc markers and REMUX across resolutions before size-based 4K and 1080p fallbacks', () => {
+test('movie releases select the largest eligible MKV regardless of resolution or release type', () => {
     const { selectMovieRelease } = loadMatcher();
     /** Creates a catalog entry with explicit release tags and size. */
     const createRelease = (tags, size, hash = 'a'.repeat(40)) => ({
@@ -228,31 +228,20 @@ test('movie releases prefer disc markers and REMUX across resolutions before siz
         title: '💾 ' + size + ' GB',
     });
     const disc1080 = createRelease('1080p.FULL.BLURAY', 45);
-    const disc4k = createRelease('2160p.BDMV', 40);
     const remux1080 = createRelease('1080p.BluRay.REMUX', 38);
-    const remux4k = createRelease('2160p.REMUX', 35);
     const web4k = createRelease('2160p.WEB-DL', 80);
-    const bluray4k = createRelease('2160p.BluRay', 60);
     const web1080 = createRelease('1080p.WEB-DL', 90);
-    const bluray1080 = createRelease('1080p.BluRay', 70);
-    assert.equal(selectMovieRelease([web4k, remux1080, disc1080]).filename, disc1080.behaviorHints.filename);
-    assert.equal(selectMovieRelease([disc4k, disc1080]).filename, disc1080.behaviorHints.filename);
-    assert.equal(selectMovieRelease([web4k, remux1080]).filename, remux1080.behaviorHints.filename);
-    assert.equal(selectMovieRelease([remux4k, remux1080]).filename, remux1080.behaviorHints.filename);
-    assert.equal(selectMovieRelease([web1080, bluray4k, web4k]).filename, web4k.behaviorHints.filename);
-    assert.equal(selectMovieRelease([bluray1080, web1080]).filename, web1080.behaviorHints.filename);
-    assert.equal(selectMovieRelease([bluray1080, web4k]).disc, false);
-    assert.equal(selectMovieRelease([createRelease('BDREMUX', 30)]).rank, 3);
-    assert.equal(selectMovieRelease([createRelease('720p.REMUX', 30)]).rank, 3);
-    assert.equal(selectMovieRelease([createRelease('原盘', 30)]).rank, 4);
-    assert.equal(selectMovieRelease([createRelease('BR-DISK', 30)]).rank, 4);
-    assert.equal(selectMovieRelease([createRelease('1080p_原盘_REMUX', 30)]).rank, 3);
-    assert.equal(selectMovieRelease([createRelease('2160p_WEB-DL', 30)]).rank, 2);
-    assert.equal(selectMovieRelease([createRelease('720p.WEB-DL', 30)]), undefined);
-    assert.equal(selectMovieRelease([createRelease('WEB-DL', 30)]), undefined);
+    const web720 = createRelease('720p.WEB-DL', 95);
+    const untagged = createRelease('Release', 100);
+    assert.equal(selectMovieRelease([web4k, remux1080, disc1080]).filename, web4k.behaviorHints.filename);
+    assert.equal(selectMovieRelease([web1080, web4k]).filename, web1080.behaviorHints.filename);
+    assert.equal(selectMovieRelease([web1080, web720]).filename, web720.behaviorHints.filename);
+    assert.equal(selectMovieRelease([web720, untagged]).filename, untagged.behaviorHints.filename);
+    assert.equal(selectMovieRelease([disc1080]).disc, true);
+    assert.equal(selectMovieRelease([remux1080]).remux, true);
     assert.equal(selectMovieRelease([{ ...web4k, title: '体积未知' }]), undefined);
     assert.equal(selectMovieRelease([{ ...web4k, behaviorHints: { filename: 'Example.iso' } }]), undefined);
-    const rejected = createRelease('1080p.REMUX', 40, 'B'.repeat(40));
+    const rejected = createRelease('1080p.REMUX', 110, 'B'.repeat(40));
     assert.equal(
         selectMovieRelease([rejected, web4k], new Set(['b'.repeat(40)])).filename,
         web4k.behaviorHints.filename
@@ -309,7 +298,7 @@ test('movie search advances manually before and after imports and logs service o
         'other-error',
         'manual-next',
     ]) {
-        const filename = 'Example.2018.2160p.BluRay.REMUX.mkv';
+        const filename = 'Example.2018.1080p.WEB-DL.mkv';
         const nextFilename = 'Example.2018.2160p.BluRay.REMUX.Other.mkv';
         const calls = [];
         const logs = [];

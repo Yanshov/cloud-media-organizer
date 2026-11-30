@@ -42,7 +42,7 @@ async function findMovieForImport(client, input, type = 'movie') {
     throw new Error('请补充完整片名或年份 · ' + examples.join(' / '));
 }
 
-/** Excludes Dolby Vision and selects the largest MKV in the best disc, REMUX, 2160p or 1080p tier. */
+/** Selects the largest eligible MKV by the size reported by the source. */
 function selectMovieRelease(streams, excludedHashes = new Set(), episode) {
     let best;
     for (const entry of streams) {
@@ -57,8 +57,12 @@ function selectMovieRelease(streams, excludedHashes = new Set(), episode) {
             .filter((value) => typeof value === 'string')
             .join('\n');
         const size = details.match(/💾\s*(\d+(?:\.\d+)?)\s*(GB|MB|TB)\b/i);
+        if (!size) continue;
         const label = [entry.name, details, filename].join(' ').replace(/_/g, ' ');
         if (/杜比视界|\b(?:dv\d*|dovi|dolby[ .-]*vision|dvhe|dvh1)\b/i.test(label)) continue;
+        const unit = size[2].toUpperCase();
+        const bytes = Number(size[1]) * { MB: 1024 ** 2, GB: 1024 ** 3, TB: 1024 ** 4 }[unit];
+        if (!Number.isFinite(bytes) || bytes <= 0 || (best && bytes <= best.bytes)) continue;
         const resolution = /\b(?:2160p|4k|uhd)\b/i.test(label) ? 2160 : /\b1080p\b/i.test(label) ? 1080 : 0;
         const remux = /\b(?:bd)?remux\b/i.test(label);
         const disc =
@@ -66,12 +70,6 @@ function selectMovieRelease(streams, excludedHashes = new Set(), episode) {
             /原盘|\b(?:bdmv|(?:bd|br)[ .-]?(?:iso|disk|disc)|full[ .-]?(?:uhd[ .-]?)?blu[ .-]?ray)\b/i.test(
                 label
             );
-        const rank = disc ? 4 : remux ? 3 : resolution === 2160 ? 2 : resolution === 1080 ? 1 : 0;
-        if (!size || !rank) continue;
-        const unit = size[2].toUpperCase();
-        const bytes = Number(size[1]) * { MB: 1024 ** 2, GB: 1024 ** 3, TB: 1024 ** 4 }[unit];
-        if (!Number.isFinite(bytes) || bytes <= 0) continue;
-        if (best && (rank < best.rank || (rank === best.rank && bytes <= best.bytes))) continue;
         const params = new URLSearchParams({ dn: filename });
         for (const source of Array.isArray(entry.sources) ? entry.sources : []) {
             if (typeof source === 'string' && /^tracker:(?:udp|https?):\/\//i.test(source))
@@ -87,7 +85,6 @@ function selectMovieRelease(streams, excludedHashes = new Set(), episode) {
             resolution,
             remux,
             disc,
-            rank,
             magnet: 'magnet:?xt=urn:btih:' + hash.toLowerCase() + '&' + params,
         };
     }

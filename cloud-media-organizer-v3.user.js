@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      1.0.31
+// @version      1.0.32
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
     'use strict';
-    const VERSION = '1.0.31';
+    const VERSION = '1.0.32';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const nativeFetch = page.fetch.bind(page);
     const capture = { token: '' };
@@ -4541,8 +4541,12 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 .filter((value) => typeof value === 'string')
                 .join('\n');
             const size = details.match(/💾\s*(\d+(?:\.\d+)?)\s*(GB|MB|TB)\b/i);
+            if (!size) continue;
             const label = [entry.name, details, filename].join(' ').replace(/_/g, ' ');
             if (/杜比视界|\b(?:dv\d*|dovi|dolby[ .-]*vision|dvhe|dvh1)\b/i.test(label)) continue;
+            const unit = size[2].toUpperCase();
+            const bytes = Number(size[1]) * { MB: 1024 ** 2, GB: 1024 ** 3, TB: 1024 ** 4 }[unit];
+            if (!Number.isFinite(bytes) || bytes <= 0 || (best && bytes <= best.bytes)) continue;
             const resolution = /\b(?:2160p|4k|uhd)\b/i.test(label)
                 ? 2160
                 : /\b1080p\b/i.test(label)
@@ -4554,12 +4558,6 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 /原盘|\b(?:bdmv|(?:bd|br)[ .-]?(?:iso|disk|disc)|full[ .-]?(?:uhd[ .-]?)?blu[ .-]?ray)\b/i.test(
                     label
                 );
-            const rank = disc ? 4 : remux ? 3 : resolution === 2160 ? 2 : resolution === 1080 ? 1 : 0;
-            if (!size || !rank) continue;
-            const unit = size[2].toUpperCase();
-            const bytes = Number(size[1]) * { MB: 1024 ** 2, GB: 1024 ** 3, TB: 1024 ** 4 }[unit];
-            if (!Number.isFinite(bytes) || bytes <= 0) continue;
-            if (best && (rank < best.rank || (rank === best.rank && bytes <= best.bytes))) continue;
             const params = new URLSearchParams({ dn: filename });
             for (const source of Array.isArray(entry.sources) ? entry.sources : []) {
                 if (typeof source === 'string' && /^tracker:(?:udp|https?):\/\//i.test(source))
@@ -4575,7 +4573,6 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 resolution,
                 remux,
                 disc,
-                rank,
                 magnet: 'magnet:?xt=urn:btih:' + hash.toLowerCase() + '&' + params,
             };
         }
