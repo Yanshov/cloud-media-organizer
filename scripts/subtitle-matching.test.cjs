@@ -641,7 +641,7 @@ test('season search and batch import use only verified members of a nested seaso
                                     subfiles: [
                                         {
                                             fileName: filename(1),
-                                            fileIndex: wrongIndex ? 8 : 0,
+                                            ...(wrongIndex ? { fileIndex: 8 } : {}),
                                             fileSize: 1000,
                                         },
                                         { fileName: filename(2), fileIndex: 5, fileSize: 1100 },
@@ -720,6 +720,7 @@ test('season search and batch import use only verified members of a nested seaso
     await batch.onclick();
     assert.equal(submitted.length, 2);
     assert.deepEqual(submitted[1].fileIndexes, [0]);
+    assert.match(logs.join('\n'), /第一个文件名唯一匹配 · 光鸭编号缺失，使用 Torrentio 编号 0/);
     assert.equal(submitted[1].newName, filename(1));
     assert.equal(batch.disabled, true);
     const receipts = storage.get('guangya-movie-imports-v1').map(([, entry]) => entry);

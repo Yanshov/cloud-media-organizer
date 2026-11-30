@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      1.0.38
+// @version      1.0.39
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
     'use strict';
-    const VERSION = '1.0.38';
+    const VERSION = '1.0.39';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const nativeFetch = page.fetch.bind(page);
     const capture = { token: '' };
@@ -4629,32 +4629,54 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             throw new Error('光鸭未返回种子文件清单');
         }
         if (!Array.isArray(list)) throw new Error('光鸭返回的种子文件清单格式异常');
-        const sameNameIndexes = [];
+        const sameName = [];
         const videoExamples = [];
-        const matchesIn = (entries, nested = false) =>
-            entries.flatMap((file2, index2) => {
-                if (file2?.isDir && Array.isArray(file2.subfiles)) return matchesIn(file2.subfiles, true);
-                if (file2?.isDir || typeof file2?.fileName !== 'string') return [];
+        let firstFile;
+        let hasExplicitZero = false;
+        const inspectFiles = (entries, nested = false) => {
+            for (const [index2, file2] of entries.entries()) {
+                if (file2?.isDir && Array.isArray(file2.subfiles) && file2.subfiles.length) {
+                    inspectFiles(file2.subfiles, true);
+                    continue;
+                }
+                firstFile ?? (firstFile = file2 || {});
+                if (file2?.isDir || typeof file2?.fileName !== 'string') continue;
                 const fileIndex = nonNegativeInteger(
                     file2.fileIndex ?? (!episode && !nested ? index2 : null)
                 );
+                hasExplicitZero || (hasExplicitZero = fileIndex === 0);
                 if (videoExamples.length < 5 && /\.(?:mkv|mp4)$/i.test(file2.fileName))
                     videoExamples.push(basename(file2.fileName) + '（编号 ' + (fileIndex ?? '缺失') + '）');
-                if (key(file2.fileName) !== key(filename)) return [];
-                sameNameIndexes.push(fileIndex ?? '缺失');
-                if (expectedIndex != null && fileIndex !== expectedIndex) return [];
-                return [{ file: file2, index: fileIndex }];
-            });
-        const matches = matchesIn(list);
+                if (key(file2.fileName) === key(filename)) sameName.push({ file: file2, index: fileIndex });
+            }
+        };
+        inspectFiles(list);
+        const matches = sameName.filter(
+            ({ index: index2 }) => expectedIndex == null || index2 === expectedIndex
+        );
+        if (
+            episode &&
+            expectedIndex === 0 &&
+            !hasExplicitZero &&
+            sameName.length === 1 &&
+            sameName[0].file === firstFile &&
+            (firstFile.fileIndex == null || firstFile.fileIndex === '')
+        ) {
+            matches.push({ file: firstFile, index: 0 });
+            log('解析清单核对 · 第一个文件名唯一匹配 · 光鸭编号缺失，使用 Torrentio 编号 0');
+        }
         if (matches.length !== 1 || matches[0].index == null) {
-            const indexes = sameNameIndexes.slice(0, 5).join('、');
+            const indexes = sameName
+                .slice(0, 5)
+                .map(({ index: index2 }) => index2 ?? '缺失')
+                .join('、');
             const details = [
                 '解析清单核对',
                 '候选 ' + basename(filename) + '（Torrentio 编号 ' + (expectedIndex ?? '未提供') + '）',
-                '光鸭同名 ' + sameNameIndexes.length + ' 项' + (indexes ? '（编号 ' + indexes + '）' : ''),
+                '光鸭同名 ' + sameName.length + ' 项' + (indexes ? '（编号 ' + indexes + '）' : ''),
                 '匹配 ' + matches.length + ' 项',
             ];
-            if (!sameNameIndexes.length && videoExamples.length)
+            if (!sameName.length && videoExamples.length)
                 details.push('清单示例 ' + videoExamples.join('、'));
             log(details.join(' · '));
         }
