@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      1.0.37
+// @version      1.0.38
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
     'use strict';
-    const VERSION = '1.0.37';
+    const VERSION = '1.0.38';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const nativeFetch = page.fetch.bind(page);
     const capture = { token: '' };
@@ -4608,7 +4608,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             })
         );
     }
-    function resolveMovieFile(data, { filename, episode, fileIndex: expectedIndex }) {
+    function resolveMovieFile(data, { filename, episode, fileIndex: expectedIndex }, log) {
         const info = data?.btResInfo;
         const list = info?.subfiles;
         const basename = (value) => value.split(/[\\/]/).at(-1);
@@ -4629,22 +4629,35 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             throw new Error('光鸭未返回种子文件清单');
         }
         if (!Array.isArray(list)) throw new Error('光鸭返回的种子文件清单格式异常');
+        const sameNameIndexes = [];
+        const videoExamples = [];
         const matchesIn = (entries, nested = false) =>
             entries.flatMap((file2, index2) => {
                 if (file2?.isDir && Array.isArray(file2.subfiles)) return matchesIn(file2.subfiles, true);
-                if (
-                    file2?.isDir ||
-                    typeof file2?.fileName !== 'string' ||
-                    key(file2.fileName) !== key(filename)
-                )
-                    return [];
+                if (file2?.isDir || typeof file2?.fileName !== 'string') return [];
                 const fileIndex = nonNegativeInteger(
                     file2.fileIndex ?? (!episode && !nested ? index2 : null)
                 );
+                if (videoExamples.length < 5 && /\.(?:mkv|mp4)$/i.test(file2.fileName))
+                    videoExamples.push(basename(file2.fileName) + '（编号 ' + (fileIndex ?? '缺失') + '）');
+                if (key(file2.fileName) !== key(filename)) return [];
+                sameNameIndexes.push(fileIndex ?? '缺失');
                 if (expectedIndex != null && fileIndex !== expectedIndex) return [];
                 return [{ file: file2, index: fileIndex }];
             });
         const matches = matchesIn(list);
+        if (matches.length !== 1 || matches[0].index == null) {
+            const indexes = sameNameIndexes.slice(0, 5).join('、');
+            const details = [
+                '解析清单核对',
+                '候选 ' + basename(filename) + '（Torrentio 编号 ' + (expectedIndex ?? '未提供') + '）',
+                '光鸭同名 ' + sameNameIndexes.length + ' 项' + (indexes ? '（编号 ' + indexes + '）' : ''),
+                '匹配 ' + matches.length + ' 项',
+            ];
+            if (!sameNameIndexes.length && videoExamples.length)
+                details.push('清单示例 ' + videoExamples.join('、'));
+            log(details.join(' · '));
+        }
         if (matches.length !== 1) throw new Error('光鸭未能唯一确认所选视频');
         const { file, index } = matches[0];
         if (index == null) throw new Error('光鸭返回的正片编号有误');
@@ -4787,7 +4800,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             throw Object.assign(apiError('解析磁力', resolved), {
                 resourceRejected: guangyaCode(resolved) === 353,
             });
-        const file = resolveMovieFile(resolved.data, release);
+        const file = resolveMovieFile(resolved.data, release, log);
         log('确认正片 · ' + file.name + ' · 文件编号 ' + (file.index ?? '单文件'));
         log('检查目标目录同名项目 · ' + folder.path);
         const existing = await guangyaSource(session).children(folder);

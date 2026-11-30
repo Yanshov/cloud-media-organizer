@@ -641,7 +641,7 @@ test('season search and batch import use only verified members of a nested seaso
                                     subfiles: [
                                         {
                                             fileName: filename(1),
-                                            fileIndex: wrongIndex ? 8 : 4,
+                                            fileIndex: wrongIndex ? 8 : 0,
                                             fileSize: 1000,
                                         },
                                         { fileName: filename(2), fileIndex: 5, fileSize: 1100 },
@@ -671,7 +671,7 @@ test('season search and batch import use only verified members of a nested seaso
                         },
                         {
                             infoHash: hash,
-                            fileIdx: 4,
+                            fileIdx: 0,
                             behaviorHints: { filename: filename(1) },
                             title: '💾 1 GB',
                         },
@@ -688,7 +688,8 @@ test('season search and batch import use only verified members of a nested seaso
         { location: { href: 'https://www.guangyapan.com/#/home/all/42-TV' } }
     );
     matcher.capture.token = 'test-token';
-    const { results, form } = setupImportForm(matcher, []);
+    const logs = [];
+    const { results, form } = setupImportForm(matcher, logs);
     await form.onsubmit({ preventDefault() {} });
     assert.equal(results.cards.length, 2);
     const [movie, series] = results.cards;
@@ -709,6 +710,7 @@ test('season search and batch import use only verified members of a nested seaso
     assert.match(summary.textContent, /2\/2/);
     await batch.onclick();
     assert.match(first.status.textContent, /未能唯一确认/);
+    assert.match(logs.join('\n'), /Torrentio 编号 0.*光鸭同名 1 项（编号 8）.*匹配 0 项/);
     assert.match(summary.textContent, /已提交 1 集.*失败 1 集/);
     assert.equal(submitted.length, 1);
     assert.deepEqual(submitted[0].fileIndexes, [5]);
@@ -717,7 +719,7 @@ test('season search and batch import use only verified members of a nested seaso
     assert.equal(entries.rows[0], first);
     await batch.onclick();
     assert.equal(submitted.length, 2);
-    assert.deepEqual(submitted[1].fileIndexes, [4]);
+    assert.deepEqual(submitted[1].fileIndexes, [0]);
     assert.equal(submitted[1].newName, filename(1));
     assert.equal(batch.disabled, true);
     const receipts = storage.get('guangya-movie-imports-v1').map(([, entry]) => entry);

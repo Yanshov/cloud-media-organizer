@@ -109,7 +109,7 @@ function searchTorrentioMovie(imdbId, episode) {
 }
 
 /** Finds the selected video in the cloud service's resolved torrent file list. */
-function resolveMovieFile(data, { filename, episode, fileIndex: expectedIndex }) {
+function resolveMovieFile(data, { filename, episode, fileIndex: expectedIndex }, log) {
     const info = data?.btResInfo;
     const list = info?.subfiles;
     const basename = (value) => value.split(/[\\/]/).at(-1);
@@ -126,17 +126,34 @@ function resolveMovieFile(data, { filename, episode, fileIndex: expectedIndex })
         throw new Error('光鸭未返回种子文件清单');
     }
     if (!Array.isArray(list)) throw new Error('光鸭返回的种子文件清单格式异常');
+    const sameNameIndexes = [];
+    const videoExamples = [];
     /** Reads nested members using the explicit file indexes assigned by Guangya. */
     const matchesIn = (entries, nested = false) =>
         entries.flatMap((file, index) => {
             if (file?.isDir && Array.isArray(file.subfiles)) return matchesIn(file.subfiles, true);
-            if (file?.isDir || typeof file?.fileName !== 'string' || key(file.fileName) !== key(filename))
-                return [];
+            if (file?.isDir || typeof file?.fileName !== 'string') return [];
             const fileIndex = nonNegativeInteger(file.fileIndex ?? (!episode && !nested ? index : null));
+            if (videoExamples.length < 5 && /\.(?:mkv|mp4)$/i.test(file.fileName))
+                videoExamples.push(basename(file.fileName) + '（编号 ' + (fileIndex ?? '缺失') + '）');
+            if (key(file.fileName) !== key(filename)) return [];
+            sameNameIndexes.push(fileIndex ?? '缺失');
             if (expectedIndex != null && fileIndex !== expectedIndex) return [];
             return [{ file, index: fileIndex }];
         });
     const matches = matchesIn(list);
+    if (matches.length !== 1 || matches[0].index == null) {
+        const indexes = sameNameIndexes.slice(0, 5).join('、');
+        const details = [
+            '解析清单核对',
+            '候选 ' + basename(filename) + '（Torrentio 编号 ' + (expectedIndex ?? '未提供') + '）',
+            '光鸭同名 ' + sameNameIndexes.length + ' 项' + (indexes ? '（编号 ' + indexes + '）' : ''),
+            '匹配 ' + matches.length + ' 项',
+        ];
+        if (!sameNameIndexes.length && videoExamples.length)
+            details.push('清单示例 ' + videoExamples.join('、'));
+        log(details.join(' · '));
+    }
     if (matches.length !== 1) throw new Error('光鸭未能唯一确认所选视频');
     const { file, index } = matches[0];
     if (index == null) throw new Error('光鸭返回的正片编号有误');
@@ -285,7 +302,7 @@ async function importMovieRelease(release, folder, session, request = requestJso
         throw Object.assign(apiError('解析磁力', resolved), {
             resourceRejected: guangyaCode(resolved) === 353,
         });
-    const file = resolveMovieFile(resolved.data, release);
+    const file = resolveMovieFile(resolved.data, release, log);
     log('确认正片 · ' + file.name + ' · 文件编号 ' + (file.index ?? '单文件'));
     log('检查目标目录同名项目 · ' + folder.path);
     const existing = await guangyaSource(session).children(folder);
