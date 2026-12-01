@@ -12,16 +12,11 @@ function mediaOrganizerMarkup() {
             <div class="panel-actions"><button id="fetchMediaAIModels">获取模型列表</button><button id="saveMediaAI">保存设置</button><button id="testMediaAI">测试连接</button><button id="forgetMediaAI">清除密钥</button></div>
             <label id="mediaAIManualModel" hidden>手动填写模型 ID<input id="mediaAIModel" placeholder="接口不提供列表时手动填写"></label>
             <p id="mediaAIState" role="status"></p></section>
-            <div class="panel-actions"><button id="scanMedia">识别并检查</button><button id="previewMedia" disabled>生成整理预览</button><button id="runMedia" disabled>确认执行</button><button id="openMediaCleanup" type="button" aria-controls="mediaCleanup" aria-expanded="false">清理文件</button></div>
+            <div class="panel-actions"><button id="scanMedia">识别并检查</button><button id="previewMedia" disabled>生成整理预览</button><button id="runMedia" disabled>确认执行</button></div>
             <label id="allowWithoutSubtitles"><input id="mediaAllowMissing" type="checkbox">允许无字幕整理</label>
             <div id="mediaPreview"></div>
             <div id="mediaRows"></div>
-            <section id="mediaCleanup" class="sync-preview" hidden>
-            <label>清理规则<select id="cleanupMode"><option value="extras">非正片与附件</option><option value="empty">仅空文件夹</option><option value="nonstandard">所有不规范项目</option></select></label>
-            <label id="cleanupSubtitleOption"><input id="cleanupSubtitles" type="checkbox">同时清理字幕及字体（默认保留）</label>
-            <p id="cleanupRule">清理图片、附件及已标记的花絮/预告；默认保留字幕、字体和普通视频。</p>
-            <div class="panel-actions"><button id="checkCleanup">识别并检查清理范围</button><button id="runEmpty" disabled>确认清理</button></div>
-            <div id="emptyPreview" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto"></div></section>`;
+`;
 }
 function initMediaOrganizer(flow) {
     const { ui } = flow;
@@ -29,7 +24,7 @@ function initMediaOrganizer(flow) {
     ui.moveSettings(['mediaSettings'], 'TMDB 设置', '#settingsBasics');
     ui.moveSettings(['mediaAISettings'], '大模型识别', '#settingsModels');
     ui.get('tmdbKey').value = GM_getValue('cross-drive-tmdb-key', '');
-    initMovieSearch(ui, (message) => flow.log('影视入库', message));
+    initMovieSearch(ui, (message) => flow.log('影视入库', message), flow.finishMovieImport);
     const storedAI = GM_getValue('cross-drive-media-ai', {});
     const aiSaved = migrateMediaAISettings(storedAI);
     if (aiSaved !== storedAI) GM_setValue('cross-drive-media-ai', aiSaved);
@@ -102,10 +97,7 @@ function initMediaOrganizer(flow) {
         source = null,
         client = null,
         targetSession = null,
-        targetPath = '',
-        emptyPlan = [],
-        emptySession = null,
-        emptySource = null;
+        targetPath = '';
     let history = null,
         previewRevision = '';
     let readSubtitleLinks;
@@ -148,13 +140,9 @@ function initMediaOrganizer(flow) {
         mediaBusy = busy;
         for (const id of [
             'scanMedia',
-            'openMediaCleanup',
             'saveMediaKey',
             'forgetMediaKey',
             'tmdbKey',
-            'checkCleanup',
-            'cleanupMode',
-            'cleanupSubtitles',
             'enableMediaAI',
             'mediaAIProvider',
             'mediaAIBase',
@@ -169,154 +157,11 @@ function initMediaOrganizer(flow) {
             ui.get(id).disabled = busy;
         updateRowControls();
         ui.get('runMedia').disabled = busy || !batch;
-        ui.get('runEmpty').disabled = busy || !emptyPlan.length;
         ui.get('previewMedia').disabled = busy || !flow.registryReady;
         ui.get('mediaAllowMissing').disabled = busy;
     };
     const runTask = flow.run;
     flow.controls.push(updateControls);
-    const previewCleanup = () =>
-        runTask(async () => {
-            const extras = ui.get('cleanupMode').value === 'extras';
-            const emptyOnly = ui.get('cleanupMode').value === 'empty';
-            emptyPlan = [];
-            ui.get('emptyPreview').textContent = '';
-            meter(emptyOnly ? '检查空文件夹' : extras ? '检查非正片与附件' : '检查不规范项目');
-            try {
-                const context = await mediaContext();
-                emptySession = context.session;
-                emptySource = context.source;
-                checkStopped();
-                const canonical =
-                    extras || emptyOnly
-                        ? null
-                        : mediaCanonicalResolver(tmdbClient(ui.get('tmdbKey').value), checkStopped);
-                const plan = await planMediaCleanup(
-                    context.selected,
-                    emptySource,
-                    (message) => {
-                        checkStopped();
-                        progress(message);
-                        if (message.startsWith('保留，未确认')) log(message);
-                    },
-                    {
-                        extras,
-                        emptyOnly,
-                        includeSubtitles: extras && ui.get('cleanupSubtitles').checked,
-                        resolveCanonical: canonical,
-                        parentPath: context.path,
-                        check: checkStopped,
-                        log,
-                    }
-                );
-                checkStopped();
-                ui.get('emptyPreview').textContent =
-                    plan
-                        .map(
-                            (item) =>
-                                `${emptyOnly ? '回收空文件夹' : item.directory ? '删除整个文件夹及全部内容' : '删除文件'}：${item.path}${item.reason ? '\n原因：' + item.reason : ''}${item.expectedName ? '\n应为标准名称：' + item.expectedName : ''}`
-                        )
-                        .join('\n\n') ||
-                    (emptyOnly
-                        ? '未发现空文件夹。'
-                        : extras
-                          ? '未发现非正片文件。'
-                          : '没有已确认命名不规范的项目。未确认的作品已保留，详见日志。');
-                emptyPlan = plan;
-                meter('检查结束', emptyPlan.length, emptyPlan.length);
-                progress(
-                    `可清理 ${emptyPlan.length} 个${emptyOnly ? '空文件夹' : extras ? '非正片文件' : '不规范项目（文件夹包含全部内容）'}；尚未删除`
-                );
-            } catch (error) {
-                stopMeter();
-                progress('检查失败：' + error.message);
-            }
-        }, true);
-    const changeCleanupRule = () => {
-        emptyPlan = [];
-        ui.get('runEmpty').disabled = true;
-        ui.get('emptyPreview').textContent = '';
-        ui.get('cleanupRule').textContent =
-            ui.get('cleanupMode').value === 'extras'
-                ? ui.get('cleanupSubtitles').checked
-                    ? '清理选中范围内的字幕、字体、图片、其他附件、花絮和预告；保留普通视频及特别篇。'
-                    : '清理图片、其他附件、花絮和预告；保留字幕、字体、普通视频及特别篇。'
-                : ui.get('cleanupMode').value === 'empty'
-                  ? '预览所选范围内的空文件夹，回收前再次检查。'
-                  : '使用 TMDB 识别所选范围，核对标准命名。无法确认的作品会保留。清单中的整文件夹包含全部内容。';
-    };
-    ui.get('cleanupMode').onchange = () => {
-        ui.get('cleanupSubtitleOption').hidden = ui.get('cleanupMode').value !== 'extras';
-        changeCleanupRule();
-    };
-    ui.get('cleanupSubtitles').onchange = changeCleanupRule;
-    ui.get('openMediaCleanup').onclick = () => {
-        const section = ui.get('mediaCleanup');
-        section.hidden = !section.hidden;
-        ui.get('openMediaCleanup').setAttribute('aria-expanded', String(!section.hidden));
-        if (section.hidden) changeCleanupRule();
-    };
-    ui.get('checkCleanup').onclick = previewCleanup;
-    ui.get('runEmpty').onclick = () =>
-        runTask(async () => {
-            if (!emptyPlan.length) return;
-
-            const plan = emptyPlan;
-            emptyPlan = [];
-            invalidate();
-            flow.reset();
-            let deleted = 0,
-                retained = 0,
-                failed = 0,
-                pending = 0;
-            try {
-                await batchStage(
-                    plan,
-                    '回收站清理（文件或独立目录）',
-                    log,
-                    async (item, verify, _index, observe) => {
-                        let outcome;
-                        verify();
-                        try {
-                            log(
-                                item.path +
-                                    '：' +
-                                    (await removeMediaNonstandard(item, emptySession, emptySource, verify))
-                            );
-                            deleted++;
-                        } catch (error) {
-                            observe(error);
-                            outcome = error.retained ? 'skipped' : 'failed';
-                            if (error.retained) {
-                                retained++;
-                                log(item.path + '：保留；' + error.message);
-                            } else if (error.pending) {
-                                pending++;
-                                log(item.path + '：删除结果待确认；' + error.message);
-                            } else {
-                                failed++;
-                                log(item.path + '：删除失败；' + error.message);
-                            }
-                            if (error.stop) {
-                                log('登录或权限异常，停止后续清理');
-                                throw error;
-                            }
-                        }
-                        meter('清理所选项目', deleted + retained + failed + pending, plan.length);
-                        return outcome;
-                    },
-                    checkStopped,
-                    8,
-                    '整目录回收项已排除其子项'
-                );
-            } catch (error) {
-                log('清理中断：' + error.message);
-            }
-
-            progress(
-                `清理结束：已清理 ${deleted}，保留 ${retained}，删除失败 ${failed}，结果待确认 ${pending}，未处理 ${plan.length - deleted - retained - failed - pending}。具体原因见日志。`
-            );
-        }, true);
     ui.get('mediaAIProvider').onchange = () => {
         const preset = aiPresets[ui.get('mediaAIProvider').value];
         if (preset) {

@@ -200,6 +200,21 @@ function resolveMovieFile(data, { filename, fileIndex: expectedIndex }, log) {
 /** Storage for recent movie imports across accounts. */
 const MOVIE_IMPORTS_KEY = 'guangya-movie-imports-v1';
 
+/** Reads one page of known cloud-add tasks with the pinned account. */
+async function listMovieImportTasks(session, taskIds) {
+    const response = await requestGuangya(
+        session,
+        '/cloudcollection/v1/list_task',
+        { taskIds },
+        { cloud: true, timeout: 6000 }
+    );
+    await session.getToken();
+    if (guangyaCode(response) !== 0) throw apiError('查询云添加任务', response);
+    const tasks = response.data?.list ?? [];
+    if (!Array.isArray(tasks)) throw new Error('云添加任务列表格式异常');
+    return tasks;
+}
+
 /** Persists a successful task submission so a later scan can confirm the file and reuse the work ID. */
 function rememberMovieImport(account, folder, movie, { taskId, file }) {
     const imports = new Map(GM_getValue(MOVIE_IMPORTS_KEY, []));
@@ -263,18 +278,8 @@ async function matchImportedMovies(rows, { session, source }, check, log) {
     for (let offset = 0; offset < ids.length; offset += 50) {
         check();
         try {
-            const response = await requestGuangya(
-                session,
-                '/cloudcollection/v1/list_task',
-                { taskIds: ids.slice(offset, offset + 50) },
-                { cloud: true, timeout: 6000 }
-            );
+            const tasks = await listMovieImportTasks(session, ids.slice(offset, offset + 50));
             check();
-            await session.getToken();
-            check();
-            if (guangyaCode(response) !== 0) throw apiError('查询云添加任务', response);
-            const tasks = response.data?.list ?? [];
-            if (!Array.isArray(tasks)) throw new Error('云添加任务列表格式异常');
             for (const task of tasks) {
                 if (!task) continue;
                 const receipt = pending.get(taskIdOf(task));
@@ -313,6 +318,99 @@ async function matchImportedMovies(rows, { session, source }, check, log) {
         }
     }
     return matched;
+}
+
+/** Waits for known imports in batches and processes each verified result once in this tab. */
+function createMovieImportQueue(processImport, log, schedule = setTimeout) {
+    const pending = new Map();
+    const directories = new Map();
+    const limit = subtitleRequestPool(0, 2, processImport);
+    let running = false;
+    const poll = async () => {
+        try {
+            for (const jobs of groupBatch([...pending.values()], (job) => job.account)) {
+                for (let offset = 0; offset < jobs.length; offset += 50) {
+                    const batch = jobs.slice(offset, offset + 50);
+                    let tasks;
+                    try {
+                        tasks = await listMovieImportTasks(
+                            batch[0].session,
+                            batch.map((job) => job.receipt.taskId)
+                        );
+                    } catch (error) {
+                        for (const job of batch) job.report('等待核对云添加 · ' + error.message);
+                        continue;
+                    }
+                    const byId = new Map(tasks.filter(Boolean).map((task) => [taskIdOf(task), task]));
+                    for (const job of batch) {
+                        const task = byId.get(job.receipt.taskId);
+                        if (!task) continue;
+                        const state = Number(task.status);
+                        if (state !== 2 && state !== 3 && !task.fileDeleted) continue;
+                        pending.delete(job.key);
+                        if (state === 3 || task.fileDeleted) {
+                            job.report(
+                                task.fileDeleted ? '云添加文件已删除' : '云添加失败，请查看光鸭任务详情'
+                            );
+                            continue;
+                        }
+                        const directory = JSON.stringify([job.account, job.folder.id]);
+                        void enqueueByKey(directories, directory, () => limit(job, task)).then(
+                            job.report,
+                            (error) => job.report('自动处理待确认 · ' + error.message)
+                        );
+                    }
+                }
+            }
+        } finally {
+            if (pending.size) schedule(poll, 10000);
+            else running = false;
+        }
+    };
+    return (job) => {
+        const key = JSON.stringify([job.account, job.receipt.taskId]);
+        if (pending.has(key)) return;
+        let previousMessage;
+        pending.set(key, {
+            ...job,
+            key,
+            report(message) {
+                if (message === previousMessage) return;
+                previousMessage = message;
+                job.report(message);
+            },
+        });
+        log('等待云添加完成 · ' + job.receipt.taskId);
+        if (!running) {
+            running = true;
+            schedule(poll, 1000);
+        }
+    };
+}
+
+/** Finds the landed video using the completed task ID and verified import destination. */
+async function readLandedMovieImport(job, task, source) {
+    const { folder, receipt } = job;
+    const id = decimalId(task.fileId);
+    if (!id) throw new Error('云添加未返回可核对的文件编号');
+    for (let attempt = 0; attempt < 3; attempt++) {
+        if (attempt) await sleep(750);
+        const destination = await source.children(folder);
+        const item = destination.find((node) => node.id === id);
+        if (!item || !!item.directory !== !!task.isDir) continue;
+        const siblings = task.isDir ? await source.children(item) : destination;
+        const matches = (task.isDir ? siblings : [item]).filter(
+            (node) =>
+                !node.directory &&
+                MEDIA_VIDEO.test(node.name) &&
+                node.name.normalize('NFC') === receipt.file.name.normalize('NFC') &&
+                (!task.isDir || receipt.file.size > 0) &&
+                (!receipt.file.size || node.size === receipt.file.size)
+        );
+        if (matches.length === 1)
+            return { node: { ...matches[0], parentId: task.isDir ? item.id : folder.id }, siblings };
+    }
+    throw new Error('云添加已结束，实际文件名、大小或所在目录未能核对');
 }
 
 /** Checks that the user is still viewing the directory where the import began. */
@@ -449,6 +547,7 @@ async function loadImportWork(client, match, season, check) {
         type,
         title: detail.title || detail.name || match.title,
         year: (detail.first_air_date || detail.release_date || match.year || '').slice(0, 4),
+        detail,
         imdbId: detail.imdb_id,
     };
     if (type !== 'tv') return work;
@@ -468,12 +567,13 @@ async function loadImportWork(client, match, season, check) {
         ...work,
         imdbId: ids.imdb_id,
         episodes: [...new Set(episodes)].sort((a, b) => a - b),
+        seasonEpisodes: seasonDetail.episodes || [],
         seasons: detail.seasons,
     };
 }
 
 /** Connects title search and independent resource cards to the workspace. */
-function initMovieSearch(ui, log) {
+function initMovieSearch(ui, log, processImport) {
     const form = ui.movieSearch;
     const input = form.querySelector('#movieSearchQuery');
     const section = ui.movieResults;
@@ -485,6 +585,7 @@ function initMovieSearch(ui, log) {
     const submitted = new Map();
     const submitting = new Set();
     const directoryQueues = new Map();
+    const enqueueImport = processImport && createMovieImportQueue(processImport, log);
     let queryRevision = 0;
 
     /** Reads resources with a shared concurrency limit across movie and episode rows. */
@@ -657,7 +758,7 @@ function initMovieSearch(ui, log) {
                 reservedKey = key;
                 const receipt = await importMovieRelease(candidate, folder, session, requestJson, log);
                 const { taskId } = receipt;
-                const message = '已提交 · ' + folder.path;
+                const message = (enqueueImport ? '已提交，等待云添加完成 · ' : '已提交 · ') + folder.path;
                 submitted.set(key, { message });
                 evict(submitted, 100);
                 blocked = true;
@@ -670,6 +771,23 @@ function initMovieSearch(ui, log) {
                 } catch (error) {
                     log('未能保存作品识别记录 · ' + error.message);
                 }
+                enqueueImport?.({
+                    account,
+                    folder,
+                    work,
+                    receipt,
+                    session,
+                    report(message) {
+                        const detail = '任务号 ' + taskId;
+                        const current = feedback.get(candidate.hash);
+                        if (current) feedback.set(candidate.hash, { ...current, message, detail });
+                        if (isCurrent() && !busy && history[position]?.hash === candidate.hash) {
+                            status.textContent = message;
+                            status.title = detail;
+                        }
+                        log(candidate.filename + ' · ' + message + ' · ' + detail);
+                    },
+                });
                 return 'submitted';
             } catch (error) {
                 log((error.uncertain ? '入库结果待确认 · ' : '入库失败 · ') + error.message);

@@ -103,9 +103,7 @@ function arrangeToolPane(pane) {
     }
     const commandIcons = {
         scanMedia: 'scan-search',
-        openMediaCleanup: 'trash-2',
         readSubtitles: 'search',
-        fillSubtitles: 'plus',
         reviewSubtitleDeletes: 'trash-2',
         importSubtitles: 'upload',
     };
@@ -134,7 +132,6 @@ function arrangeToolPane(pane) {
         preview.append(create('summary', '', '查看整理预览'));
         take(preview, '#mediaPreview');
         results.prepend(preview);
-        results.prepend(pane.querySelector('#mediaCleanup'));
         take(results, '#mediaRows');
         results.querySelector('#mediaRows').hidden = true;
     }
@@ -215,9 +212,9 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .tool-commandbar>.panel-actions{margin:0}
 .tool-commandbar button{min-height:38px;padding:7px 11px;font-size:15px}
 .command-icon{display:inline-block;width:16px;height:16px;margin-right:6px;vertical-align:-3px;pointer-events:none}
-:is(#scanMedia,#readSubtitles,#runMedia,#fillSubtitles){background:var(--button);border-color:var(--button);color:var(--button-text);font-weight:600}
-:is(#scanMedia,#readSubtitles,#runMedia,#fillSubtitles):hover:not(:disabled){background:var(--button-hover);border-color:var(--button-hover)}
-:is(#runMedia,#fillSubtitles):disabled{background:var(--surface);border-color:var(--border);color:var(--muted)}
+:is(#scanMedia,#readSubtitles,#runMedia){background:var(--button);border-color:var(--button);color:var(--button-text);font-weight:600}
+:is(#scanMedia,#readSubtitles,#runMedia):hover:not(:disabled){background:var(--button-hover);border-color:var(--button-hover)}
+#runMedia:disabled{background:var(--surface);border-color:var(--border);color:var(--muted)}
 :is(#reviewSubtitleDeletes,#confirmSubtitleDeletes){color:var(--danger)}
 .panel-actions:empty{display:none}
 .tool-layout{flex:1;min-width:0;min-height:auto}.tool-main{min-width:0}.tool-list-heading{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:34px;margin-bottom:12px}
@@ -288,7 +285,6 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 #subtitleEmpty{padding:28px 24px;margin:0;text-align:center;border:1px dashed var(--border);border-radius:8px;color:var(--muted);font-size:13px;background:var(--surface)}
 #mediaPreviewPanel:not(:has(#mediaPreview:not(:empty))){display:none}
 #mediaPreview{white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;margin-top:8px}
-#emptyPreview:not(:empty){max-height:none!important;overflow:visible!important;padding:12px 0;margin:12px 0;font-size:14px}
 .tool-statusbar{display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-top:14px;padding:8px 0 10px;border-top:1px solid var(--border);font-size:14px;color:var(--muted)}
 .tool-status-text{flex:1;min-width:180px}.tool-status-text p{margin:0;line-height:1.5;font-size:14px}.tool-status-text p:empty{display:none}.tool-status-text progress{accent-color:var(--accent);height:6px!important;margin:6px 0!important}.tool-status-text label{margin:0;font-size:12px}
 .tool-utilities{display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-left:auto}.tool-utilities>.tool-card{padding:0;border:0;background:transparent;margin:0}.tool-utilities summary{padding:2px 0;font-size:14px;font-weight:500;color:var(--muted)}

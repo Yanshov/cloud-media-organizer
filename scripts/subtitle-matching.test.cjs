@@ -16,7 +16,7 @@ function loadMatcher(storage = new Map(), fetchRequest = fetch, binaryRequest, e
     return vm.runInNewContext(
         '(() => {\n' +
             body +
-            '\nreturn { subtitle3dIssue, subtitleCandidateFilter, subtitleAICandidate, subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, mediaOrganizerWriter, mediaSubtitleLinks, mediaFileHistory, inspectExistingSubtitles, subtitleCoverageState, subtitleCanSupplement, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, mediaCanonicalResolver, searchImportWorks, initMovieSearch, selectMovieRelease, importMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
+            '\nreturn { createMovieImportQueue, finishMovieImport, subtitle3dIssue, subtitleCandidateFilter, subtitleAICandidate, subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, mediaOrganizerWriter, mediaSubtitleLinks, mediaFileHistory, inspectExistingSubtitles, subtitleCoverageState, subtitleCanSupplement, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, searchImportWorks, initMovieSearch, selectMovieRelease, importMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
         {
             window: { fetch: fetchRequest },
             AbortController,
@@ -1105,6 +1105,148 @@ test('seasons display as separate cards and preserve independent resources and i
     assert.equal(requests.filter((path) => path.endsWith('/external_ids')).length, 1);
 });
 
+test('search import queue waits for cloud completion and dispatches only successful task IDs', async () => {
+    const timers = [];
+    const messages = [];
+    const requestedIds = [];
+    let finished = false;
+    const { createMovieImportQueue } = loadMatcher(new Map(), async (url, options) => {
+        assert.equal(new URL(url).pathname, '/cloudcollection/v1/list_task');
+        const { taskIds } = JSON.parse(options.body);
+        requestedIds.push(taskIds);
+        return Response.json({
+            data: {
+                list: [
+                    { taskId: 'one', status: finished ? 2 : 1, fileId: '101' },
+                    { taskId: 'two', status: 3 },
+                    { taskId: 'unrelated', status: 2, fileId: '100' },
+                ],
+            },
+        });
+    });
+    let complete;
+    const done = new Promise((resolve) => {
+        complete = resolve;
+    });
+    const queue = createMovieImportQueue(
+        async (job, task) => {
+            assert.equal(job.receipt.taskId, 'one');
+            assert.equal(task.fileId, '101');
+            return 'done';
+        },
+        () => {},
+        (poll) => timers.push(poll)
+    );
+    const submit = (taskId) =>
+        queue({
+            account: 'account',
+            folder: { id: '42' },
+            receipt: { taskId },
+            session: { getToken: async () => 'test-token' },
+            report(message) {
+                messages.push(message);
+                if (message === 'done') complete();
+            },
+        });
+    submit('one');
+    submit('two');
+    await timers.shift()();
+    assert.deepEqual(messages, ['云添加失败，请查看光鸭任务详情']);
+    finished = true;
+    await timers.shift()();
+    await done;
+    assert.deepEqual(requestedIds, [['one', 'two'], ['one']]);
+    assert.equal(timers.length, 0);
+});
+
+test('completed search import verifies its file, organizes it and fills a matching subtitle', async () => {
+    const mkv = Buffer.from(
+        '1a45dfa38b4282886d6174726f736b6118538067911654ae6b8cae8a83811122b59c83656e67',
+        'hex'
+    );
+    const bytes = new TextEncoder().encode('1\n00:00:01,000 --> 00:00:09,000\n画面上是中文字幕。\n');
+    const video = {
+        fileId: '101',
+        fileName: 'Fixture.2006.1080p.BluRay.mkv',
+        fileSize: mkv.length,
+        md5: 'a'.repeat(32),
+    };
+    const files = [video];
+    let uploaded = '';
+    let renames = 0;
+    const { finishMovieImport } = loadMatcher(
+        new Map(),
+        async (url, options) => {
+            const pathname = new URL(url).pathname;
+            const body = JSON.parse(options.body);
+            if (pathname.endsWith('/get_file_list')) {
+                assert.equal(body.parentId, '42');
+                return Response.json({ data: { list: files } });
+            }
+            if (pathname.endsWith('/rename')) {
+                assert.equal(body.fileId, video.fileId);
+                assert.equal(body.newName, 'Fixture.2006.1080p.mkv');
+                video.fileName = body.newName;
+                renames++;
+                return Response.json({});
+            }
+            if (pathname.endsWith('/get_res_download_url'))
+                return Response.json({ data: { signedURL: 'https://example.test/video.mkv' } });
+            if (pathname.endsWith('/get_res_center_token')) {
+                assert.equal(body.parentId, '42');
+                assert.equal(body.name, 'Fixture.2006.1080p.zh-cn.srt');
+                uploaded = body.name;
+                files.push({
+                    fileId: '102',
+                    fileName: uploaded,
+                    fileSize: body.res.fileSize,
+                    md5: body.res.md5,
+                });
+                return Response.json({ code: 156, data: { taskId: 'subtitle-task' } });
+            }
+            assert.ok(pathname.endsWith('/get_info_by_task_id'), pathname);
+            return Response.json({ data: { fileId: '102' } });
+        },
+        ({ onload }) =>
+            onload({
+                status: 206,
+                response: Uint8Array.from(mkv).buffer,
+                responseHeaders: 'Content-Range: bytes 0-' + (mkv.length - 1) + '/' + mkv.length,
+            })
+    );
+    const job = {
+        folder: { id: '42' },
+        work: { id: 4, type: 'movie', title: 'Fixture', year: '2006', detail: {} },
+        receipt: { file: { name: video.fileName, size: video.fileSize } },
+        session: { token: 'test-token', getToken: async () => 'test-token' },
+        report() {},
+    };
+    const config = { language: 'zh-cn', thunder: true };
+    const candidate = {
+        name: 'Fixture.zh-cn.srt',
+        ext: 'srt',
+        language: 'zh-cn',
+        titleMatched: true,
+        source: '迅雷',
+    };
+    const service = {
+        thunderSearch: async () => [candidate],
+        fetchFile: async () => ({ result: { fileName: candidate.name, ext: 'srt' }, bytes }),
+    };
+    await assert.rejects(
+        finishMovieImport(job, { fileId: '999' }, config, service, () => {}),
+        /实际文件/
+    );
+    assert.equal(renames, 0);
+    assert.equal(uploaded, '');
+    assert.equal(
+        await finishMovieImport(job, { fileId: '101' }, config, service, () => {}),
+        '已整理 · 字幕已补齐并核验'
+    );
+    assert.equal(renames, 1);
+    assert.equal(uploaded, 'Fixture.2006.1080p.zh-cn.srt');
+});
+
 test('movie import receipts only resolve verified files from completed tasks in the current account', async () => {
     const filename = 'LUCY_BD_UHD_REMUX-BLUEBIRD.mkv';
     const storage = new Map();
@@ -1501,13 +1643,8 @@ test('MKV checks reuse confirmed tracks for the same account and fingerprint and
 });
 
 test('numbered films show movie candidates per file while ordinary episode numbering still works', async () => {
-    const {
-        parseMediaName,
-        mediaCandidatePreference,
-        mediaRecognitionGroup,
-        mediaCanonicalResolver,
-        subtitleCanSupplement,
-    } = loadMatcher();
+    const { parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, subtitleCanSupplement } =
+        loadMatcher();
     const collection = ['来自：云添加', '原盘电影合集70T'];
     for (const title of ['加勒比海盗', '星际迷航']) {
         const folders = [...collection, title];
@@ -1526,10 +1663,6 @@ test('numbered films show movie candidates per file while ordinary episode numbe
         assert.equal(new Set(groups).size, 3);
     }
 
-    const resolve = mediaCanonicalResolver({
-        search: () => assert.fail('Collection title is not a film ID'),
-    });
-    assert.equal(await resolve({ name: '1.mkv' }, [...collection, '加勒比海盗']), null);
     assert.equal(parseMediaName('1.mkv', ['动画']).episode, 1);
     assert.equal(parseMediaName('01.srt').episode, 1);
     assert.equal(parseMediaName('1.mkv', [...collection, 'Season 01']).episode, 1);
