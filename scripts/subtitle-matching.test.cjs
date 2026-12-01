@@ -16,7 +16,7 @@ function loadMatcher(storage = new Map(), fetchRequest = fetch, binaryRequest, e
     return vm.runInNewContext(
         '(() => {\n' +
             body +
-            '\nreturn { subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, mediaOrganizerWriter, mediaSubtitleLinks, mediaFileHistory, inspectExistingSubtitles, subtitleCoverageState, subtitleCanSupplement, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, mediaCanonicalResolver, searchImportWorks, initMovieSearch, selectMovieRelease, importMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
+            '\nreturn { subtitle3dIssue, subtitleCandidateFilter, subtitleAICandidate, subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, mediaOrganizerWriter, mediaSubtitleLinks, mediaFileHistory, inspectExistingSubtitles, subtitleCoverageState, subtitleCanSupplement, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, mediaCanonicalResolver, searchImportWorks, initMovieSearch, selectMovieRelease, importMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
         {
             window: { fetch: fetchRequest },
             AbortController,
@@ -1681,6 +1681,164 @@ test('film subtitle preflight handles truncated Thunder names and chooses a writ
     row.siblingNames.add(backup.name.toLowerCase());
     matcher.selectSubtitleCandidate(row, 'zh-cn');
     assert.match(matcher.subtitleCandidateNameIssue(row, row.selectedCandidate), /扩展名/);
+});
+
+test('3D release markers are excluded from online candidates and AI selection', () => {
+    const matcher = loadMatcher();
+    const normal = { name: 'Fixture.2006.zh-CN.srt', ext: 'srt', titleMatched: true, language: 'zh-cn' };
+    const row = {
+        node: { name: 'Fixture.2006.mkv' },
+        parsed: { query: 'Fixture', year: '2006', tv: false },
+    };
+    for (const marker of [
+        '3D',
+        '3-D',
+        '３Ｄ',
+        'SBS',
+        'HSBS',
+        'H-SBS',
+        'Half-SBS',
+        'HOU',
+        'H-OU',
+        'HTAB',
+        'FSBS',
+        'side-by-side',
+        'top-and-bottom',
+    ]) {
+        const marked = { ...normal, name: 'Fixture.2006.' + marker + '.zh-CN.srt' };
+        assert.match(matcher.subtitle3dIssue(marked.name), /3D/);
+        assert.equal(matcher.subtitleCandidateFilter(row.parsed, [], marked.name).excluded, '内容');
+        row.candidates = [marked, normal];
+        assert.equal(matcher.subtitleAICandidate({ index: 0, confidence: 1 }, row, 'zh-cn'), null);
+        matcher.selectSubtitleCandidate(row, 'zh-cn');
+        assert.deepEqual(Array.from(row.candidates), [normal]);
+        assert.equal(row.selectedCandidate, normal);
+    }
+    const release = { ...normal, release: 'Fixture.2006.3D.BluRay' };
+    assert.equal(
+        matcher.subtitleCandidateFilter(row.parsed, [release.release], release.name).excluded,
+        '内容'
+    );
+    row.candidates = [release, { ...normal, archiveFields: ['Fixture.3D.rar'] }, normal];
+    matcher.selectSubtitleCandidate(row, 'zh-cn');
+    assert.deepEqual(Array.from(row.candidates), [normal]);
+    for (const name of [
+        'Fixture.2006.2D.zh-CN.srt',
+        '3Days.2006.srt',
+        'Movie3DTools.srt',
+        'Fixture.DTS.HDR.srt',
+    ])
+        assert.equal(matcher.subtitle3dIssue(name), '');
+});
+
+test('3D archive members are excluded while ordinary movie and episode members remain usable', () => {
+    const matcher = loadMatcher();
+    const normal = {
+        name: 'Fixture.2006.zh-CN.srt',
+        path: '2D/Fixture.2006.zh-CN.srt',
+        ext: 'srt',
+        length: 100,
+    };
+    const candidates = matcher.subtitleArchiveChoices(
+        {
+            files: [
+                normal,
+                { ...normal, path: '3D/' + normal.name },
+                { ...normal, name: 'Fixture.2006.HSBS.zh-CN.srt' },
+            ],
+        },
+        { parsed: { query: 'Fixture', year: '2006' }, language: 'zh-cn', titleMatched: true },
+        'zh-cn'
+    );
+    assert.equal(candidates.length, 1);
+    assert.equal(candidates[0].path, normal.path);
+    const episode = '第10话.ass';
+    assert.equal(
+        onlineChoices(matcher, regular, episode, {
+            archiveFields: ['欢迎来到实力至上主义的教室 S04.zip'],
+            archiveSeason: 4,
+        }).length,
+        1
+    );
+    assert.equal(
+        matcher.subtitleArchiveChoices(
+            { files: [{ name: episode, path: 'HOU/' + episode, ext: 'ass', length: 100 }] },
+            {
+                parsed: regular.parsed,
+                titleMatched: true,
+                language: 'zh',
+                archiveFields: ['欢迎来到实力至上主义的教室 S04.zip'],
+                archiveSeason: 4,
+            },
+            'zh'
+        ).length,
+        0
+    );
+});
+
+test('local 3D subtitle names, package names, and paths cannot bypass filtering through manual assignment', async () => {
+    const matcher = loadMatcher();
+    const row = { node: { name: 'Fixture.2006.mkv' }, parsed: { query: 'Fixture', year: '2006' } };
+    const ordinary = { name: 'Fixture.2006.zh-CN.srt', ext: 'srt', label: 'subtitle' };
+    for (const entry of [
+        { ...ordinary, name: 'Fixture.2006.3D.zh-CN.srt' },
+        { ...ordinary, archiveName: 'Fixture.2006.3D.rar' },
+        { ...ordinary, archiveEntry: { path: 'HSBS/' + ordinary.name } },
+    ]) {
+        assert.match(
+            matcher.matchSubtitleImport(entry.name, [row], entry.archiveName, {
+                target: row,
+                path: entry.archiveEntry?.path,
+            }).reason,
+            /3D/
+        );
+        const [planned] = await matcher.planSubtitleImport(
+            {
+                entries: [entry],
+                language: 'zh-cn',
+                confirmed: new Set([entry]),
+                assignments: new Map([[entry, row]]),
+            },
+            [row],
+            () => {},
+            () => {}
+        );
+        assert.equal(planned.state, 'unmatched');
+        assert.match(planned.reason, /3D/);
+    }
+});
+
+test('online preparation rejects 3D candidates and download filenames before upload', async () => {
+    const matcher = loadMatcher();
+    const row = { node: { name: 'Fixture.2006.mkv' }, parsed: { query: 'Fixture', year: '2006' } };
+    const candidate = { name: 'Fixture.2006.zh-CN.srt', ext: 'srt', titleMatched: true, language: 'zh-cn' };
+    const bytes = new TextEncoder().encode('1\n00:00:01,000 --> 00:00:09,000\n画面上是中文字幕。\n');
+    let downloads = 0;
+    const prepare = (item, filename, body = bytes, ext = 'srt') =>
+        matcher.prepareOnlineSubtitle(
+            row,
+            item,
+            { language: 'zh-cn' },
+            {
+                fetchFile: async () => {
+                    downloads++;
+                    return { result: { fileName: filename, ext }, bytes: body };
+                },
+            },
+            () => {},
+            () => {}
+        );
+    await assert.rejects(prepare({ ...candidate, release: 'Fixture.2006.3D' }, candidate.name), /3D/);
+    assert.equal(downloads, 0);
+    await assert.rejects(prepare(candidate, 'Fixture.2006.3D.zh-CN.srt'), /3D/);
+    assert.equal(downloads, 1);
+    assert.equal((await prepare(candidate, candidate.name)).name, candidate.name);
+    const ass = new TextEncoder().encode(
+        '[Script Info]\nVideo File: Fixture.2006.3D.mkv\n[Events]\n' +
+            'Dialogue: 0,0:00:01.00,0:00:09.00,Default,,0,0,0,,画面上是中文字幕。\n'
+    );
+    const assCandidate = { ...candidate, name: 'Fixture.2006.zh-CN.ass', ext: 'ass' };
+    await assert.rejects(prepare(assCandidate, assCandidate.name, ass, 'ass'), /3D/);
 });
 
 test('online ranking prefers the matching release group among eligible candidates', () => {

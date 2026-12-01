@@ -509,6 +509,16 @@ function subtitleWorkIdentity(parsed, fields, name) {
         matchReason: matched ? '' : '文件片名未能确认为同一作品',
     };
 }
+/** Identifies explicitly marked stereoscopic subtitle releases and archive paths. */
+function subtitle3dIssue(...fields) {
+    return fields.some((value) =>
+        /(?:^|[^a-z0-9])(?:3[ ._-]?d|(?:h(?:alf)?|f(?:ull)?)[ ._-]?(?:sbs|ou|tab)|sbs|side[ ._-]*by[ ._-]*side|top[ ._-]*(?:and[ ._-]*)?bottom)(?=$|[^a-z0-9])/i.test(
+            String(value || '').normalize('NFKC')
+        )
+    )
+        ? '3D 立体字幕已排除，请选择普通 2D 字幕'
+        : '';
+}
 function subtitleNetworkEditionMismatch(parsed, fields) {
     const network =
         /网络版|網絡版|ネット版|(?:^|[^a-z])(?:net|web)[ ._-]*(?:movie|edition|version)(?=$|[^a-z])/i;
@@ -521,6 +531,8 @@ function subtitleNetworkEditionMismatch(parsed, fields) {
 function subtitleCandidateFilter(parsed, fields, name, semanticReview = false) {
     const text = String(name || '').normalize('NFKC');
     const opaque = /^[a-f0-9]{40}\.(?:srt|ass|ssa|vtt)$/i.test(text);
+    const formatIssue = subtitle3dIssue(text, ...fields);
+    if (formatIssue) return { excluded: '内容', matchReason: formatIssue };
     if (/(?:^|[^a-z])(?:MAD|AMV)(?=$|[^a-z])|混剪|合集|剪辑|恶搞|鬼畜|\d+帧/i.test(text))
         return { excluded: '内容' };
     if (subtitleNetworkEditionMismatch(parsed, [...fields, text]))
@@ -2116,6 +2128,7 @@ function subtitleArchiveChoices(index, candidate, language) {
     for (const file of index.files) {
         if (!file.length || file.length > SUBTITLE_LIMIT) continue;
         const { name } = file;
+        if (subtitle3dIssue(name, file.path)) continue;
         let identityName = name;
         if (parsed.tv) {
             const match = subtitleArchiveEpisodeMatch(name, parsed, {
@@ -2444,6 +2457,14 @@ function subtitleVerificationMessage(result) {
 /** Checks subtitle bytes and prepares the file that can be previewed and written. */
 function prepareSubtitleWrite(row, { bytes, ext, originalName, candidate, work }, language, log) {
     const { text, ...verification } = subtitleValidateContent(row, bytes, ext, language, log);
+    const formatIssue = subtitle3dIssue(
+        originalName,
+        candidate?.name,
+        candidate?.release,
+        ...(candidate?.archiveFields || []),
+        verification.projectVideoName
+    );
+    if (formatIssue) throw new Error(formatIssue);
     if (work) verification.work = work;
     const name = candidate
         ? subtitleCandidateUploadName(row, candidate, originalName, ext)
@@ -2468,6 +2489,12 @@ function prepareSubtitleWrite(row, { bytes, ext, originalName, candidate, work }
 }
 /** Fetches and checks an online candidate, reusing a recent check for the same target. */
 async function prepareOnlineSubtitle(row, candidate, config, service, log, check, reuse = false) {
+    const formatIssue = subtitle3dIssue(
+        candidate.name,
+        candidate.release,
+        ...(candidate.archiveFields || [])
+    );
+    if (formatIssue) throw new Error(formatIssue);
     const cache = config.preparedCandidates;
     const context = subtitleVerificationContext(row);
     const cached = cache?.get(candidate);
@@ -2871,6 +2898,12 @@ function subtitleUploadName(name, ext) {
 }
 /** Reports whether a direct subtitle can use its planned name in the video directory. */
 function subtitleCandidateNameIssue(row, candidate) {
+    const formatIssue = subtitle3dIssue(
+        candidate?.name,
+        candidate?.release,
+        ...(candidate?.archiveFields || [])
+    );
+    if (formatIssue) return formatIssue;
     if (!candidate || isSubtitleArchive(candidate.ext)) return '';
     try {
         const name = subtitleCandidateUploadName(row, candidate, candidate.name, candidate.ext);
@@ -2980,6 +3013,10 @@ function subtitleReleaseMatches(row, name) {
 function selectSubtitleCandidate(row, language) {
     const wanted = language.split(',');
     const scored = (row.candidates || [])
+        .filter(
+            (candidate) =>
+                !subtitle3dIssue(candidate.name, candidate.release, ...(candidate.archiveFields || []))
+        )
         .map((candidate) => {
             const editionMismatch =
                 row.parsed && subtitleNetworkEditionMismatch(row.parsed, [candidate.name, candidate.release]);
@@ -3153,6 +3190,12 @@ function subtitleAICandidate(result, row, language, onReject = () => {}) {
         return deny('未指定候选或置信度不足 90%');
     const candidate = row.candidates?.[result.index];
     if (!candidate) return deny('候选编号不在列表中');
+    const formatIssue = subtitle3dIssue(
+        candidate.name,
+        candidate.release,
+        ...(candidate.archiveFields || [])
+    );
+    if (formatIssue) return deny(formatIssue);
     if (candidate.hardMismatch || candidate.downloadFailed) return deny('候选已有冲突或下载失败');
     if (candidate.mainTitleFallback || candidate.opaque)
         return deny('仅主名搜索或来源文件名不含可识别片名，需要手动确认');

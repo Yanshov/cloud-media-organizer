@@ -83,6 +83,8 @@ function matchSubtitleImport(
     archiveName = '',
     { manual = false, target = null, path = '' } = {}
 ) {
+    const formatIssue = subtitle3dIssue(name, archiveName, path);
+    if (formatIssue) return { row: target || undefined, reason: formatIssue };
     const stem = mediaStem(name).normalize('NFKC');
     const marks = [...stem.matchAll(/(?:^|[^\dA-Z])S(\d{1,2})[ ._-]*E(\d{1,3})(?!\d)/gi)];
     const parsed = parseMediaName(name);
