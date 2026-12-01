@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      1.0.50
+// @version      1.0.51
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
     'use strict';
-    const VERSION = '1.0.50';
+    const VERSION = '1.0.51';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const nativeFetch = page.fetch.bind(page);
     const capture = { token: '' };
@@ -4641,14 +4641,15 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             client.get(seriesPath + '/external_ids'),
         ]);
         check();
-        const episodes = (seasonDetail.episodes || [])
+        const seasonEpisodes = seasonDetail.episodes || [];
+        const episodes = seasonEpisodes
             .map(({ episode_number }) => episode_number)
             .filter((number) => Number.isSafeInteger(number) && number > 0);
         return {
             ...work,
             imdbId: ids.imdb_id,
             episodes: [...new Set(episodes)].sort((a, b) => a - b),
-            seasonEpisodes: seasonDetail.episodes || [],
+            seasonEpisodes,
             seasons: detail.seasons,
         };
     }
@@ -5137,11 +5138,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                     : 'TMDB 未找到与「' + query + '」匹配的作品';
                 const cards = matches.map((match) => createCard(match, client, revision));
                 results.append(...cards.map(({ card }) => card));
-                await forEachConcurrent(
-                    cards.filter(({ searchRelease }) => searchRelease),
-                    3,
-                    ({ searchRelease }) => searchRelease()
-                );
+                await forEachConcurrent(cards, 3, ({ searchRelease }) => searchRelease());
             } catch (error) {
                 if (revision !== queryRevision) return;
                 log('搜索失败 · ' + error.message);
@@ -5311,7 +5308,6 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             ui.get('previewMedia').disabled = busy || !flow.registryReady;
             ui.get('mediaAllowMissing').disabled = busy;
         };
-        const runTask = flow.run;
         flow.controls.push(updateControls);
         ui.get('mediaAIProvider').onchange = () => {
             const preset = aiPresets[ui.get('mediaAIProvider').value];
@@ -5337,7 +5333,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 invalidate();
             };
         ui.get('fetchMediaAIModels').onclick = () =>
-            runTask(async () => {
+            flow.run(async () => {
                 ui.get('mediaAIState').textContent = '正在获取模型列表…';
                 try {
                     const models = await createMediaAI(aiSettings()).models();
@@ -5371,7 +5367,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             ui.get('mediaAIState').textContent = '已清除大模型密钥并停用。';
         };
         ui.get('testMediaAI').onclick = () =>
-            runTask(async () => {
+            flow.run(async () => {
                 ui.get('mediaAIState').textContent = '正在测试，发送一次简短请求…';
                 try {
                     const result = await createMediaAI(aiSettings()).ask({ test: true });
@@ -5393,12 +5389,12 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         };
         const refreshWorks = () => {
             mediaWorkCounts(rows);
-            return runTask(() => flow.syncWorks(rows), true);
+            return flow.run(() => flow.syncWorks(rows), true);
         };
         const editRows = async (work) => {
             let started = false;
             try {
-                await runTask(async () => {
+                await flow.run(async () => {
                     started = true;
                     invalidate();
                     try {
@@ -6494,7 +6490,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             );
             flow.requestRender();
         };
-        ui.get('scanMedia').onclick = () => runTask(scan, true);
+        ui.get('scanMedia').onclick = () => flow.run(scan, true);
         async function scan() {
             flow.reset();
             invalidate();
@@ -6723,7 +6719,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             }
         }
         const generatePreview = () =>
-            runTask(async () => {
+            flow.run(async () => {
                 invalidate();
                 meter('检查命名', 0, rows.filter((r) => r.include).length);
                 try {
@@ -7015,7 +7011,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             host.querySelector('#mediaBack')?.focus();
         };
         ui.get('runMedia').onclick = () =>
-            runTask(async () => {
+            flow.run(async () => {
                 if (refreshStalePreview()) return;
                 if (!batch) return;
                 try {
@@ -7689,6 +7685,14 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
         )
             ? '3D 立体字幕已排除，请选择普通 2D 字幕'
             : '';
+    }
+    function subtitleCandidate3dIssue(candidate, ...fields) {
+        return subtitle3dIssue(
+            candidate?.name,
+            candidate?.release,
+            ...(candidate?.archiveFields || []),
+            ...fields
+        );
     }
     function subtitleNetworkEditionMismatch(parsed, fields) {
         const network =
@@ -9683,13 +9687,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
     }
     function prepareSubtitleWrite(row, { bytes, ext, originalName, candidate, work }, language, log) {
         const { text, ...verification } = subtitleValidateContent(row, bytes, ext, language, log);
-        const formatIssue = subtitle3dIssue(
-            originalName,
-            candidate?.name,
-            candidate?.release,
-            ...(candidate?.archiveFields || []),
-            verification.projectVideoName
-        );
+        const formatIssue = subtitleCandidate3dIssue(candidate, originalName, verification.projectVideoName);
         if (formatIssue) throw new Error(formatIssue);
         if (work) verification.work = work;
         const name = candidate
@@ -9714,11 +9712,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
         };
     }
     async function prepareOnlineSubtitle(row, candidate, config, service, log, check, reuse = false) {
-        const formatIssue = subtitle3dIssue(
-            candidate.name,
-            candidate.release,
-            ...(candidate.archiveFields || [])
-        );
+        const formatIssue = subtitleCandidate3dIssue(candidate);
         if (formatIssue) throw new Error(formatIssue);
         const cache = config.preparedCandidates;
         const context = subtitleVerificationContext(row);
@@ -10128,11 +10122,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
         return name;
     }
     function subtitleCandidateNameIssue(row, candidate) {
-        const formatIssue = subtitle3dIssue(
-            candidate?.name,
-            candidate?.release,
-            ...(candidate?.archiveFields || [])
-        );
+        const formatIssue = subtitleCandidate3dIssue(candidate);
         if (formatIssue) return formatIssue;
         if (!candidate || isSubtitleArchive(candidate.ext)) return '';
         try {
@@ -10242,10 +10232,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
     function selectSubtitleCandidate(row, language) {
         const wanted = language.split(',');
         const scored = (row.candidates || [])
-            .filter(
-                (candidate) =>
-                    !subtitle3dIssue(candidate.name, candidate.release, ...(candidate.archiveFields || []))
-            )
+            .filter((candidate) => !subtitleCandidate3dIssue(candidate))
             .map((candidate) => {
                 const editionMismatch =
                     row.parsed &&
@@ -10420,11 +10407,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             return deny('未指定候选或置信度不足 90%');
         const candidate = row.candidates?.[result.index];
         if (!candidate) return deny('候选编号不在列表中');
-        const formatIssue = subtitle3dIssue(
-            candidate.name,
-            candidate.release,
-            ...(candidate.archiveFields || [])
-        );
+        const formatIssue = subtitleCandidate3dIssue(candidate);
         if (formatIssue) return deny(formatIssue);
         if (candidate.hardMismatch || candidate.downloadFailed) return deny('候选已有冲突或下载失败');
         if (candidate.mainTitleFallback || candidate.opaque)
@@ -12981,7 +12964,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             const count = byState.ready.length;
             const confirmLabel = draft.online ? '确认补齐 ' : '仅导入缺字幕项 · ';
             const confirm = addButton(actions, confirmLabel + count + ' 项', 'import-confirm', () =>
-                runTask(() => commitSubtitlePreview(draft, plan), true)
+                flow.run(() => commitSubtitlePreview(draft, plan), true)
             );
             confirm.disabled = busy || !count;
             addButton(actions, '取消' + action, 'import-cancel', () => {
@@ -13692,10 +13675,9 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             stop.hidden = stop.disabled = !value || !stoppable;
             flow.requestRender();
         };
-        const runTask = (...args) => flow.run(...args);
         flow.controls.push(updateControls);
         const reviewImport = () =>
-            runTask(async () => {
+            flow.run(async () => {
                 const draft = importDraft;
                 if (!draft) return;
                 const target = draft.target,
@@ -13778,7 +13760,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             const draft = importPicker;
             importPicker = null;
             if (!files.length || !draft || busy) return;
-            return runTask(async () => {
+            return flow.run(async () => {
                 try {
                     await requireCheckedSelection();
                 } catch (error) {
@@ -14543,7 +14525,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             return checkedScope !== null;
         };
         ui.get('readSubtitles').onclick = () =>
-            runTask(async () => {
+            flow.run(async () => {
                 try {
                     await flow.requireScope();
                 } catch (error) {
@@ -14612,7 +14594,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             }
         };
         const recheckWork = (rows) =>
-            runTask(async () => {
+            flow.run(async () => {
                 const context = subtitleContext,
                     currentDrive = drive;
                 if (checkedScope === null || !context || !rows.every((row) => inventory.includes(row)))
@@ -14733,7 +14715,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
         };
         ui.get('cancelSubtitleDeletes').onclick = clearDeletePreview;
         ui.get('confirmSubtitleDeletes').onclick = () =>
-            runTask(async () => {
+            flow.run(async () => {
                 if (importDraft || !deletePlan?.length || !subtitleContext || !drive) return;
                 const targets = deletePlan.filter(({ row, sub }) => selectedForDelete(row, sub));
                 clearDeletePreview();
@@ -14886,8 +14868,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             const pausedDownloads = /* @__PURE__ */ new Set();
             service.resetDownloadBatch?.();
             const fillGroup = async (rows) => {
-                const staged = /* @__PURE__ */ new Map();
-                const failuresByRow = /* @__PURE__ */ new Map();
+                const plan = new Array(rows.length);
                 let stagedBytes = 0;
                 let checked = 0;
                 meter(0, rows.length);
@@ -14895,7 +14876,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                     rows,
                     '候选下载与正文检查（视频）',
                     batchLog,
-                    async (row, check2, _index, observe) => {
+                    async (row, check2, index, observe) => {
                         row.error = '';
                         try {
                             status('正在核验候选字幕 · ' + row.node.name);
@@ -15007,23 +14988,23 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                                 throw new Error('整批剧集字幕超过 64 MiB，请缩小选区');
                             stagedBytes += payload.bytes.length;
                             const { bytes, ...prepared } = payload;
-                            staged.set(row, {
+                            plan[index] = {
                                 ...prepared,
                                 row,
                                 label: payload.candidate.source + ' · ' + payload.name,
                                 context: subtitleVerificationContext(row),
                                 state: 'ready',
-                            });
+                            };
                         } catch (error) {
                             observe(error);
                             if (cancelled || error.stop || error.phase === 'drive-auth') throw error;
                             row.error = error.message;
-                            failuresByRow.set(row, {
+                            plan[index] = {
                                 row,
                                 label: row.node.name,
                                 state: 'invalid',
                                 reason: error.message,
-                            });
+                            };
                             diag('候选未通过', row.node.name + ' · ' + error.message);
                             return 'failed';
                         } finally {
@@ -15032,16 +15013,16 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                     },
                     check
                 );
-                const plan = rows.map((row) => staged.get(row) || failuresByRow.get(row));
                 if (!rows[0].parsed.tv) return plan;
+                const staged = plan.filter((entry) => entry.state === 'ready');
                 const reason =
-                    staged.size !== rows.length
+                    staged.length !== rows.length
                         ? '本批剧集未全部通过正文检查'
-                        : new Set([...staged.values()].map(subtitleWriteDestination)).size !== staged.size
+                        : new Set(staged.map(subtitleWriteDestination)).size !== staged.length
                           ? '本批剧集存在同目录同名字幕'
                           : '';
                 if (reason) {
-                    for (const entry of staged.values()) Object.assign(entry, { state: 'invalid', reason });
+                    for (const entry of staged) Object.assign(entry, { state: 'invalid', reason });
                     diag('整批暂缓', reason);
                 }
                 return plan;
@@ -15055,10 +15036,9 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                 if (draft.scan !== scan || draft.drive !== drive || checkedScope === null)
                     throw new Error('检查范围已改变，请重新检查目录');
                 draft.plan = plan;
-                const ready2 = plan.filter((entry) => entry.state === 'ready').length;
                 draft.view = 'ready';
                 importDraft = draft;
-                if (ready2) await commitSubtitlePreview(draft, plan);
+                if (plan.some((entry) => entry.state === 'ready')) await commitSubtitlePreview(draft, plan);
                 else status('补齐暂缓 · ' + plan.length + ' 项待处理');
             } catch (error) {
                 status('补齐预览已结束 · ' + error.message);
@@ -15154,7 +15134,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                 `已清理运行期缓存 ${subtitleCount + mediaCount + embeddedCount} 项（字幕 ${subtitleCount}，字幕轨 ${embeddedCount}，TMDB ${mediaCount}）；${verificationStatus}。`;
         };
         ui.get('loginSubtitles').onclick = () =>
-            runTask(async () => {
+            flow.run(async () => {
                 try {
                     await service.login(
                         ui.get('subtitleUsername').value.trim(),

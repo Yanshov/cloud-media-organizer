@@ -1061,7 +1061,7 @@ function initSubtitles(flow) {
         const count = byState.ready.length;
         const confirmLabel = draft.online ? '确认补齐 ' : '仅导入缺字幕项 · ';
         const confirm = addButton(actions, confirmLabel + count + ' 项', 'import-confirm', () =>
-            runTask(() => commitSubtitlePreview(draft, plan), true)
+            flow.run(() => commitSubtitlePreview(draft, plan), true)
         );
         confirm.disabled = busy || !count;
         addButton(actions, '取消' + action, 'import-cancel', () => {
@@ -1755,10 +1755,9 @@ function initSubtitles(flow) {
         stop.hidden = stop.disabled = !value || !stoppable;
         flow.requestRender();
     };
-    const runTask = (...args) => flow.run(...args);
     flow.controls.push(updateControls);
     const reviewImport = () =>
-        runTask(async () => {
+        flow.run(async () => {
             const draft = importDraft;
             if (!draft) return;
             const target = draft.target,
@@ -1839,7 +1838,7 @@ function initSubtitles(flow) {
         const draft = importPicker;
         importPicker = null;
         if (!files.length || !draft || busy) return;
-        return runTask(async () => {
+        return flow.run(async () => {
             try {
                 await requireCheckedSelection();
             } catch (error) {
@@ -2580,7 +2579,7 @@ function initSubtitles(flow) {
         return checkedScope !== null;
     };
     ui.get('readSubtitles').onclick = () =>
-        runTask(async () => {
+        flow.run(async () => {
             try {
                 await flow.requireScope();
             } catch (error) {
@@ -2643,7 +2642,7 @@ function initSubtitles(flow) {
         }
     };
     const recheckWork = (rows) =>
-        runTask(async () => {
+        flow.run(async () => {
             const context = subtitleContext,
                 currentDrive = drive;
             if (checkedScope === null || !context || !rows.every((row) => inventory.includes(row))) return;
@@ -2762,7 +2761,7 @@ function initSubtitles(flow) {
     };
     ui.get('cancelSubtitleDeletes').onclick = clearDeletePreview;
     ui.get('confirmSubtitleDeletes').onclick = () =>
-        runTask(async () => {
+        flow.run(async () => {
             if (importDraft || !deletePlan?.length || !subtitleContext || !drive) return;
             const targets = deletePlan.filter(({ row, sub }) => selectedForDelete(row, sub));
             clearDeletePreview();
@@ -2910,8 +2909,7 @@ function initSubtitles(flow) {
         const pausedDownloads = new Set();
         service.resetDownloadBatch?.();
         const fillGroup = async (rows) => {
-            const staged = new Map();
-            const failuresByRow = new Map();
+            const plan = new Array(rows.length);
             let stagedBytes = 0;
             let checked = 0;
             meter(0, rows.length);
@@ -2919,7 +2917,7 @@ function initSubtitles(flow) {
                 rows,
                 '候选下载与正文检查（视频）',
                 batchLog,
-                async (row, check, _index, observe) => {
+                async (row, check, index, observe) => {
                     row.error = '';
                     try {
                         status('正在核验候选字幕 · ' + row.node.name);
@@ -3020,23 +3018,23 @@ function initSubtitles(flow) {
                             throw new Error('整批剧集字幕超过 64 MiB，请缩小选区');
                         stagedBytes += payload.bytes.length;
                         const { bytes, ...prepared } = payload;
-                        staged.set(row, {
+                        plan[index] = {
                             ...prepared,
                             row,
                             label: payload.candidate.source + ' · ' + payload.name,
                             context: subtitleVerificationContext(row),
                             state: 'ready',
-                        });
+                        };
                     } catch (error) {
                         observe(error);
                         if (cancelled || error.stop || error.phase === 'drive-auth') throw error;
                         row.error = error.message;
-                        failuresByRow.set(row, {
+                        plan[index] = {
                             row,
                             label: row.node.name,
                             state: 'invalid',
                             reason: error.message,
-                        });
+                        };
                         diag('候选未通过', row.node.name + ' · ' + error.message);
                         return 'failed';
                     } finally {
@@ -3045,16 +3043,16 @@ function initSubtitles(flow) {
                 },
                 check
             );
-            const plan = rows.map((row) => staged.get(row) || failuresByRow.get(row));
             if (!rows[0].parsed.tv) return plan;
+            const staged = plan.filter((entry) => entry.state === 'ready');
             const reason =
-                staged.size !== rows.length
+                staged.length !== rows.length
                     ? '本批剧集未全部通过正文检查'
-                    : new Set([...staged.values()].map(subtitleWriteDestination)).size !== staged.size
+                    : new Set(staged.map(subtitleWriteDestination)).size !== staged.length
                       ? '本批剧集存在同目录同名字幕'
                       : '';
             if (reason) {
-                for (const entry of staged.values()) Object.assign(entry, { state: 'invalid', reason });
+                for (const entry of staged) Object.assign(entry, { state: 'invalid', reason });
                 diag('整批暂缓', reason);
             }
             return plan;
@@ -3068,10 +3066,9 @@ function initSubtitles(flow) {
             if (draft.scan !== scan || draft.drive !== drive || checkedScope === null)
                 throw new Error('检查范围已改变，请重新检查目录');
             draft.plan = plan;
-            const ready = plan.filter((entry) => entry.state === 'ready').length;
             draft.view = 'ready';
             importDraft = draft;
-            if (ready) await commitSubtitlePreview(draft, plan);
+            if (plan.some((entry) => entry.state === 'ready')) await commitSubtitlePreview(draft, plan);
             else status('补齐暂缓 · ' + plan.length + ' 项待处理');
         } catch (error) {
             status('补齐预览已结束 · ' + error.message);
@@ -3167,7 +3164,7 @@ function initSubtitles(flow) {
             `已清理运行期缓存 ${subtitleCount + mediaCount + embeddedCount} 项（字幕 ${subtitleCount}，字幕轨 ${embeddedCount}，TMDB ${mediaCount}）；${verificationStatus}。`;
     };
     ui.get('loginSubtitles').onclick = () =>
-        runTask(async () => {
+        flow.run(async () => {
             try {
                 await service.login(
                     ui.get('subtitleUsername').value.trim(),

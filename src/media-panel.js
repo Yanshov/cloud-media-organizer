@@ -160,7 +160,6 @@ function initMediaOrganizer(flow) {
         ui.get('previewMedia').disabled = busy || !flow.registryReady;
         ui.get('mediaAllowMissing').disabled = busy;
     };
-    const runTask = flow.run;
     flow.controls.push(updateControls);
     ui.get('mediaAIProvider').onchange = () => {
         const preset = aiPresets[ui.get('mediaAIProvider').value];
@@ -186,7 +185,7 @@ function initMediaOrganizer(flow) {
             invalidate();
         };
     ui.get('fetchMediaAIModels').onclick = () =>
-        runTask(async () => {
+        flow.run(async () => {
             ui.get('mediaAIState').textContent = '正在获取模型列表…';
             try {
                 const models = await createMediaAI(aiSettings()).models();
@@ -220,7 +219,7 @@ function initMediaOrganizer(flow) {
         ui.get('mediaAIState').textContent = '已清除大模型密钥并停用。';
     };
     ui.get('testMediaAI').onclick = () =>
-        runTask(async () => {
+        flow.run(async () => {
             ui.get('mediaAIState').textContent = '正在测试，发送一次简短请求…';
             try {
                 const result = await createMediaAI(aiSettings()).ask({ test: true });
@@ -241,12 +240,12 @@ function initMediaOrganizer(flow) {
     };
     const refreshWorks = () => {
         mediaWorkCounts(rows);
-        return runTask(() => flow.syncWorks(rows), true);
+        return flow.run(() => flow.syncWorks(rows), true);
     };
     const editRows = async (work) => {
         let started = false;
         try {
-            await runTask(async () => {
+            await flow.run(async () => {
                 started = true;
                 invalidate();
                 try {
@@ -1325,7 +1324,7 @@ function initMediaOrganizer(flow) {
         );
         flow.requestRender();
     };
-    ui.get('scanMedia').onclick = () => runTask(scan, true);
+    ui.get('scanMedia').onclick = () => flow.run(scan, true);
     async function scan() {
         flow.reset();
         invalidate();
@@ -1553,7 +1552,7 @@ function initMediaOrganizer(flow) {
         }
     }
     const generatePreview = () =>
-        runTask(async () => {
+        flow.run(async () => {
             invalidate();
             meter('检查命名', 0, rows.filter((r) => r.include).length);
             try {
@@ -1831,7 +1830,7 @@ function initMediaOrganizer(flow) {
         host.querySelector('#mediaBack')?.focus();
     };
     ui.get('runMedia').onclick = () =>
-        runTask(async () => {
+        flow.run(async () => {
             if (refreshStalePreview()) return;
             if (!batch) return;
             try {

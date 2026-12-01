@@ -560,14 +560,15 @@ async function loadImportWork(client, match, season, check) {
         client.get(seriesPath + '/external_ids'),
     ]);
     check();
-    const episodes = (seasonDetail.episodes || [])
+    const seasonEpisodes = seasonDetail.episodes || [];
+    const episodes = seasonEpisodes
         .map(({ episode_number }) => episode_number)
         .filter((number) => Number.isSafeInteger(number) && number > 0);
     return {
         ...work,
         imdbId: ids.imdb_id,
         episodes: [...new Set(episodes)].sort((a, b) => a - b),
-        seasonEpisodes: seasonDetail.episodes || [],
+        seasonEpisodes,
         seasons: detail.seasons,
     };
 }
@@ -1068,11 +1069,7 @@ function initMovieSearch(ui, log, processImport) {
                 : 'TMDB 未找到与「' + query + '」匹配的作品';
             const cards = matches.map((match) => createCard(match, client, revision));
             results.append(...cards.map(({ card }) => card));
-            await forEachConcurrent(
-                cards.filter(({ searchRelease }) => searchRelease),
-                3,
-                ({ searchRelease }) => searchRelease()
-            );
+            await forEachConcurrent(cards, 3, ({ searchRelease }) => searchRelease());
         } catch (error) {
             if (revision !== queryRevision) return;
             log('搜索失败 · ' + error.message);
