@@ -820,17 +820,6 @@ function createPanelTask(ui, updateControls) {
         }
     };
 }
-function appendLog(ui, message) {
-    const line = document.createElement('div');
-    line.textContent = message;
-    const box = ui.get('log');
-    box.appendChild(line);
-    if (box.childElementCount > 600) {
-        const oldest = [...box.children].find((entry) => !entry.textContent.includes(' · 上限 '));
-        (oldest || box.firstElementChild).remove();
-    }
-    box.scrollTop = box.scrollHeight;
-}
 function bindPanelTheme(host, root) {
     const select = root.querySelector('#theme');
     select.value = GM_getValue('media-workspace-theme', GM_getValue('cross-drive-theme', 'auto'));

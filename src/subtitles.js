@@ -880,19 +880,18 @@ function createSubtitleService({ wait = (ms) => sleep(ms), check = () => {}, log
         downloadStarted = new Map();
     let assrtEpisodes = new WeakMap();
     const clearCache = () => {
-        const count =
-            unavailableSources.size +
-            searchCache.size +
-            seasonPreparations.size +
-            archiveCache.size +
-            downloadPauses.size +
-            thunderDetails.size;
-        unavailableSources.clear();
-        searchCache.clear();
-        seasonPreparations.clear();
-        archiveCache.clear();
-        downloadPauses.clear();
-        thunderDetails.clear();
+        let count = 0;
+        for (const cache of [
+            unavailableSources,
+            searchCache,
+            seasonPreparations,
+            archiveCache,
+            downloadPauses,
+            thunderDetails,
+        ]) {
+            count += cache.size;
+            cache.clear();
+        }
         assrtEpisodes = new WeakMap();
         return count;
     };
@@ -1612,22 +1611,14 @@ function createSubtitleService({ wait = (ms) => sleep(ms), check = () => {}, log
                 if (rawCount === null && failure) throw failure;
                 if (seasonKey && rawCount != null) {
                     const previous = searchCache.get(seasonKey);
-                    const merged = [
-                        ...new Map(
-                            [...(previous?.items || []), ...items].map((item) => [
-                                item.url || item.name,
-                                item,
-                            ])
-                        ).values(),
-                    ];
-                    const queries = [
-                        ...new Map(
-                            [...(previous?.attempts || []), ...attempts].map((attempt) => [
-                                attempt.term,
-                                attempt,
-                            ])
-                        ).values(),
-                    ];
+                    const merged = uniqueBy(
+                        [...(previous?.items || []), ...items],
+                        (item) => item.url || item.name
+                    );
+                    const queries = uniqueBy(
+                        [...(previous?.attempts || []), ...attempts],
+                        (attempt) => attempt.term
+                    );
                     searchCache.set(seasonKey, { items: merged, attempts: queries });
                     evict(searchCache, 200);
                 }

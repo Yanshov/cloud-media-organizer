@@ -1593,7 +1593,7 @@ function mediaOrganizerWriter(session, source, readSubtitleLinks) {
             nodes = await source.children({ id: parentId });
         } catch (error) {
             verify();
-            if (error.stop || error.phase === 'drive-auth' || [401, 403].includes(error.status)) throw error;
+            if (isFatalDriveError(error)) throw error;
             return false;
         }
         const byId = new Map(nodes.map((node) => [node.id, node]));
@@ -1631,7 +1631,7 @@ function mediaOrganizerWriter(session, source, readSubtitleLinks) {
                 submitted.push(target);
             } catch (error) {
                 report(item, error);
-                if (error.stop || error.phase === 'drive-auth' || [401, 403].includes(error.status)) {
+                if (isFatalDriveError(error)) {
                     stopped = error;
                     break;
                 }
@@ -1673,8 +1673,7 @@ function mediaOrganizerWriter(session, source, readSubtitleLinks) {
                         report(item, null, message);
                     } catch (error) {
                         report(item, error);
-                        if (error.stop || error.phase === 'drive-auth' || [401, 403].includes(error.status))
-                            stopped ??= error;
+                        if (isFatalDriveError(error)) stopped ??= error;
                     }
                 }
                 pending = remaining;
@@ -1682,8 +1681,7 @@ function mediaOrganizerWriter(session, source, readSubtitleLinks) {
         } catch (error) {
             for (const { item } of pending) report(item, error);
             pending = [];
-            if (error.stop || error.phase === 'drive-auth' || [401, 403].includes(error.status))
-                stopped ??= error;
+            if (isFatalDriveError(error)) stopped ??= error;
         }
         for (const { item } of pending)
             report(item, new Error('请求已提交但结果未确认，请刷新后重新识别；文件 ID：' + item.node.id));
@@ -2645,19 +2643,18 @@ function mediaCandidatePreference(row) {
         return { type: 'tv', reason: '文件或目录提供了季集信息' };
     return { type: '', reason: '请选择对应作品' };
 }
+/** Updates work counts for videos grouped by parent, media type, and title. */
 function mediaWorkCounts(rows) {
-    const groups = new Map();
-    for (const row of rows) {
-        if (mediaSkipBonusVideo(row.node)) continue;
-        const key = JSON.stringify([
-            row.node.parentId,
-            row.aiType || row.type || '',
-            titleKey(row.query) || row.node.id,
-        ]);
-        if (!groups.has(key)) groups.set(key, []);
-        groups.get(key).push(row);
-    }
-    for (const group of groups.values()) {
+    const groups = groupBatch(
+        rows.filter((row) => !mediaSkipBonusVideo(row.node)),
+        (row) =>
+            JSON.stringify([
+                row.node.parentId,
+                row.aiType || row.type || '',
+                titleKey(row.query) || row.node.id,
+            ])
+    );
+    for (const group of groups) {
         const numbered = new Set(
             group.filter((row) => row.episode != null).map((row) => [row.season, row.episode].join(':'))
         ).size;

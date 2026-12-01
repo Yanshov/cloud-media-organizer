@@ -747,7 +747,7 @@ function initSubtitles(flow) {
         } catch (error) {
             diag('字幕线索复核中断', row.path + ' · ' + error.message);
             verify();
-            if (error.stop || error.phase === 'drive-auth' || [401, 403].includes(error.status)) throw error;
+            if (isFatalDriveError(error)) throw error;
         }
     };
     const configuredAI = () => {
@@ -1894,13 +1894,7 @@ function initSubtitles(flow) {
                                 error.pendingUpload ? action + '待对账' : action + '未完成',
                                 row.path + ' · ' + error.message
                             );
-                            if (
-                                cancelled ||
-                                error.stop ||
-                                error.phase === 'drive-auth' ||
-                                [401, 403].includes(error.status)
-                            )
-                                throw error;
+                            if (cancelled || isFatalDriveError(error)) throw error;
                         } finally {
                             meter(done + failed + pending, targets.length);
                             flow.requestRender();
@@ -1943,8 +1937,7 @@ function initSubtitles(flow) {
                         );
                     } catch (error) {
                         verify();
-                        if (error.stop || error.phase === 'drive-auth' || [401, 403].includes(error.status))
-                            throw error;
+                        if (isFatalDriveError(error)) throw error;
                         failed += entries.length;
                         for (const { row } of entries) row.error = error.message;
                         diag('整批暂缓', error.message);
@@ -2119,12 +2112,7 @@ function initSubtitles(flow) {
                         } catch (error) {
                             observe(error);
                             verify();
-                            if (
-                                error.stop ||
-                                error.phase === 'drive-auth' ||
-                                [401, 403].includes(error.status)
-                            )
-                                throw error;
+                            if (isFatalDriveError(error)) throw error;
                             diag('同季线索读取失败', sub.name + ' · ' + error.message);
                             return 'failed';
                         }
@@ -2407,8 +2395,6 @@ function initSubtitles(flow) {
                     rows.filter((row) => row.subtitles.length).length +
                     ' 组'
             );
-            const fatal = (error) =>
-                error.stop || error.phase === 'drive-auth' || [401, 403].includes(error.status);
             await batchStage(
                 rows,
                 '目录字幕检查（视频）',
@@ -2435,7 +2421,7 @@ function initSubtitles(flow) {
                     } catch (error) {
                         observe(error);
                         verify();
-                        if (fatal(error)) throw error;
+                        if (isFatalDriveError(error)) throw error;
                         row.writeBlocked = true;
                         row.error = error.message;
                         diag('上传对账失败', node.name + ' · ' + error.message);
@@ -2448,7 +2434,7 @@ function initSubtitles(flow) {
                     } catch (error) {
                         observe(error);
                         verify();
-                        if (fatal(error)) throw error;
+                        if (isFatalDriveError(error)) throw error;
                         row.coverageUnconfirmed = true;
                         row.error = error.message;
                         diag('内嵌字幕检查失败', node.name + ' · ' + error.message);

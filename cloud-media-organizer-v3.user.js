@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      1.0.42
+// @version      1.0.43
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
     'use strict';
-    const VERSION = '1.0.42';
+    const VERSION = '1.0.43';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const nativeFetch = page.fetch.bind(page);
     const capture = { token: '' };
@@ -286,27 +286,7 @@ SOFTWARE.
             /** Logs the final counts and peak concurrency. */
             report() {
                 log?.(
-                    label +
-                        ' · 总量 ' +
-                        total +
-                        ' · 上限 ' +
-                        limit +
-                        ' · 峰值 ' +
-                        peak +
-                        ' · 耗时 ' +
-                        ((Date.now() - started) / 1e3).toFixed(2) +
-                        ' 秒 · 成功 ' +
-                        success +
-                        ' · 失败 ' +
-                        failed +
-                        ' · 跳过 ' +
-                        skipped +
-                        ' · 未派发 ' +
-                        (total - success - failed - skipped) +
-                        ' · 超时 ' +
-                        timeout +
-                        ' · 限流 ' +
-                        limited +
+                    `${label} · 总量 ${total} · 上限 ${limit} · 峰值 ${peak} · 耗时 ${((Date.now() - started) / 1e3).toFixed(2)} 秒 · 成功 ${success} · 失败 ${failed} · 跳过 ${skipped} · 未派发 ${total - success - failed - skipped} · 超时 ${timeout} · 限流 ${limited}` +
                         (reason ? ' · ' + reason : '')
                 );
             },
@@ -328,6 +308,9 @@ SOFTWARE.
             groups.get(key).push(item);
         }
         return [...groups.values()];
+    }
+    function uniqueBy(items, keyOf) {
+        return [...new Map(items.map((item) => [keyOf(item), item])).values()];
     }
     function connectedBatch(items, keysOf) {
         const groups = [],
@@ -431,6 +414,9 @@ SOFTWARE.
             Authorization: 'Bearer ' + token,
             dt: '4',
         };
+    }
+    function isFatalDriveError(error) {
+        return error.stop || error.phase === 'drive-auth' || [401, 403].includes(error.status);
     }
     async function requestGuangya(session, endpoint, body, { cloud = false, timeout } = {}) {
         const token = await session.getToken();
@@ -1377,17 +1363,6 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 }
             }
         };
-    }
-    function appendLog(ui, message) {
-        const line = document.createElement('div');
-        line.textContent = message;
-        const box = ui.get('log');
-        box.appendChild(line);
-        if (box.childElementCount > 600) {
-            const oldest = [...box.children].find((entry) => !entry.textContent.includes(' · 上限 '));
-            (oldest || box.firstElementChild).remove();
-        }
-        box.scrollTop = box.scrollHeight;
     }
     function bindPanelTheme(host, root) {
         const select = root.querySelector('#theme');
@@ -3342,8 +3317,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 nodes = await source.children({ id: parentId });
             } catch (error) {
                 verify();
-                if (error.stop || error.phase === 'drive-auth' || [401, 403].includes(error.status))
-                    throw error;
+                if (isFatalDriveError(error)) throw error;
                 return false;
             }
             const byId = new Map(nodes.map((node) => [node.id, node]));
@@ -3381,7 +3355,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                     submitted.push(target);
                 } catch (error) {
                     report(item, error);
-                    if (error.stop || error.phase === 'drive-auth' || [401, 403].includes(error.status)) {
+                    if (isFatalDriveError(error)) {
                         stopped = error;
                         break;
                     }
@@ -3423,12 +3397,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                             report(item, null, message);
                         } catch (error) {
                             report(item, error);
-                            if (
-                                error.stop ||
-                                error.phase === 'drive-auth' ||
-                                [401, 403].includes(error.status)
-                            )
-                                stopped ?? (stopped = error);
+                            if (isFatalDriveError(error)) stopped ?? (stopped = error);
                         }
                     }
                     pending = remaining;
@@ -3436,8 +3405,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             } catch (error) {
                 for (const { item } of pending) report(item, error);
                 pending = [];
-                if (error.stop || error.phase === 'drive-auth' || [401, 403].includes(error.status))
-                    stopped ?? (stopped = error);
+                if (isFatalDriveError(error)) stopped ?? (stopped = error);
             }
             for (const { item } of pending)
                 report(item, new Error('请求已提交但结果未确认，请刷新后重新识别；文件 ID：' + item.node.id));
@@ -4406,18 +4374,16 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         return { type: '', reason: '请选择对应作品' };
     }
     function mediaWorkCounts(rows) {
-        const groups = /* @__PURE__ */ new Map();
-        for (const row of rows) {
-            if (mediaSkipBonusVideo(row.node)) continue;
-            const key = JSON.stringify([
-                row.node.parentId,
-                row.aiType || row.type || '',
-                titleKey(row.query) || row.node.id,
-            ]);
-            if (!groups.has(key)) groups.set(key, []);
-            groups.get(key).push(row);
-        }
-        for (const group of groups.values()) {
+        const groups = groupBatch(
+            rows.filter((row) => !mediaSkipBonusVideo(row.node)),
+            (row) =>
+                JSON.stringify([
+                    row.node.parentId,
+                    row.aiType || row.type || '',
+                    titleKey(row.query) || row.node.id,
+                ])
+        );
+        for (const group of groups) {
             const numbered = new Set(
                 group.filter((row) => row.episode != null).map((row) => [row.season, row.episode].join(':'))
             ).size;
@@ -5212,17 +5178,12 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                         const work = await loadImportWork(client, match, null, () => {
                             if (!isCurrent()) throw new Error('搜索已更新');
                         });
-                        const seasons = [
-                            ...new Map(
-                                work.seasons
-                                    .filter(
-                                        (item) =>
-                                            Number.isSafeInteger(item.season_number) &&
-                                            item.season_number >= 0
-                                    )
-                                    .map((item) => [item.season_number, item])
-                            ).values(),
-                        ].sort((left, right) => left.season_number - right.season_number);
+                        const seasons = uniqueBy(
+                            work.seasons.filter(
+                                (item) => Number.isSafeInteger(item.season_number) && item.season_number >= 0
+                            ),
+                            (item) => item.season_number
+                        ).sort((left, right) => left.season_number - right.season_number);
                         if (seasons.length)
                             card.replaceWith(
                                 ...seasons.map((season) => createSeason(match, client, isCurrent, season))
@@ -6531,14 +6492,10 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                         log('剧场版片名补搜：' + shorter);
                         try {
                             const fallback = await client.search(shorter);
-                            candidates = [
-                                ...new Map(
-                                    [...candidates, ...fallback].map((item) => [
-                                        item.media_type + ':' + item.id,
-                                        item,
-                                    ])
-                                ).values(),
-                            ];
+                            candidates = uniqueBy(
+                                [...candidates, ...fallback],
+                                (item) => item.media_type + ':' + item.id
+                            );
                             exact = await reliable(candidates, true);
                         } catch (error) {
                             if (error.stop) throw error;
@@ -6559,14 +6516,10 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                         log('作品识别回退搜索：' + query + ' → ' + shorter);
                         try {
                             const fallback = await client.search(shorter);
-                            candidates = [
-                                ...new Map(
-                                    [...candidates, ...fallback].map((item) => [
-                                        item.media_type + ':' + item.id,
-                                        item,
-                                    ])
-                                ).values(),
-                            ];
+                            candidates = uniqueBy(
+                                [...candidates, ...fallback],
+                                (item) => item.media_type + ':' + item.id
+                            );
                             const country =
                                 regionalTitle && key(regionalTitle[1]) === key(shorter)
                                     ? regionalTitle[2].toUpperCase().replace(/^UK$/, 'GB')
@@ -6780,8 +6733,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                     } catch (error) {
                         observe(error);
                         check();
-                        if (error.stop || error.phase === 'drive-auth' || [401, 403].includes(error.status))
-                            throw error;
+                        if (isFatalDriveError(error)) throw error;
                         log('字幕线索复核失败：' + item.node.name + '；' + error.message);
                         return 'failed';
                     }
@@ -7098,12 +7050,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                             } catch (error) {
                                 observe(error);
                                 verify();
-                                if (
-                                    error.stop ||
-                                    error.phase === 'drive-auth' ||
-                                    [401, 403].includes(error.status)
-                                )
-                                    throw error;
+                                if (isFatalDriveError(error)) throw error;
                                 noteBlocker(error.message);
                                 log('预览跳过：' + row.node.path + '；' + error.message);
                                 return 'failed';
@@ -7403,12 +7350,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                                     report(item, null, await writer.execute(item, verify));
                                 } catch (error) {
                                     report(item, error);
-                                    if (
-                                        error.stop ||
-                                        error.phase === 'drive-auth' ||
-                                        [401, 403].includes(error.status)
-                                    )
-                                        throw error;
+                                    if (isFatalDriveError(error)) throw error;
                                 }
                             };
                             const renameFiles = async (files, parent, label) => {
@@ -8366,19 +8308,18 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             downloadStarted = /* @__PURE__ */ new Map();
         let assrtEpisodes = /* @__PURE__ */ new WeakMap();
         const clearCache = () => {
-            const count =
-                unavailableSources.size +
-                searchCache.size +
-                seasonPreparations.size +
-                archiveCache.size +
-                downloadPauses.size +
-                thunderDetails.size;
-            unavailableSources.clear();
-            searchCache.clear();
-            seasonPreparations.clear();
-            archiveCache.clear();
-            downloadPauses.clear();
-            thunderDetails.clear();
+            let count = 0;
+            for (const cache of [
+                unavailableSources,
+                searchCache,
+                seasonPreparations,
+                archiveCache,
+                downloadPauses,
+                thunderDetails,
+            ]) {
+                count += cache.size;
+                cache.clear();
+            }
             assrtEpisodes = /* @__PURE__ */ new WeakMap();
             return count;
         };
@@ -9133,22 +9074,14 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                     if (rawCount === null && failure) throw failure;
                     if (seasonKey && rawCount != null) {
                         const previous = searchCache.get(seasonKey);
-                        const merged = [
-                            ...new Map(
-                                [...(previous?.items || []), ...items].map((item) => [
-                                    item.url || item.name,
-                                    item,
-                                ])
-                            ).values(),
-                        ];
-                        const queries2 = [
-                            ...new Map(
-                                [...(previous?.attempts || []), ...attempts].map((attempt) => [
-                                    attempt.term,
-                                    attempt,
-                                ])
-                            ).values(),
-                        ];
+                        const merged = uniqueBy(
+                            [...(previous?.items || []), ...items],
+                            (item) => item.url || item.name
+                        );
+                        const queries2 = uniqueBy(
+                            [...(previous?.attempts || []), ...attempts],
+                            (attempt) => attempt.term
+                        );
                         searchCache.set(seasonKey, { items: merged, attempts: queries2 });
                         evict(searchCache, 200);
                     }
@@ -12950,8 +12883,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             } catch (error) {
                 diag('字幕线索复核中断', row.path + ' · ' + error.message);
                 verify();
-                if (error.stop || error.phase === 'drive-auth' || [401, 403].includes(error.status))
-                    throw error;
+                if (isFatalDriveError(error)) throw error;
             }
         };
         const configuredAI = () => {
@@ -14116,13 +14048,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                                     error.pendingUpload ? action + '待对账' : action + '未完成',
                                     row.path + ' · ' + error.message
                                 );
-                                if (
-                                    cancelled ||
-                                    error.stop ||
-                                    error.phase === 'drive-auth' ||
-                                    [401, 403].includes(error.status)
-                                )
-                                    throw error;
+                                if (cancelled || isFatalDriveError(error)) throw error;
                             } finally {
                                 meter(done + failed + pending, targets.length);
                                 flow.requestRender();
@@ -14169,12 +14095,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                             );
                         } catch (error) {
                             verify();
-                            if (
-                                error.stop ||
-                                error.phase === 'drive-auth' ||
-                                [401, 403].includes(error.status)
-                            )
-                                throw error;
+                            if (isFatalDriveError(error)) throw error;
                             failed += entries.length;
                             for (const { row } of entries) row.error = error.message;
                             diag('整批暂缓', error.message);
@@ -14351,12 +14272,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                             } catch (error) {
                                 observe(error);
                                 verify();
-                                if (
-                                    error.stop ||
-                                    error.phase === 'drive-auth' ||
-                                    [401, 403].includes(error.status)
-                                )
-                                    throw error;
+                                if (isFatalDriveError(error)) throw error;
                                 diag('同季线索读取失败', sub.name + ' · ' + error.message);
                                 return 'failed';
                             }
@@ -14646,8 +14562,6 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                         rows.filter((row) => row.subtitles.length).length +
                         ' 组'
                 );
-                const fatal = (error) =>
-                    error.stop || error.phase === 'drive-auth' || [401, 403].includes(error.status);
                 await batchStage(
                     rows,
                     '目录字幕检查（视频）',
@@ -14674,7 +14588,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                         } catch (error) {
                             observe(error);
                             verify();
-                            if (fatal(error)) throw error;
+                            if (isFatalDriveError(error)) throw error;
                             row.writeBlocked = true;
                             row.error = error.message;
                             diag('上传对账失败', node.name + ' · ' + error.message);
@@ -14688,7 +14602,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                         } catch (error) {
                             observe(error);
                             verify();
-                            if (fatal(error)) throw error;
+                            if (isFatalDriveError(error)) throw error;
                             row.coverageUnconfirmed = true;
                             row.error = error.message;
                             diag('内嵌字幕检查失败', node.name + ' · ' + error.message);

@@ -1226,14 +1226,10 @@ function initMediaOrganizer(flow) {
                     log('剧场版片名补搜：' + shorter);
                     try {
                         const fallback = await client.search(shorter);
-                        candidates = [
-                            ...new Map(
-                                [...candidates, ...fallback].map((item) => [
-                                    item.media_type + ':' + item.id,
-                                    item,
-                                ])
-                            ).values(),
-                        ];
+                        candidates = uniqueBy(
+                            [...candidates, ...fallback],
+                            (item) => item.media_type + ':' + item.id
+                        );
                         exact = await reliable(candidates, true);
                     } catch (error) {
                         if (error.stop) throw error;
@@ -1255,14 +1251,10 @@ function initMediaOrganizer(flow) {
                     log('作品识别回退搜索：' + query + ' → ' + shorter);
                     try {
                         const fallback = await client.search(shorter);
-                        candidates = [
-                            ...new Map(
-                                [...candidates, ...fallback].map((item) => [
-                                    item.media_type + ':' + item.id,
-                                    item,
-                                ])
-                            ).values(),
-                        ];
+                        candidates = uniqueBy(
+                            [...candidates, ...fallback],
+                            (item) => item.media_type + ':' + item.id
+                        );
                         const country =
                             regionalTitle && key(regionalTitle[1]) === key(shorter)
                                 ? regionalTitle[2].toUpperCase().replace(/^UK$/, 'GB')
@@ -1475,8 +1467,7 @@ function initMediaOrganizer(flow) {
                 } catch (error) {
                     observe(error);
                     check();
-                    if (error.stop || error.phase === 'drive-auth' || [401, 403].includes(error.status))
-                        throw error;
+                    if (isFatalDriveError(error)) throw error;
                     log('字幕线索复核失败：' + item.node.name + '；' + error.message);
                     return 'failed';
                 }
@@ -1792,12 +1783,7 @@ function initMediaOrganizer(flow) {
                         } catch (error) {
                             observe(error);
                             verify();
-                            if (
-                                error.stop ||
-                                error.phase === 'drive-auth' ||
-                                [401, 403].includes(error.status)
-                            )
-                                throw error;
+                            if (isFatalDriveError(error)) throw error;
                             noteBlocker(error.message);
                             log('预览跳过：' + row.node.path + '；' + error.message);
                             return 'failed';
@@ -2084,12 +2070,7 @@ function initMediaOrganizer(flow) {
                                 report(item, null, await writer.execute(item, verify));
                             } catch (error) {
                                 report(item, error);
-                                if (
-                                    error.stop ||
-                                    error.phase === 'drive-auth' ||
-                                    [401, 403].includes(error.status)
-                                )
-                                    throw error;
+                                if (isFatalDriveError(error)) throw error;
                             }
                         };
                         /** Submits a group of independent renames and reports submission separately from verification. */

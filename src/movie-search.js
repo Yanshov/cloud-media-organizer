@@ -724,16 +724,12 @@ function initMovieSearch(ui, log) {
                     const work = await loadImportWork(client, match, null, () => {
                         if (!isCurrent()) throw new Error('搜索已更新');
                     });
-                    const seasons = [
-                        ...new Map(
-                            work.seasons
-                                .filter(
-                                    (item) =>
-                                        Number.isSafeInteger(item.season_number) && item.season_number >= 0
-                                )
-                                .map((item) => [item.season_number, item])
-                        ).values(),
-                    ].sort((left, right) => left.season_number - right.season_number);
+                    const seasons = uniqueBy(
+                        work.seasons.filter(
+                            (item) => Number.isSafeInteger(item.season_number) && item.season_number >= 0
+                        ),
+                        (item) => item.season_number
+                    ).sort((left, right) => left.season_number - right.season_number);
                     if (seasons.length)
                         card.replaceWith(
                             ...seasons.map((season) => createSeason(match, client, isCurrent, season))

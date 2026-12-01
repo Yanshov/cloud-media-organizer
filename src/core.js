@@ -1,4 +1,4 @@
-const VERSION = '1.0.42';
+const VERSION = '1.0.43';
 const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
 const nativeFetch = page.fetch.bind(page);
 const capture = { token: '' };
@@ -108,27 +108,10 @@ function createBatchStage(label, log, limit, reason = '') {
         /** Logs the final counts and peak concurrency. */
         report() {
             log?.(
-                label +
-                    ' · 总量 ' +
-                    total +
-                    ' · 上限 ' +
-                    limit +
-                    ' · 峰值 ' +
-                    peak +
-                    ' · 耗时 ' +
-                    ((Date.now() - started) / 1000).toFixed(2) +
-                    ' 秒 · 成功 ' +
-                    success +
-                    ' · 失败 ' +
-                    failed +
-                    ' · 跳过 ' +
-                    skipped +
-                    ' · 未派发 ' +
-                    (total - success - failed - skipped) +
-                    ' · 超时 ' +
-                    timeout +
-                    ' · 限流 ' +
-                    limited +
+                `${label} · 总量 ${total} · 上限 ${limit} · 峰值 ${peak}` +
+                    ` · 耗时 ${((Date.now() - started) / 1000).toFixed(2)} 秒` +
+                    ` · 成功 ${success} · 失败 ${failed} · 跳过 ${skipped}` +
+                    ` · 未派发 ${total - success - failed - skipped} · 超时 ${timeout} · 限流 ${limited}` +
                     (reason ? ' · ' + reason : '')
             );
         },
@@ -152,6 +135,10 @@ function groupBatch(items, keyOf) {
         groups.get(key).push(item);
     }
     return [...groups.values()];
+}
+/** Keeps the last item for each key in the order that keys first appear. */
+function uniqueBy(items, keyOf) {
+    return [...new Map(items.map((item) => [keyOf(item), item])).values()];
 }
 /** Groups items that share keys, including connections through other items. */
 function connectedBatch(items, keysOf) {
@@ -254,6 +241,10 @@ function titleKey(value) {
 }
 function guangyaAuthHeaders(token) {
     return { 'Content-Type': 'application/json;charset=utf-8', Authorization: 'Bearer ' + token, dt: '4' };
+}
+/** Identifies stop signals and drive authorization failures that interrupt a batch. */
+function isFatalDriveError(error) {
+    return error.stop || error.phase === 'drive-auth' || [401, 403].includes(error.status);
 }
 /** Posts JSON to Guangya with the current verified session. */
 async function requestGuangya(session, endpoint, body, { cloud = false, timeout } = {}) {
