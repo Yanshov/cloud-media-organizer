@@ -730,6 +730,26 @@ function setupImportForm(matcher, logs) {
     return { input, form, results, summary };
 }
 
+/** Simulates directory creation and readback for season imports. */
+function stubImportFolders() {
+    const created = [];
+    const children = new Map();
+    return {
+        created,
+        read: (parentId) => Response.json({ data: { list: children.get(parentId) || [] } }),
+        mkdir(body) {
+            const { parentId, dirName, failIfNameExist } = body;
+            assert.equal(failIfNameExist, true);
+            const items = children.get(parentId) || [];
+            assert.ok(!items.some((node) => node.fileName === dirName));
+            const id = String(100 + created.length);
+            created.push({ id, parentId, dirName });
+            children.set(parentId, [...items, { fileId: id, fileName: dirName, resType: 2 }]);
+            return Response.json({ data: {} });
+        },
+    };
+}
+
 test('season search and batch import use only verified members of a nested season pack', async () => {
     const filename = (number) =>
         'Example.S01E0' + number + (number === 2 ? '.1080p.mp4' : '.1080p.REMUX.mkv');
@@ -737,6 +757,7 @@ test('season search and batch import use only verified members of a nested seaso
     const storage = new Map();
     const submitted = [];
     const catalog = [];
+    const folders = stubImportFolders();
     let wrongIndex = true;
     const matcher = loadMatcher(
         storage,
@@ -761,7 +782,9 @@ test('season search and batch import use only verified members of a nested seaso
             if (pathname === '/3/tv/11/season/1')
                 return Response.json({ episodes: [{ episode_number: 1 }, { episode_number: 2 }] });
             if (pathname === '/v1/user/me') return Response.json({ sub: 'test-account' });
-            if (pathname === '/userres/v1/file/get_file_list') return Response.json({ data: { list: [] } });
+            if (pathname === '/userres/v1/file/get_file_list')
+                return folders.read(JSON.parse(options.body).parentId);
+            if (pathname === '/userres/v1/file/create_dir') return folders.mkdir(JSON.parse(options.body));
             if (pathname === '/cloudcollection/v1/resolve_res')
                 return Response.json({
                     data: {
@@ -866,11 +889,23 @@ test('season search and batch import use only verified members of a nested seaso
     assert.equal(entries.rows[0], first);
     await batch.onclick();
     assert.equal(submitted.length, 2);
+    assert.deepEqual(folders.created, [
+        { id: '100', parentId: '42', dirName: 'Example.2012' },
+        { id: '101', parentId: '100', dirName: 'Season 01' },
+    ]);
+    assert.deepEqual(
+        submitted.map((task) => task.parentId),
+        ['101', '101']
+    );
     assert.deepEqual(submitted[1].fileIndexes, [0]);
     assert.match(logs.join('\n'), /光鸭省略编号 0，已按文件名核对/);
     assert.equal(submitted[1].newName, filename(1));
     assert.equal(batch.disabled, true);
     const receipts = storage.get('guangya-movie-imports-v1').map(([, entry]) => entry);
+    assert.deepEqual(
+        Array.from(receipts, (entry) => entry.folderId),
+        ['101', '101']
+    );
     assert.equal(receipts[1].match, 'tv:11');
     assert.equal(receipts[1].season, 1);
     assert.equal(receipts[1].episode, 1);
@@ -941,6 +976,7 @@ test('seasons display as separate cards and preserve independent resources and i
     const catalog = [];
     const requests = [];
     const submissions = [];
+    const folders = stubImportFolders();
     let failSecondSeason = true;
     const filename = (season, suffix = '') => 'Example.S0' + season + 'E01' + suffix + '.mkv';
     const matcher = loadMatcher(
@@ -968,10 +1004,24 @@ test('seasons display as separate cards and preserve independent resources and i
                 return Response.json({ episodes: [{ episode_number: 1 }] });
             }
             if (path === '/v1/user/me') return Response.json({ sub: 'test-account' });
-            if (path === '/userres/v1/file/get_file_list') return Response.json({ data: { list: [] } });
+            if (path === '/userres/v1/file/get_file_list')
+                return folders.read(JSON.parse(options.body).parentId);
+            if (path === '/userres/v1/file/create_dir') return folders.mkdir(JSON.parse(options.body));
             if (path === '/cloudcollection/v1/resolve_res')
                 return Response.json({
-                    data: { btResInfo: { subfiles: [{ fileName: filename(1), fileSize: 1000 }] } },
+                    data: {
+                        btResInfo: {
+                            subfiles: [1, 2]
+                                .map((season) => ({
+                                    fileName: filename(season),
+                                    fileIndex: 0,
+                                    fileSize: 1000,
+                                }))
+                                .filter(({ fileName }) =>
+                                    JSON.parse(options.body).url.includes(encodeURIComponent(fileName))
+                                ),
+                        },
+                    },
                 });
             assert.equal(path, '/cloudcollection/v1/create_task');
             submissions.push(JSON.parse(options.body));
@@ -1028,6 +1078,16 @@ test('seasons display as separate cards and preserve independent resources and i
     assert.equal(submissions[0].newName, filename(1));
     assert.equal(first.batch.disabled, true);
     assert.equal(second.batch.disabled, false);
+    await second.button.onclick();
+    assert.deepEqual(folders.created, [
+        { id: '100', parentId: '42', dirName: 'Example' },
+        { id: '101', parentId: '100', dirName: 'Season 01' },
+        { id: '102', parentId: '100', dirName: 'Season 02' },
+    ]);
+    assert.deepEqual(
+        submissions.map((task) => task.parentId),
+        ['101', '102']
+    );
     await second.next.onclick();
     assert.equal(second.filename.textContent, filename(2, '.Other'));
     second.previous.onclick();

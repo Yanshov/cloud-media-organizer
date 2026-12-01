@@ -315,13 +315,81 @@ async function matchImportedMovies(rows, { session, source }, check, log) {
     return matched;
 }
 
-/** Submits only the selected film file to the current Guangya directory. */
+/** Checks that the user is still viewing the directory where the import began. */
+function verifyMovieImportDirectory(parentId) {
+    if (currentGuangyaFolder()?.id !== parentId)
+        throw Object.assign(new Error('光鸭目录已变化，请重新点击入库'), { directoryChanged: true });
+}
+
+/** Resolves a season directory inside the current import location. */
+async function ensureMovieImportSeason(context, account, work, season, queues, log) {
+    const title = mediaClean(work.title);
+    const seriesName = work.year ? title + '.' + work.year : title;
+    if (!title || seriesName.length >= 256 || !Number.isSafeInteger(season) || season < 0)
+        throw new Error('无法生成有效的剧名或季目录');
+    const seasonName = 'Season ' + String(season).padStart(2, '0');
+    const { folder, session } = context;
+    const nameKey = (name) => name.normalize('NFKC').toLowerCase();
+    const sameName = (node, name) => nameKey(node.name) === nameKey(name);
+    const checkedSession = {
+        async getToken() {
+            const token = await session.getToken();
+            verifyMovieImportDirectory(folder.id);
+            return token;
+        },
+    };
+    const source = guangyaSource(checkedSession);
+    /** Reuses an existing directory or creates it and verifies its assigned ID. */
+    const ensureChild = (parent, name) =>
+        enqueueByKey(queues, JSON.stringify([account, parent.id, nameKey(name)]), async () => {
+            const read = async () => (await source.children(parent)).filter((node) => sameName(node, name));
+            const path = parent.id === '0' ? name : parent.path + ' / ' + name;
+            let matches = await read();
+            if (!matches.length) {
+                const response = await requestGuangya(checkedSession, GUANGYA_API.mkdir, {
+                    parentId: parent.id === '0' ? '' : parent.id,
+                    dirName: name,
+                    failIfNameExist: true,
+                });
+                if (guangyaCode(response) !== 0) throw apiError('创建季入库目录', response);
+                for (let attempt = 0; attempt < 3 && !matches.length; attempt++) {
+                    if (attempt) await sleep(400);
+                    matches = await read();
+                }
+            }
+            verifyMovieImportDirectory(folder.id);
+            const [match] = matches;
+            if (matches.length !== 1 || !match.directory || match.id === '0' || match.id === parent.id)
+                throw new Error('无法确认入库目录：' + path);
+            return { id: match.id, path };
+        });
+
+    const { breadcrumbs } = folder;
+    const opened = breadcrumbs.at(-1);
+    const parent = breadcrumbs.at(-2);
+    let series;
+    if (opened && sameName(opened, seriesName)) series = folder;
+    else if (opened && /^Season \d{2,}$/i.test(opened.name) && parent && sameName(parent, seriesName)) {
+        if (sameName(opened, seasonName)) return folder;
+        series = {
+            id: parent.id,
+            path: breadcrumbs
+                .slice(0, -1)
+                .map((node) => node.name)
+                .join(' / '),
+        };
+    } else series = await ensureChild(folder, seriesName);
+    const destination = await ensureChild(series, seasonName);
+    log('已确认分季入库目录 · ' + destination.path);
+    return destination;
+}
+
+/** Submits only the selected video file to the verified Guangya destination. */
 async function importMovieRelease(release, folder, session, request = requestJson, log = () => {}) {
     let createSent = false;
     const post = async (action, body) => {
         const token = await session.getToken();
-        if (currentGuangyaFolder()?.id !== folder.id)
-            throw Object.assign(new Error('光鸭目录已变化，请重新点击入库'), { directoryChanged: true });
+        verifyMovieImportDirectory(session.parent ?? folder.id);
         if (action === 'create_task') createSent = true;
         return request(
             'https://api.guangyapan.com/cloudcollection/v1/' + action,
@@ -380,6 +448,7 @@ async function loadImportWork(client, match, season, check) {
         id,
         type,
         title: detail.title || detail.name || match.title,
+        year: (detail.first_air_date || detail.release_date || match.year || '').slice(0, 4),
         imdbId: detail.imdb_id,
     };
     if (type !== 'tv') return work;
@@ -415,6 +484,7 @@ function initMovieSearch(ui, log) {
     const releaseTemplate = section.querySelector('#movieSearchRelease');
     const submitted = new Map();
     const submitting = new Set();
+    const directoryQueues = new Map();
     let queryRevision = 0;
 
     /** Reads resources with a shared concurrency limit across movie and episode rows. */
@@ -533,8 +603,9 @@ function initMovieSearch(ui, log) {
         nextButton.onclick = () => {
             if (!nextButton.disabled) return searchRelease(true);
         };
-        const importCandidate = async ({ folder, token, session }) => {
+        const importCandidate = async (context) => {
             if (importButton.disabled) return 'skipped';
+            const { token, session } = context;
             const candidate = history[position];
             let reservedKey;
             let blocked = false;
@@ -542,11 +613,28 @@ function initMovieSearch(ui, log) {
             updateControls();
             status.textContent = '光鸭解析中…';
             status.title = '';
-            log('入库开始 · ' + candidate.filename + ' · ' + candidate.label + ' · 目标 ' + folder.path);
             try {
+                log(
+                    '入库开始 · ' +
+                        candidate.filename +
+                        ' · ' +
+                        candidate.label +
+                        ' · 目标 ' +
+                        context.folder.path
+                );
                 log('核对光鸭账号');
                 const account = await guangyaAccount(token);
                 if (!account) throw new Error('无法核对光鸭账号，请刷新后重试');
+                const folder = candidate.episode
+                    ? (context.seasonFolder ??= await ensureMovieImportSeason(
+                          context,
+                          account,
+                          work,
+                          candidate.episode.season,
+                          directoryQueues,
+                          log
+                      ))
+                    : context.folder;
                 const key = JSON.stringify([
                     account,
                     folder.id,
