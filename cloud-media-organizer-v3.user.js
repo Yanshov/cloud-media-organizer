@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      1.0.51
+// @version      1.0.52
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
     'use strict';
-    const VERSION = '1.0.51';
+    const VERSION = '1.0.52';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const nativeFetch = page.fetch.bind(page);
     const capture = { token: '' };
@@ -2266,6 +2266,46 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         if ([...folders, filename].some((name) => name.length >= 256 || /[\\\/:*?"<>|\x00-\x1f]/.test(name)))
             throw new Error('目标名称过长或含 123 不允许的字符，请修改标准片名');
         return folders.join('/') + '/' + filename;
+    }
+    function mediaOrganizationItems(row, subtitles) {
+        const destination = mediaPath(row);
+        const videoId = row.node.id;
+        return [
+            { node: row.node, destination, videoId },
+            ...subtitles.map((sub) => ({
+                node: sub,
+                destination: mediaStem(destination) + sub.suffix + sub.name.slice(sub.name.lastIndexOf('.')),
+                videoId,
+            })),
+        ];
+    }
+    async function mediaDestinationConflict(item, rootId, children, check) {
+        let parentId = rootId;
+        let exactFolders = true;
+        const parts = relativeParts(item.destination);
+        for (const [index, name] of parts.entries()) {
+            check();
+            const nameKey = name.normalize('NFKC').toLowerCase();
+            const matches = (await children(parentId)).filter(
+                (node) => node.name.normalize('NFKC').toLowerCase() === nameKey
+            );
+            if (!matches.length) break;
+            const [match] = matches;
+            if (index === parts.length - 1) {
+                if (matches.length > 1 || match.directory || String(match.id) !== String(item.node.id))
+                    return true;
+                item.atDestination =
+                    exactFolders &&
+                    match.name === name &&
+                    item.node.name === name &&
+                    String(parentId) === String(item.node.parentId);
+            } else {
+                if (matches.length > 1 || !match.directory) return true;
+                exactFolders && (exactFolders = match.name === name);
+                parentId = match.id;
+            }
+        }
+        return false;
     }
     function mediaSubtitleSuffix(videoName, subtitleName) {
         const video = mediaStem(videoName),
@@ -6779,18 +6819,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                                     verify();
                                     Object.assign(sub, await mediaFileMetadata(sub, source));
                                 }
-                                const destination = mediaPath(row);
-                                const group = [{ node: row.node, destination, videoId: row.node.id }];
-                                for (const sub of row.subtitles)
-                                    group.push({
-                                        node: sub,
-                                        destination:
-                                            mediaStem(destination) +
-                                            sub.suffix +
-                                            sub.name.slice(sub.name.lastIndexOf('.')),
-                                        videoId: row.node.id,
-                                    });
-                                planned[index] = group;
+                                planned[index] = mediaOrganizationItems(row, row.subtitles);
                             } catch (error) {
                                 observe(error);
                                 verify();
@@ -6832,39 +6861,11 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                         '目标路径预检（文件）',
                         log,
                         async (item, verify) => {
-                            let parentId = targetSession.parent;
-                            let exactFolders = true;
-                            const parts = relativeParts(item.destination);
-                            for (let i = 0; i < parts.length; i++) {
-                                verify();
-                                const name = parts[i],
-                                    nameKey = name.normalize('NFKC').toLowerCase();
-                                const matches = (await children(parentId)).filter(
-                                    (node) => node.name.normalize('NFKC').toLowerCase() === nameKey
-                                );
-                                if (!matches.length) break;
-                                const [match] = matches,
-                                    leaf = i === parts.length - 1;
-                                if (
-                                    matches.length > 1 ||
-                                    (leaf
-                                        ? match.directory || String(match.id) !== String(item.node.id)
-                                        : !match.directory)
-                                ) {
-                                    conflicts.add(item.videoId);
-                                    log('目标同名冲突，视频及字幕已跳过：' + item.destination);
-                                    break;
-                                }
-                                if (leaf) {
-                                    item.atDestination =
-                                        exactFolders &&
-                                        match.name === name &&
-                                        item.node.name === name &&
-                                        String(parentId) === String(item.node.parentId);
-                                } else {
-                                    exactFolders && (exactFolders = match.name === name);
-                                    parentId = match.id;
-                                }
+                            if (
+                                await mediaDestinationConflict(item, targetSession.parent, children, verify)
+                            ) {
+                                conflicts.add(item.videoId);
+                                log('目标同名冲突，视频及字幕已跳过：' + item.destination);
                             }
                             meter('检查目标路径', ++checkedPaths, items.length);
                             if (conflicts.has(item.videoId)) return 'failed';
@@ -12467,6 +12468,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             row.subtitles.push(sub);
         }
     }
+    const movieOrganizationQueues = /* @__PURE__ */ new Map();
     async function finishMovieImport(job, task, config, service, log) {
         const { work, report } = job;
         const session = job.session;
@@ -12475,22 +12477,46 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
         const drive = subtitleDrive({ session, source });
         const check = () => {};
         report('已入库 · 正在核对文件');
-        const { node, siblings } = await readLandedMovieImport(job, task, source);
-        const subtitles = mediaSubtitleLinks(siblings, node.parentId, history).linked.get(node.id) || [];
+        const { node, siblings: landedSiblings } = await readLandedMovieImport(job, task, source);
         const { detail, title, year, type, seasonEpisodes } = work;
-        const match = type + ':' + work.id;
-        const media = { node, title, year, type, match, detail, seasonEpisodes, ...work.episode };
-        const desired = mediaPath(media).split('/').at(-1);
-        if (desired !== node.name) {
-            report('已入库 · 正在整理文件名');
-            for (const sub of subtitles) history?.link({ node }, sub, sub.language, sub.suffix);
-            const writer = mediaOrganizerWriter({ ...session, parent: node.parentId }, source);
-            const result = await writer.execute({ node, videoId: node.id, destination: desired });
-            log('自动整理', node.name + ' · ' + result);
-        }
-        mediaRecords.remember(media);
-        mediaRecords.save();
+        const media = {
+            node,
+            title,
+            year,
+            type,
+            match: type + ':' + work.id,
+            detail,
+            seasonEpisodes,
+            ...work.episode,
+        };
+        const linked = mediaSubtitleLinks(landedSiblings, node.parentId, history).linked.get(node.id) || [];
+        const items = mediaOrganizationItems(media, linked);
+        const { id: rootId } = mediaClassificationRoot();
+        await enqueueByKey(movieOrganizationQueues, job.account ?? session.token, async () => {
+            const children = cachedDriveChildren(source, /* @__PURE__ */ new Map(), check);
+            const targets = /* @__PURE__ */ new Set();
+            for (const item of items) {
+                const key = item.destination.normalize('NFKC').toLowerCase();
+                if (targets.has(key) || (await mediaDestinationConflict(item, rootId, children, check)))
+                    throw new Error('目标同名冲突：' + item.destination);
+                targets.add(key);
+            }
+            const writer = mediaOrganizerWriter({ ...session, parent: rootId }, source);
+            report('已入库 · 正在整理到 /' + items[0].destination);
+            await writer.prepare(items, check);
+            await writer.validate();
+            for (const item of items) {
+                const result = item.atDestination ? '已是标准名称与位置' : await writer.execute(item, check);
+                log('自动整理', '/' + item.destination + ' · ' + result);
+                if (item.node === node) {
+                    mediaRecords.remember(media);
+                    mediaRecords.save();
+                }
+            }
+        });
         report('已整理 · 正在检查字幕');
+        const siblings = await source.children({ id: node.parentId });
+        const subtitles = mediaSubtitleLinks(siblings, node.parentId, history).linked.get(node.id) || [];
         const row = {
             node,
             history,

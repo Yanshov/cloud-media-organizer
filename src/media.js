@@ -609,6 +609,50 @@ function mediaPath(row, categoryRoot = '') {
         throw new Error('目标名称过长或含 123 不允许的字符，请修改标准片名');
     return folders.join('/') + '/' + filename;
 }
+/** Plans the final locations for one video and its linked subtitles. */
+function mediaOrganizationItems(row, subtitles) {
+    const destination = mediaPath(row);
+    const videoId = row.node.id;
+    return [
+        { node: row.node, destination, videoId },
+        ...subtitles.map((sub) => ({
+            node: sub,
+            destination: mediaStem(destination) + sub.suffix + sub.name.slice(sub.name.lastIndexOf('.')),
+            videoId,
+        })),
+    ];
+}
+
+/** Detects destination conflicts and marks a file that is already in its final location. */
+async function mediaDestinationConflict(item, rootId, children, check) {
+    let parentId = rootId;
+    let exactFolders = true;
+    const parts = relativeParts(item.destination);
+    for (const [index, name] of parts.entries()) {
+        check();
+        const nameKey = name.normalize('NFKC').toLowerCase();
+        const matches = (await children(parentId)).filter(
+            (node) => node.name.normalize('NFKC').toLowerCase() === nameKey
+        );
+        if (!matches.length) break;
+        const [match] = matches;
+        if (index === parts.length - 1) {
+            if (matches.length > 1 || match.directory || String(match.id) !== String(item.node.id))
+                return true;
+            item.atDestination =
+                exactFolders &&
+                match.name === name &&
+                item.node.name === name &&
+                String(parentId) === String(item.node.parentId);
+        } else {
+            if (matches.length > 1 || !match.directory) return true;
+            exactFolders &&= match.name === name;
+            parentId = match.id;
+        }
+    }
+    return false;
+}
+
 function mediaSubtitleSuffix(videoName, subtitleName) {
     const video = mediaStem(videoName),
         sub = mediaStem(subtitleName);

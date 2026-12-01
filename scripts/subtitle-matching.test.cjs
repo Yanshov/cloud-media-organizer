@@ -1175,7 +1175,7 @@ test('search import queue waits for cloud completion and dispatches only success
     assert.equal(timers.length, 0);
 });
 
-test('completed search import verifies its file, organizes it and fills a matching subtitle', async () => {
+test('completed search import moves the verified file before filling subtitles in the final directory', async () => {
     const mkv = Buffer.from(
         '1a45dfa38b4282886d6174726f736b6118538067911654ae6b8cae8a83811122b59c83656e67',
         'hex'
@@ -1187,17 +1187,22 @@ test('completed search import verifies its file, organizes it and fills a matchi
         fileSize: mkv.length,
         md5: 'a'.repeat(32),
     };
-    const files = [video];
+    const files = new Map([
+        ['', [{ fileId: '50', fileName: '电影', resType: 2 }]],
+        ['50', [{ fileId: '51', fileName: 'Fixture.2006', resType: 2 }]],
+        ['42', [video]],
+        ['51', []],
+    ]);
     let uploaded = '';
     let renames = 0;
+    let moves = 0;
     const { finishMovieImport } = loadMatcher(
         new Map(),
         async (url, options) => {
             const pathname = new URL(url).pathname;
             const body = JSON.parse(options.body);
             if (pathname.endsWith('/get_file_list')) {
-                assert.equal(body.parentId, '42');
-                return Response.json({ data: { list: files } });
+                return Response.json({ data: { list: files.get(body.parentId) || [] } });
             }
             if (pathname.endsWith('/rename')) {
                 assert.equal(body.fileId, video.fileId);
@@ -1206,13 +1211,22 @@ test('completed search import verifies its file, organizes it and fills a matchi
                 renames++;
                 return Response.json({});
             }
-            if (pathname.endsWith('/get_res_download_url'))
+            if (pathname.endsWith('/move_file')) {
+                assert.deepEqual(body, { fileIds: [video.fileId], parentId: '51' });
+                files.get('42').splice(files.get('42').indexOf(video), 1);
+                files.get('51').push(video);
+                moves++;
+                return Response.json({});
+            }
+            if (pathname.endsWith('/get_res_download_url')) {
+                assert.equal(moves, 1);
                 return Response.json({ data: { signedURL: 'https://example.test/video.mkv' } });
+            }
             if (pathname.endsWith('/get_res_center_token')) {
-                assert.equal(body.parentId, '42');
+                assert.equal(body.parentId, '51');
                 assert.equal(body.name, 'Fixture.2006.1080p.zh-cn.srt');
                 uploaded = body.name;
-                files.push({
+                files.get('51').push({
                     fileId: '102',
                     fileName: uploaded,
                     fileSize: body.res.fileSize,
@@ -1255,12 +1269,86 @@ test('completed search import verifies its file, organizes it and fills a matchi
     );
     assert.equal(renames, 0);
     assert.equal(uploaded, '');
+    files.get('51').push({ fileId: '200', fileName: 'Fixture.2006.1080p.mkv' });
+    await assert.rejects(
+        finishMovieImport(job, { fileId: '101' }, config, service, () => {}),
+        /目标同名冲突/
+    );
+    assert.equal(moves + renames, 0);
+    files.get('51').pop();
     assert.equal(
         await finishMovieImport(job, { fileId: '101' }, config, service, () => {}),
         '已整理 · 字幕已补齐并核验'
     );
     assert.equal(renames, 1);
+    assert.equal(moves, 1);
+    assert.deepEqual(files.get('42'), []);
     assert.equal(uploaded, 'Fixture.2006.1080p.zh-cn.srt');
+});
+
+test('search import moves an already named episode and its sidecar out of the download directory', async () => {
+    const video = { fileId: '201', fileName: 'Series.2020.S02E03.1080p.mkv', fileSize: 42 };
+    const sub = { fileId: '202', fileName: 'Series.2020.S02E03.1080p.zh-cn.srt' };
+    const attachment = { fileId: '203', fileName: 'poster.jpg' };
+    const files = new Map([['42', [video, sub, attachment]]]);
+    const created = [];
+    const bytes = new TextEncoder().encode('1\n00:02:01,000 --> 00:02:09,000\n画面上是中文字幕。\n');
+    const { finishMovieImport } = loadMatcher(
+        new Map(),
+        async (url, options) => {
+            const pathname = new URL(url).pathname;
+            const body = JSON.parse(options.body);
+            const siblings = files.get(body.parentId) || [];
+            if (pathname.endsWith('/get_file_list')) return Response.json({ data: { list: siblings } });
+            if (pathname.endsWith('/create_dir')) {
+                created.push(body.dirName);
+                files.set(body.parentId, [
+                    ...siblings,
+                    { fileId: String(50 + created.length), fileName: body.dirName, resType: 2 },
+                ]);
+                return Response.json({});
+            }
+            if (pathname.endsWith('/get_res_download_url')) {
+                assert.equal(body.fileId, sub.fileId);
+                assert.deepEqual(
+                    files.get('53').map(({ fileId }) => fileId),
+                    ['201', '202']
+                );
+                return Response.json({ data: { signedURL: 'https://example.test/subtitle.srt' } });
+            }
+            assert.ok(pathname.endsWith('/move_file'), pathname);
+            assert.equal(body.parentId, '53');
+            const source = files.get('42');
+            const [moved] = source.splice(
+                source.findIndex(({ fileId }) => fileId === body.fileIds[0]),
+                1
+            );
+            files.set(body.parentId, [...siblings, moved]);
+            return Response.json({});
+        },
+        ({ onload }) => onload({ status: 200, response: bytes.buffer })
+    );
+    const job = {
+        folder: { id: '42' },
+        work: {
+            id: 4,
+            type: 'tv',
+            title: 'Series',
+            year: '2020',
+            detail: {},
+            episode: { season: 2, episode: 3 },
+        },
+        receipt: { file: { name: video.fileName, size: video.fileSize } },
+        session: { token: 'test-token', getToken: async () => 'test-token' },
+        report() {},
+    };
+    const logs = [];
+    const result = await finishMovieImport(job, { fileId: '201' }, { language: 'zh-cn' }, {}, (...parts) =>
+        logs.push(parts.join(' '))
+    );
+    assert.equal(result, '已整理 · 已有可用外置字幕', logs.join('\n'));
+    assert.deepEqual(created, ['剧集', 'Series.2020', 'Season 02']);
+    assert.deepEqual(files.get('42'), [attachment]);
 });
 
 test('movie import receipts only resolve verified files from completed tasks in the current account', async () => {

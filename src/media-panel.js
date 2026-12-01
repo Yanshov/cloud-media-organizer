@@ -1612,18 +1612,7 @@ function initMediaOrganizer(flow) {
                                 verify();
                                 Object.assign(sub, await mediaFileMetadata(sub, source));
                             }
-                            const destination = mediaPath(row);
-                            const group = [{ node: row.node, destination, videoId: row.node.id }];
-                            for (const sub of row.subtitles)
-                                group.push({
-                                    node: sub,
-                                    destination:
-                                        mediaStem(destination) +
-                                        sub.suffix +
-                                        sub.name.slice(sub.name.lastIndexOf('.')),
-                                    videoId: row.node.id,
-                                });
-                            planned[index] = group;
+                            planned[index] = mediaOrganizationItems(row, row.subtitles);
                         } catch (error) {
                             observe(error);
                             verify();
@@ -1665,39 +1654,9 @@ function initMediaOrganizer(flow) {
                     '目标路径预检（文件）',
                     log,
                     async (item, verify) => {
-                        let parentId = targetSession.parent;
-                        let exactFolders = true;
-                        const parts = relativeParts(item.destination);
-                        for (let i = 0; i < parts.length; i++) {
-                            verify();
-                            const name = parts[i],
-                                nameKey = name.normalize('NFKC').toLowerCase();
-                            const matches = (await children(parentId)).filter(
-                                (node) => node.name.normalize('NFKC').toLowerCase() === nameKey
-                            );
-                            if (!matches.length) break;
-                            const [match] = matches,
-                                leaf = i === parts.length - 1;
-                            if (
-                                matches.length > 1 ||
-                                (leaf
-                                    ? match.directory || String(match.id) !== String(item.node.id)
-                                    : !match.directory)
-                            ) {
-                                conflicts.add(item.videoId);
-                                log('目标同名冲突，视频及字幕已跳过：' + item.destination);
-                                break;
-                            }
-                            if (leaf) {
-                                item.atDestination =
-                                    exactFolders &&
-                                    match.name === name &&
-                                    item.node.name === name &&
-                                    String(parentId) === String(item.node.parentId);
-                            } else {
-                                exactFolders &&= match.name === name;
-                                parentId = match.id;
-                            }
+                        if (await mediaDestinationConflict(item, targetSession.parent, children, verify)) {
+                            conflicts.add(item.videoId);
+                            log('目标同名冲突，视频及字幕已跳过：' + item.destination);
                         }
                         meter('检查目标路径', ++checkedPaths, items.length);
                         if (conflicts.has(item.videoId)) return 'failed';

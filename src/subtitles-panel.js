@@ -559,6 +559,8 @@ async function recoverPanelSubtitles(drive, row, report, check) {
     }
 }
 
+const movieOrganizationQueues = new Map();
+
 /** Organizes the confirmed file and fills a verified subtitle beside it. */
 async function finishMovieImport(job, task, config, service, log) {
     const { work, report } = job;
@@ -568,23 +570,47 @@ async function finishMovieImport(job, task, config, service, log) {
     const drive = subtitleDrive({ session, source });
     const check = () => {};
     report('已入库 · 正在核对文件');
-    const { node, siblings } = await readLandedMovieImport(job, task, source);
-    const subtitles = mediaSubtitleLinks(siblings, node.parentId, history).linked.get(node.id) || [];
+    const { node, siblings: landedSiblings } = await readLandedMovieImport(job, task, source);
     const { detail, title, year, type, seasonEpisodes } = work;
-    const match = type + ':' + work.id;
-    const media = { node, title, year, type, match, detail, seasonEpisodes, ...work.episode };
-    const desired = mediaPath(media).split('/').at(-1);
-    if (desired !== node.name) {
-        report('已入库 · 正在整理文件名');
-        for (const sub of subtitles) history?.link({ node }, sub, sub.language, sub.suffix);
-        const writer = mediaOrganizerWriter({ ...session, parent: node.parentId }, source);
-        const result = await writer.execute({ node, videoId: node.id, destination: desired });
-        log('自动整理', node.name + ' · ' + result);
-    }
-    mediaRecords.remember(media);
-    mediaRecords.save();
+    const media = {
+        node,
+        title,
+        year,
+        type,
+        match: type + ':' + work.id,
+        detail,
+        seasonEpisodes,
+        ...work.episode,
+    };
+    const linked = mediaSubtitleLinks(landedSiblings, node.parentId, history).linked.get(node.id) || [];
+    const items = mediaOrganizationItems(media, linked);
+    const { id: rootId } = mediaClassificationRoot();
+    await enqueueByKey(movieOrganizationQueues, job.account ?? session.token, async () => {
+        const children = cachedDriveChildren(source, new Map(), check);
+        const targets = new Set();
+        for (const item of items) {
+            const key = item.destination.normalize('NFKC').toLowerCase();
+            if (targets.has(key) || (await mediaDestinationConflict(item, rootId, children, check)))
+                throw new Error('目标同名冲突：' + item.destination);
+            targets.add(key);
+        }
+        const writer = mediaOrganizerWriter({ ...session, parent: rootId }, source);
+        report('已入库 · 正在整理到 /' + items[0].destination);
+        await writer.prepare(items, check);
+        await writer.validate();
+        for (const item of items) {
+            const result = item.atDestination ? '已是标准名称与位置' : await writer.execute(item, check);
+            log('自动整理', '/' + item.destination + ' · ' + result);
+            if (item.node === node) {
+                mediaRecords.remember(media);
+                mediaRecords.save();
+            }
+        }
+    });
 
     report('已整理 · 正在检查字幕');
+    const siblings = await source.children({ id: node.parentId });
+    const subtitles = mediaSubtitleLinks(siblings, node.parentId, history).linked.get(node.id) || [];
     const row = {
         node,
         history,
