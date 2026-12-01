@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      1.0.41
+// @version      1.0.42
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
     'use strict';
-    const VERSION = '1.0.41';
+    const VERSION = '1.0.42';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const nativeFetch = page.fetch.bind(page);
     const capture = { token: '' };
@@ -752,8 +752,6 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .movie-episode-results:not(:empty){margin-top:8px}
 .movie-episode-results>.movie-release{border-top:1px solid var(--border);padding-top:8px;min-width:0}
 .movie-release h5{margin:0;font-size:14px}
-.movie-season{min-width:0;border-top:1px solid var(--border);padding-top:8px}
-.movie-season h5{margin:0;font-size:14px}.movie-season-meta{color:var(--muted);font-size:13px}
 .movie-card button{padding:5px 9px;font-size:14px}
 .movie-card-import{background:var(--button);color:var(--button-text)}
 .movie-card-import:hover:not(:disabled){background:var(--button-hover)}
@@ -1030,15 +1028,15 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                     <p class="movie-card-status" role="status"></p>
                     <div class="movie-episode-results"></div>
                 </article></template>
-                <template id="movieSearchSeason"><section class="movie-season">
+                <template id="movieSearchSeason"><article class="movie-card movie-season">
+                    <div class="movie-card-heading"><h4></h4><span class="movie-card-meta"></span></div>
                     <form class="movie-card-episode" aria-label="查找本季资源">
-                        <h5></h5><span class="movie-season-meta"></span>
                         <button type="submit">查找整季</button>
                         <button type="button" class="movie-import-season" disabled>一键入库</button>
                     </form>
                     <p class="movie-card-status" role="status"></p>
                     <div class="movie-episode-results"></div>
-                </section></template>
+                </article></template>
                 <template id="movieSearchRelease"><div class="movie-release">
                     <h5 hidden></h5>
                     <p class="movie-card-resource"></p><p class="movie-card-filename"></p>
@@ -4525,6 +4523,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                       : names.some((name) => name.includes(queryKey))
                         ? 2
                         : 3;
+                if (rank === 3) return [];
                 return [{ id: item.id, type, title: title2, year: year2, rank }];
             })
             .sort((left, right) => left.rank - right.rank);
@@ -5085,8 +5084,9 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             const entries = card.querySelector('.movie-episode-results');
             const status = card.querySelector('.movie-card-status');
             const season = seasonInfo.season_number;
-            card.querySelector('h5').textContent = season === 0 ? '特别篇' : '第 ' + season + ' 季';
-            card.querySelector('.movie-season-meta').textContent = [
+            const seasonName = season === 0 ? '特别篇' : '第 ' + season + ' 季';
+            card.querySelector('h4').textContent = match.title + ' · ' + seasonName;
+            card.querySelector('.movie-card-meta').textContent = [
                 seasonInfo.episode_count != null ? seasonInfo.episode_count + ' 集' : '',
                 seasonInfo.air_date?.slice(0, 4),
             ]
@@ -5223,10 +5223,11 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                                     .map((item) => [item.season_number, item])
                             ).values(),
                         ].sort((left, right) => left.season_number - right.season_number);
-                        entries.replaceChildren(
-                            ...seasons.map((season) => createSeason(match, client, isCurrent, season))
-                        );
-                        status.textContent = seasons.length ? '' : 'TMDB 未列出季信息';
+                        if (seasons.length)
+                            card.replaceWith(
+                                ...seasons.map((season) => createSeason(match, client, isCurrent, season))
+                            );
+                        else status.textContent = 'TMDB 未列出季信息';
                     } catch (error) {
                         if (isCurrent()) {
                             status.textContent = error.message;

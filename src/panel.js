@@ -196,8 +196,6 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .movie-episode-results:not(:empty){margin-top:8px}
 .movie-episode-results>.movie-release{border-top:1px solid var(--border);padding-top:8px;min-width:0}
 .movie-release h5{margin:0;font-size:14px}
-.movie-season{min-width:0;border-top:1px solid var(--border);padding-top:8px}
-.movie-season h5{margin:0;font-size:14px}.movie-season-meta{color:var(--muted);font-size:13px}
 .movie-card button{padding:5px 9px;font-size:14px}
 .movie-card-import{background:var(--button);color:var(--button-text)}
 .movie-card-import:hover:not(:disabled){background:var(--button-hover)}
@@ -474,15 +472,15 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                     <p class="movie-card-status" role="status"></p>
                     <div class="movie-episode-results"></div>
                 </article></template>
-                <template id="movieSearchSeason"><section class="movie-season">
+                <template id="movieSearchSeason"><article class="movie-card movie-season">
+                    <div class="movie-card-heading"><h4></h4><span class="movie-card-meta"></span></div>
                     <form class="movie-card-episode" aria-label="查找本季资源">
-                        <h5></h5><span class="movie-season-meta"></span>
                         <button type="submit">查找整季</button>
                         <button type="button" class="movie-import-season" disabled>一键入库</button>
                     </form>
                     <p class="movie-card-status" role="status"></p>
                     <div class="movie-episode-results"></div>
-                </section></template>
+                </article></template>
                 <template id="movieSearchRelease"><div class="movie-release">
                     <h5 hidden></h5>
                     <p class="movie-card-resource"></p><p class="movie-card-filename"></p>

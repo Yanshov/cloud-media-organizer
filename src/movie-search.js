@@ -1,4 +1,4 @@
-/** Lists matching TMDB works, putting exact titles and title prefixes first. */
+/** Lists TMDB works whose localized, original, or alternate title contains the query. */
 async function searchImportWorks(client, input) {
     const query = input.normalize('NFKC').trim();
     const suffix = query.match(/\s*\(((?:19|20)\d{2})\)$|\s+((?:19|20)\d{2})$/);
@@ -23,6 +23,7 @@ async function searchImportWorks(client, input) {
                   : names.some((name) => name.includes(queryKey))
                     ? 2
                     : 3;
+            if (rank === 3) return [];
             return [{ id: item.id, type, title, year, rank }];
         })
         .sort((left, right) => left.rank - right.rank);
@@ -586,15 +587,16 @@ function initMovieSearch(ui, log) {
         return { folder, token, session: createGuangyaSession(token, folder.id) };
     };
 
-    /** Keeps each season's search, candidates, and import progress in its own section. */
+    /** Keeps each season's search, candidates, and import progress in its own card. */
     const createSeason = (match, client, isCurrent, seasonInfo) => {
         const card = seasonTemplate.content.firstElementChild.cloneNode(true);
         const episodeForm = card.querySelector('form');
         const entries = card.querySelector('.movie-episode-results');
         const status = card.querySelector('.movie-card-status');
         const season = seasonInfo.season_number;
-        card.querySelector('h5').textContent = season === 0 ? '特别篇' : '第 ' + season + ' 季';
-        card.querySelector('.movie-season-meta').textContent = [
+        const seasonName = season === 0 ? '特别篇' : '第 ' + season + ' 季';
+        card.querySelector('h4').textContent = match.title + ' · ' + seasonName;
+        card.querySelector('.movie-card-meta').textContent = [
             seasonInfo.episode_count != null ? seasonInfo.episode_count + ' 集' : '',
             seasonInfo.air_date?.slice(0, 4),
         ]
@@ -694,7 +696,7 @@ function initMovieSearch(ui, log) {
         return card;
     };
 
-    /** Lists every TMDB season together while loading episode resources on demand. */
+    /** Replaces a series placeholder with independent season cards in the results grid. */
     const createCard = (match, client, revision) => {
         const card = template.content.firstElementChild.cloneNode(true);
         const entries = card.querySelector('.movie-episode-results');
@@ -732,10 +734,11 @@ function initMovieSearch(ui, log) {
                                 .map((item) => [item.season_number, item])
                         ).values(),
                     ].sort((left, right) => left.season_number - right.season_number);
-                    entries.replaceChildren(
-                        ...seasons.map((season) => createSeason(match, client, isCurrent, season))
-                    );
-                    status.textContent = seasons.length ? '' : 'TMDB 未列出季信息';
+                    if (seasons.length)
+                        card.replaceWith(
+                            ...seasons.map((season) => createSeason(match, client, isCurrent, season))
+                        );
+                    else status.textContent = 'TMDB 未列出季信息';
                 } catch (error) {
                     if (isCurrent()) {
                         status.textContent = error.message;

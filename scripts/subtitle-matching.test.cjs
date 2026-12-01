@@ -51,6 +51,16 @@ test('import title search lists ambiguous movies and series and supports a year 
     assert.deepEqual(await list('复仇者联盟 ２０１８'), [exact.id, movie.id]);
     assert.deepEqual(await list('复仇者联盟 (2010)'), [series.id]);
     assert.deepEqual(await list('复仇者联盟 2022'), []);
+    const unrelated = { ...movie, id: 8, title: '联盟战争' };
+    const alias = { ...movie, id: 5, title: 'Avengers', titleAliases: ['复仇者联盟'] };
+    const suffix = { ...series, id: 6, name: '新复仇者联盟' };
+    assert.deepEqual(
+        Array.from(
+            await searchImportWorks({ search: async () => [unrelated, suffix, movie, alias] }, '复仇者联盟'),
+            (item) => item.id
+        ),
+        [alias.id, movie.id, suffix.id]
+    );
     const blade = { ...movie, title: 'Blade Runner 2049', id: 335984 };
     assert.equal(
         (
@@ -593,6 +603,10 @@ function setupImportForm(matcher, logs) {
             batch,
             entries,
             summary: {},
+            replaceWith(...cards) {
+                const index = results.cards.indexOf(this);
+                if (index !== -1) results.cards.splice(index, 1, ...cards);
+            },
             querySelector(selector) {
                 return {
                     h4: this.heading,
@@ -757,8 +771,8 @@ test('season search and batch import use only verified members of a nested seaso
     assert.equal(results.cards.length, 2);
     const [movie, series] = results.cards;
     assert.equal(movie.entries.rows.length, 1);
-    assert.equal(series.entries.rows.length, 1);
-    const { episodeForm, entries, batch, summary } = series.entries.rows[0];
+    assert.equal(series.heading.textContent, 'Example · 第 1 季');
+    const { episodeForm, entries, batch, summary } = series;
     assert.equal(batch.disabled, true);
     assert.ok(catalog.every((path) => !path.startsWith('/stream/series/')));
     const search = () => episodeForm.onsubmit({ preventDefault() {} });
@@ -794,7 +808,7 @@ test('season search and batch import use only verified members of a nested seaso
     assert.equal(batch.disabled, true);
 });
 
-test('all seasons display together and preserve independent resources and import progress', async () => {
+test('seasons display as separate cards and preserve independent resources and import progress', async () => {
     const catalog = [];
     const requests = [];
     const submissions = [];
@@ -863,11 +877,11 @@ test('all seasons display together and preserve independent resources and import
     const logs = [];
     const { results, form } = setupImportForm(matcher, logs);
     await form.onsubmit({ preventDefault() {} });
-    const [specials, first, second] = results.cards[0].entries.rows;
-    assert.equal(results.cards[0].entries.rows.length, 3);
-    assert.equal(specials.heading.textContent, '特别篇');
-    assert.equal(first.heading.textContent, '第 1 季');
-    assert.equal(second.heading.textContent, '第 2 季');
+    const [specials, first, second] = results.cards;
+    assert.equal(results.cards.length, 3);
+    assert.equal(specials.heading.textContent, 'Example · 特别篇');
+    assert.equal(first.heading.textContent, 'Example · 第 1 季');
+    assert.equal(second.heading.textContent, 'Example · 第 2 季');
     assert.equal(second.meta.textContent, '1 集 · 2022');
     assert.equal(catalog.length, 0);
     assert.ok(!requests.some((path) => path.includes('/season/') || path.endsWith('/external_ids')));
