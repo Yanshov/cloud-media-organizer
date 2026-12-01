@@ -49,7 +49,7 @@ async function searchImportWorks(client, input) {
         if (rank === 3 || rank > bestRank) continue;
         if (rank < bestRank) best.length = 0;
         bestRank = rank;
-        best.push(match);
+        best.push(type === 'tv' && wantedYear ? { ...match, seasonYear: wantedYear } : match);
     }
     // A bare four-digit suffix may be part of the exact work title.
     if (bestRank > 0 && literal.length) return literal;
@@ -803,11 +803,22 @@ function initMovieSearch(ui, log) {
                         ),
                         (item) => item.season_number
                     ).sort((left, right) => left.season_number - right.season_number);
-                    if (seasons.length)
+                    const visible = match.seasonYear
+                        ? seasons.filter(
+                              (season) =>
+                                  season.season_number > 0 &&
+                                  season.air_date?.slice(0, 4) === match.seasonYear
+                          )
+                        : seasons;
+                    if (visible.length)
                         card.replaceWith(
-                            ...seasons.map((season) => createSeason(match, client, isCurrent, season))
+                            ...visible.map((season) => createSeason(match, client, isCurrent, season))
                         );
-                    else status.textContent = 'TMDB 未列出季信息';
+                    else
+                        status.textContent =
+                            seasons.length && match.seasonYear
+                                ? '暂无 ' + match.seasonYear + ' 年首播的正季，去掉年份可查看全部季'
+                                : 'TMDB 未列出季信息';
                 } catch (error) {
                     if (isCurrent()) {
                         status.textContent = error.message;

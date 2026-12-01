@@ -901,6 +901,42 @@ test('season search and batch import use only verified members of a nested seaso
     assert.equal(nextBatch.disabled, true);
 });
 
+test('a year search displays only regular seasons that premiered in that year', async () => {
+    const matcher = loadMatcher(new Map(), async (url) => {
+        const { pathname, searchParams } = new URL(url);
+        if (pathname === '/3/search/multi') {
+            assert.equal(searchParams.get('query'), '神秘博士');
+            return Response.json({
+                results: [{ id: 11, name: '神秘博士', media_type: 'tv', first_air_date: '2005-03-26' }],
+            });
+        }
+        assert.equal(pathname, '/3/tv/11');
+        return Response.json({
+            id: 11,
+            seasons: [
+                { season_number: 0, episode_count: 199, air_date: '2005-03-26' },
+                { season_number: 1, episode_count: 13, air_date: '2005-03-26' },
+                { season_number: 2, episode_count: 13, air_date: '2006-04-15' },
+                { season_number: 3 },
+            ],
+        });
+    });
+    const { input, form, summary, results } = setupImportForm(matcher, []);
+    const search = async (query) => {
+        input.value = query;
+        await form.onsubmit({ preventDefault() {} });
+        return results.cards.map((card) => card.heading.textContent);
+    };
+    assert.deepEqual(await search('神秘博士 2005'), ['神秘博士 · 第 1 季']);
+    assert.match(summary.textContent, /1 个作品/);
+    assert.deepEqual(await search('神秘博士'), [
+        '神秘博士 · 特别篇',
+        '神秘博士 · 第 1 季',
+        '神秘博士 · 第 2 季',
+        '神秘博士 · 第 3 季',
+    ]);
+});
+
 test('seasons display as separate cards and preserve independent resources and import progress', async () => {
     const catalog = [];
     const requests = [];

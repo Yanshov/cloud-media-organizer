@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      1.0.46
+// @version      1.0.47
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
     'use strict';
-    const VERSION = '1.0.46';
+    const VERSION = '1.0.47';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const nativeFetch = page.fetch.bind(page);
     const capture = { token: '' };
@@ -4518,7 +4518,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             if (rank === 3 || rank > bestRank) continue;
             if (rank < bestRank) best.length = 0;
             bestRank = rank;
-            best.push(match);
+            best.push(type === 'tv' && wantedYear ? { ...match, seasonYear: wantedYear } : match);
         }
         if (bestRank > 0 && literal.length) return literal;
         return bestRank === 0 && best.some((match) => match.type === 'movie') ? [...best, ...sequels] : best;
@@ -5259,11 +5259,22 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                             ),
                             (item) => item.season_number
                         ).sort((left, right) => left.season_number - right.season_number);
-                        if (seasons.length)
+                        const visible = match.seasonYear
+                            ? seasons.filter(
+                                  (season) =>
+                                      season.season_number > 0 &&
+                                      season.air_date?.slice(0, 4) === match.seasonYear
+                              )
+                            : seasons;
+                        if (visible.length)
                             card.replaceWith(
-                                ...seasons.map((season) => createSeason(match, client, isCurrent, season))
+                                ...visible.map((season) => createSeason(match, client, isCurrent, season))
                             );
-                        else status.textContent = 'TMDB 未列出季信息';
+                        else
+                            status.textContent =
+                                seasons.length && match.seasonYear
+                                    ? '暂无 ' + match.seasonYear + ' 年首播的正季，去掉年份可查看全部季'
+                                    : 'TMDB 未列出季信息';
                     } catch (error) {
                         if (isCurrent()) {
                             status.textContent = error.message;
