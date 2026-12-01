@@ -16,7 +16,7 @@ function loadMatcher(storage = new Map(), fetchRequest = fetch, binaryRequest, e
     return vm.runInNewContext(
         '(() => {\n' +
             body +
-            '\nreturn { subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, mediaOrganizerWriter, mediaSubtitleLinks, mediaFileHistory, inspectExistingSubtitles, subtitleCoverageState, subtitleCanSupplement, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, mediaCanonicalResolver, searchImportWorks, initMovieSearch, selectMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
+            '\nreturn { subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, mediaOrganizerWriter, mediaSubtitleLinks, mediaFileHistory, inspectExistingSubtitles, subtitleCoverageState, subtitleCanSupplement, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, mediaCanonicalResolver, searchImportWorks, initMovieSearch, selectMovieRelease, importMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
         {
             window: { fetch: fetchRequest },
             AbortController,
@@ -292,6 +292,65 @@ test('movie selection filters Dolby Vision tags while allowing HDR and Dolby aud
         regular.infoHash
     );
     assert.equal(selectMovieRelease([regular], new Set([regular.infoHash])), undefined);
+});
+
+test('movie imports preserve torrent indexes when the cloud file list is reordered', async () => {
+    const filename = 'Godzilla.x.Kong.The.New.Empire.2024.2160p.REMUX.mkv';
+    const video = { fileName: filename, fileSize: Math.round(61.91 * 1024 ** 3) };
+    const image = { fileName: 'poster.png', fileSize: 2000, fileIndex: 1 };
+    const scenarios = [
+        { files: [image, video] },
+        { files: [video, image] },
+        { files: [image, { ...video, fileIndex: null }] },
+        { files: [image, { ...video, fileIndex: 0 }] },
+        { files: [{ isDir: true, fileName: 'Release', subfiles: [image, video] }] },
+        { files: [image, video], fileIdx: undefined },
+        { files: [image, { ...video, fileIndex: 7 }], fileIdx: 7 },
+        { files: [image, { ...video, fileIndex: 2 }], error: /未能唯一确认/ },
+        { files: [{ ...image, fileIndex: 0 }, video], error: /重复的文件编号/ },
+        { files: [image, { ...video, fileIndex: '' }], error: /未能唯一确认/ },
+        { files: [image, { ...video, fileIndex: -1 }], error: /未能唯一确认/ },
+        { files: [image, video, { ...video }], error: /未能唯一确认/ },
+    ];
+    for (const scenario of scenarios) {
+        const submitted = [];
+        const matcher = loadMatcher(
+            new Map(),
+            async (url, options) => {
+                const pathname = new URL(url).pathname;
+                if (pathname === '/cloudcollection/v1/resolve_res')
+                    return Response.json({ data: { btResInfo: { subfiles: scenario.files } } });
+                if (pathname === '/userres/v1/file/get_file_list')
+                    return Response.json({ data: { list: [] } });
+                assert.equal(pathname, '/cloudcollection/v1/create_task');
+                submitted.push(JSON.parse(options.body));
+                return Response.json({ data: { taskId: 'test-task' } });
+            },
+            undefined,
+            { location: { href: 'https://www.guangyapan.com/#/home/all/42-Movies' } }
+        );
+        const fileIdx = Object.hasOwn(scenario, 'fileIdx') ? scenario.fileIdx : 0;
+        const release = matcher.selectMovieRelease([
+            { infoHash: 'a'.repeat(40), fileIdx, behaviorHints: { filename }, title: '💾 61.91 GB' },
+        ]);
+        assert.equal(release.fileIndex, fileIdx ?? null);
+        const importing = matcher.importMovieRelease(
+            release,
+            { id: '42', path: 'Movies' },
+            { getToken: async () => 'test-token' }
+        );
+        if (scenario.error) {
+            await assert.rejects(importing, scenario.error);
+            assert.equal(submitted.length, 0);
+            continue;
+        }
+        const receipt = await importing;
+        assert.equal(receipt.file.name, filename);
+        assert.equal(receipt.file.size, video.fileSize);
+        assert.equal(submitted.length, 1);
+        assert.deepEqual(submitted[0].fileIndexes, [fileIdx ?? 0]);
+        assert.equal(submitted[0].newName, filename);
+    }
 });
 
 test('movie search advances manually before and after imports and logs service outcomes', async () => {
@@ -639,6 +698,7 @@ test('season search and batch import use only verified members of a nested seaso
                                     isDir: true,
                                     fileName: 'Season 1',
                                     subfiles: [
+                                        { fileName: 'poster.png', fileIndex: 1, fileSize: 2000 },
                                         {
                                             fileName: filename(1),
                                             ...(wrongIndex ? { fileIndex: 8 } : {}),
@@ -720,7 +780,7 @@ test('season search and batch import use only verified members of a nested seaso
     await batch.onclick();
     assert.equal(submitted.length, 2);
     assert.deepEqual(submitted[1].fileIndexes, [0]);
-    assert.match(logs.join('\n'), /第一个文件名唯一匹配 · 光鸭编号缺失，使用 Torrentio 编号 0/);
+    assert.match(logs.join('\n'), /光鸭省略编号 0，已按文件名核对/);
     assert.equal(submitted[1].newName, filename(1));
     assert.equal(batch.disabled, true);
     const receipts = storage.get('guangya-movie-imports-v1').map(([, entry]) => entry);

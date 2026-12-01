@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      1.0.39
+// @version      1.0.40
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
     'use strict';
-    const VERSION = '1.0.39';
+    const VERSION = '1.0.40';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const nativeFetch = page.fetch.bind(page);
     const capture = { token: '' };
@@ -4570,7 +4570,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 filename,
                 format,
                 hash: hash.toLowerCase(),
-                fileIndex: episode ? nonNegativeInteger(entry.fileIdx) : null,
+                fileIndex: nonNegativeInteger(entry.fileIdx),
                 episode,
                 bytes,
                 label: size[1] + ' ' + unit,
@@ -4608,7 +4608,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             })
         );
     }
-    function resolveMovieFile(data, { filename, episode, fileIndex: expectedIndex }, log) {
+    function resolveMovieFile(data, { filename, fileIndex: expectedIndex }, log) {
         const info = data?.btResInfo;
         const list = info?.subfiles;
         const basename = (value) => value.split(/[\\/]/).at(-1);
@@ -4617,7 +4617,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             if (
                 Number(info?.subfilesNum ?? 0) <= 1 &&
                 !info?.isDir &&
-                (!episode || expectedIndex == null || expectedIndex === 0) &&
+                (expectedIndex == null || expectedIndex === 0) &&
                 typeof info?.fileName === 'string' &&
                 key(info.fileName) === key(filename)
             )
@@ -4629,42 +4629,26 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             throw new Error('光鸭未返回种子文件清单');
         }
         if (!Array.isArray(list)) throw new Error('光鸭返回的种子文件清单格式异常');
-        const sameName = [];
+        const files = [];
         const videoExamples = [];
-        let firstFile;
-        let hasExplicitZero = false;
-        const inspectFiles = (entries, nested = false) => {
-            for (const [index2, file2] of entries.entries()) {
+        const inspectFiles = (entries) => {
+            for (const file2 of entries) {
                 if (file2?.isDir && Array.isArray(file2.subfiles) && file2.subfiles.length) {
-                    inspectFiles(file2.subfiles, true);
+                    inspectFiles(file2.subfiles);
                     continue;
                 }
-                firstFile ?? (firstFile = file2 || {});
                 if (file2?.isDir || typeof file2?.fileName !== 'string') continue;
-                const fileIndex = nonNegativeInteger(
-                    file2.fileIndex ?? (!episode && !nested ? index2 : null)
-                );
-                hasExplicitZero || (hasExplicitZero = fileIndex === 0);
+                const fileIndex = nonNegativeInteger(file2.fileIndex ?? 0);
+                files.push({ file: file2, index: fileIndex });
                 if (videoExamples.length < 5 && /\.(?:mkv|mp4)$/i.test(file2.fileName))
                     videoExamples.push(basename(file2.fileName) + '（编号 ' + (fileIndex ?? '缺失') + '）');
-                if (key(file2.fileName) === key(filename)) sameName.push({ file: file2, index: fileIndex });
             }
         };
         inspectFiles(list);
+        const sameName = files.filter(({ file: file2 }) => key(file2.fileName) === key(filename));
         const matches = sameName.filter(
             ({ index: index2 }) => expectedIndex == null || index2 === expectedIndex
         );
-        if (
-            episode &&
-            expectedIndex === 0 &&
-            !hasExplicitZero &&
-            sameName.length === 1 &&
-            sameName[0].file === firstFile &&
-            (firstFile.fileIndex == null || firstFile.fileIndex === '')
-        ) {
-            matches.push({ file: firstFile, index: 0 });
-            log('解析清单核对 · 第一个文件名唯一匹配 · 光鸭编号缺失，使用 Torrentio 编号 0');
-        }
         if (matches.length !== 1 || matches[0].index == null) {
             const indexes = sameName
                 .slice(0, 5)
@@ -4683,6 +4667,9 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         if (matches.length !== 1) throw new Error('光鸭未能唯一确认所选视频');
         const { file, index } = matches[0];
         if (index == null) throw new Error('光鸭返回的正片编号有误');
+        if (files.filter((entry) => entry.index === index).length !== 1)
+            throw new Error('光鸭返回重复的文件编号，无法确认所选视频');
+        if (file.fileIndex == null) log('解析清单核对 · 光鸭省略编号 0，已按文件名核对');
         return { index, name: basename(file.fileName), size: nonNegativeInteger(file.fileSize) };
     }
     const MOVIE_IMPORTS_KEY = 'guangya-movie-imports-v1';

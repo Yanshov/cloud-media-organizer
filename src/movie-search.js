@@ -68,7 +68,7 @@ function selectMovieRelease(streams, excludedHashes = new Set(), episode) {
             filename,
             format,
             hash: hash.toLowerCase(),
-            fileIndex: episode ? nonNegativeInteger(entry.fileIdx) : null,
+            fileIndex: nonNegativeInteger(entry.fileIdx),
             episode,
             bytes,
             label: size[1] + ' ' + unit,
@@ -109,7 +109,7 @@ function searchTorrentioMovie(imdbId, episode) {
 }
 
 /** Finds the selected video in the cloud service's resolved torrent file list. */
-function resolveMovieFile(data, { filename, episode, fileIndex: expectedIndex }, log) {
+function resolveMovieFile(data, { filename, fileIndex: expectedIndex }, log) {
     const info = data?.btResInfo;
     const list = info?.subfiles;
     const basename = (value) => value.split(/[\\/]/).at(-1);
@@ -118,7 +118,7 @@ function resolveMovieFile(data, { filename, episode, fileIndex: expectedIndex },
         if (
             Number(info?.subfilesNum ?? 0) <= 1 &&
             !info?.isDir &&
-            (!episode || expectedIndex == null || expectedIndex === 0) &&
+            (expectedIndex == null || expectedIndex === 0) &&
             typeof info?.fileName === 'string' &&
             key(info.fileName) === key(filename)
         )
@@ -126,40 +126,26 @@ function resolveMovieFile(data, { filename, episode, fileIndex: expectedIndex },
         throw new Error('光鸭未返回种子文件清单');
     }
     if (!Array.isArray(list)) throw new Error('光鸭返回的种子文件清单格式异常');
-    const sameName = [];
+    const files = [];
     const videoExamples = [];
-    let firstFile;
-    let hasExplicitZero = false;
     /** Reads nested members using the explicit file indexes assigned by Guangya. */
-    const inspectFiles = (entries, nested = false) => {
-        for (const [index, file] of entries.entries()) {
+    const inspectFiles = (entries) => {
+        for (const file of entries) {
             if (file?.isDir && Array.isArray(file.subfiles) && file.subfiles.length) {
-                inspectFiles(file.subfiles, true);
+                inspectFiles(file.subfiles);
                 continue;
             }
-            firstFile ??= file || {};
             if (file?.isDir || typeof file?.fileName !== 'string') continue;
-            const fileIndex = nonNegativeInteger(file.fileIndex ?? (!episode && !nested ? index : null));
-            hasExplicitZero ||= fileIndex === 0;
+            // Guangya's web client treats an omitted fileIndex as zero, regardless of display order.
+            const fileIndex = nonNegativeInteger(file.fileIndex ?? 0);
+            files.push({ file, index: fileIndex });
             if (videoExamples.length < 5 && /\.(?:mkv|mp4)$/i.test(file.fileName))
                 videoExamples.push(basename(file.fileName) + '（编号 ' + (fileIndex ?? '缺失') + '）');
-            if (key(file.fileName) === key(filename)) sameName.push({ file, index: fileIndex });
         }
     };
     inspectFiles(list);
+    const sameName = files.filter(({ file }) => key(file.fileName) === key(filename));
     const matches = sameName.filter(({ index }) => expectedIndex == null || index === expectedIndex);
-    // Guangya may omit index zero. Confirm it against the unique first file and Torrentio's explicit index.
-    if (
-        episode &&
-        expectedIndex === 0 &&
-        !hasExplicitZero &&
-        sameName.length === 1 &&
-        sameName[0].file === firstFile &&
-        (firstFile.fileIndex == null || firstFile.fileIndex === '')
-    ) {
-        matches.push({ file: firstFile, index: 0 });
-        log('解析清单核对 · 第一个文件名唯一匹配 · 光鸭编号缺失，使用 Torrentio 编号 0');
-    }
     if (matches.length !== 1 || matches[0].index == null) {
         const indexes = sameName
             .slice(0, 5)
@@ -177,6 +163,9 @@ function resolveMovieFile(data, { filename, episode, fileIndex: expectedIndex },
     if (matches.length !== 1) throw new Error('光鸭未能唯一确认所选视频');
     const { file, index } = matches[0];
     if (index == null) throw new Error('光鸭返回的正片编号有误');
+    if (files.filter((entry) => entry.index === index).length !== 1)
+        throw new Error('光鸭返回重复的文件编号，无法确认所选视频');
+    if (file.fileIndex == null) log('解析清单核对 · 光鸭省略编号 0，已按文件名核对');
     return { index, name: basename(file.fileName), size: nonNegativeInteger(file.fileSize) };
 }
 
