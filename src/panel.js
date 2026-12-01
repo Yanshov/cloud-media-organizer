@@ -196,8 +196,9 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .movie-episode-results:not(:empty){margin-top:8px}
 .movie-episode-results>.movie-release{border-top:1px solid var(--border);padding-top:8px;min-width:0}
 .movie-release h5{margin:0;font-size:14px}
-.movie-card label{display:flex;align-items:center;gap:4px;margin:0;font-size:14px}
-.movie-card input{width:4.2em;margin:0;padding:4px 6px}.movie-card button{padding:5px 9px;font-size:14px}
+.movie-season{min-width:0;border-top:1px solid var(--border);padding-top:8px}
+.movie-season h5{margin:0;font-size:14px}.movie-season-meta{color:var(--muted);font-size:13px}
+.movie-card button{padding:5px 9px;font-size:14px}
 .movie-card-import{background:var(--button);color:var(--button-text)}
 .movie-card-import:hover:not(:disabled){background:var(--button-hover)}
 #settingsWorkspace{display:flex;align-items:center;gap:6px;padding:5px 10px;font-size:15px;white-space:nowrap}
@@ -396,7 +397,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
     .workspace-movie-search #movieSearchQuery{width:auto;flex:1;min-height:42px;padding:6px 8px;font-size:16px}
     .workspace-movie-search button{min-height:42px;padding:6px 9px}
     #movieSearchResults{grid-template-columns:minmax(0,1fr);max-height:42cqh}
-    .movie-card button,.movie-card input{min-height:42px}
+    .movie-card button{min-height:42px}
     .workspace-window-actions #settingsWorkspace,.workspace-window-actions #pinWorkspace,.workspace-window-actions #closeWorkspace{font-size:0}
     .tool-surface{padding:10px var(--surface-pad) 0}
     .tool-commandbar{gap:6px;margin-bottom:8px;padding-bottom:8px}
@@ -470,14 +471,18 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 <div id="movieSearchResults" tabindex="0" aria-label="作品列表"></div>
                 <template id="movieSearchCard"><article class="movie-card">
                     <div class="movie-card-heading"><h4></h4><span class="movie-card-meta"></span></div>
-                    <form class="movie-card-episode" aria-label="查找剧集资源" hidden>
-                        <label>季<input name="season" type="number" min="0" step="1" value="1" required></label>
+                    <p class="movie-card-status" role="status"></p>
+                    <div class="movie-episode-results"></div>
+                </article></template>
+                <template id="movieSearchSeason"><section class="movie-season">
+                    <form class="movie-card-episode" aria-label="查找本季资源">
+                        <h5></h5><span class="movie-season-meta"></span>
                         <button type="submit">查找整季</button>
                         <button type="button" class="movie-import-season" disabled>一键入库</button>
                     </form>
                     <p class="movie-card-status" role="status"></p>
                     <div class="movie-episode-results"></div>
-                </article></template>
+                </section></template>
                 <template id="movieSearchRelease"><div class="movie-release">
                     <h5 hidden></h5>
                     <p class="movie-card-resource"></p><p class="movie-card-filename"></p>

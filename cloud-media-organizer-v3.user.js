@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      1.0.40
+// @version      1.0.41
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
     'use strict';
-    const VERSION = '1.0.40';
+    const VERSION = '1.0.41';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const nativeFetch = page.fetch.bind(page);
     const capture = { token: '' };
@@ -752,8 +752,9 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .movie-episode-results:not(:empty){margin-top:8px}
 .movie-episode-results>.movie-release{border-top:1px solid var(--border);padding-top:8px;min-width:0}
 .movie-release h5{margin:0;font-size:14px}
-.movie-card label{display:flex;align-items:center;gap:4px;margin:0;font-size:14px}
-.movie-card input{width:4.2em;margin:0;padding:4px 6px}.movie-card button{padding:5px 9px;font-size:14px}
+.movie-season{min-width:0;border-top:1px solid var(--border);padding-top:8px}
+.movie-season h5{margin:0;font-size:14px}.movie-season-meta{color:var(--muted);font-size:13px}
+.movie-card button{padding:5px 9px;font-size:14px}
 .movie-card-import{background:var(--button);color:var(--button-text)}
 .movie-card-import:hover:not(:disabled){background:var(--button-hover)}
 #settingsWorkspace{display:flex;align-items:center;gap:6px;padding:5px 10px;font-size:15px;white-space:nowrap}
@@ -952,7 +953,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
     .workspace-movie-search #movieSearchQuery{width:auto;flex:1;min-height:42px;padding:6px 8px;font-size:16px}
     .workspace-movie-search button{min-height:42px;padding:6px 9px}
     #movieSearchResults{grid-template-columns:minmax(0,1fr);max-height:42cqh}
-    .movie-card button,.movie-card input{min-height:42px}
+    .movie-card button{min-height:42px}
     .workspace-window-actions #settingsWorkspace,.workspace-window-actions #pinWorkspace,.workspace-window-actions #closeWorkspace{font-size:0}
     .tool-surface{padding:10px var(--surface-pad) 0}
     .tool-commandbar{gap:6px;margin-bottom:8px;padding-bottom:8px}
@@ -1026,14 +1027,18 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 <div id="movieSearchResults" tabindex="0" aria-label="作品列表"></div>
                 <template id="movieSearchCard"><article class="movie-card">
                     <div class="movie-card-heading"><h4></h4><span class="movie-card-meta"></span></div>
-                    <form class="movie-card-episode" aria-label="查找剧集资源" hidden>
-                        <label>季<input name="season" type="number" min="0" step="1" value="1" required></label>
+                    <p class="movie-card-status" role="status"></p>
+                    <div class="movie-episode-results"></div>
+                </article></template>
+                <template id="movieSearchSeason"><section class="movie-season">
+                    <form class="movie-card-episode" aria-label="查找本季资源">
+                        <h5></h5><span class="movie-season-meta"></span>
                         <button type="submit">查找整季</button>
                         <button type="button" class="movie-import-season" disabled>一键入库</button>
                     </form>
                     <p class="movie-card-status" role="status"></p>
                     <div class="movie-episode-results"></div>
-                </article></template>
+                </section></template>
                 <template id="movieSearchRelease"><div class="movie-release">
                     <h5 hidden></h5>
                     <p class="movie-card-resource"></p><p class="movie-card-filename"></p>
@@ -4853,6 +4858,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             imdbId: detail.imdb_id,
         };
         if (type !== 'tv') return work;
+        if (season == null) return { ...work, seasons: detail.seasons || [] };
         if (!detail.seasons?.some((item) => item.season_number === season))
             throw new Error('TMDB 未找到第 ' + season + ' 季');
         const seriesPath = '/tv/' + id;
@@ -4878,6 +4884,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         const summary = section.querySelector('#movieSearchSummary');
         const results = section.querySelector('#movieSearchResults');
         const template = section.querySelector('#movieSearchCard');
+        const seasonTemplate = section.querySelector('#movieSearchSeason');
         const releaseTemplate = section.querySelector('#movieSearchRelease');
         const submitted = /* @__PURE__ */ new Map();
         const submitting = /* @__PURE__ */ new Set();
@@ -5072,55 +5079,31 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             if (!folder || !token) throw new Error('请先打开光鸭的目标文件夹');
             return { folder, token, session: createGuangyaSession(token, folder.id) };
         };
-        const createCard = (match, client, revision) => {
-            const card = template.content.firstElementChild.cloneNode(true);
+        const createSeason = (match, client, isCurrent, seasonInfo) => {
+            const card = seasonTemplate.content.firstElementChild.cloneNode(true);
             const episodeForm = card.querySelector('form');
             const entries = card.querySelector('.movie-episode-results');
             const status = card.querySelector('.movie-card-status');
-            const tv = match.type === 'tv';
-            const isCurrent = () => revision === queryRevision;
-            card.querySelector('h4').textContent = match.title;
-            card.querySelector('.movie-card-meta').textContent = [tv ? '剧集' : '电影', match.year]
+            const season = seasonInfo.season_number;
+            card.querySelector('h5').textContent = season === 0 ? '特别篇' : '第 ' + season + ' 季';
+            card.querySelector('.movie-season-meta').textContent = [
+                seasonInfo.episode_count != null ? seasonInfo.episode_count + ' 集' : '',
+                seasonInfo.air_date?.slice(0, 4),
+            ]
                 .filter(Boolean)
                 .join(' · ');
-            episodeForm.hidden = !tv;
-            if (!tv) {
-                const release = createReleaseRow(
-                    match,
-                    (check) => loadImportWork(client, match, null, check),
-                    isCurrent
-                );
-                entries.append(release.row);
-                return { card, searchRelease: release.searchRelease };
-            }
-            const seasonInput = episodeForm.querySelector('[name=season]');
             const searchButton = episodeForm.querySelector('button');
             const batchButton = episodeForm.querySelector('.movie-import-season');
             let seasonRows = [],
-                shownSeason = null,
-                busy = false,
-                progress = '';
+                loaded = false,
+                busy = false;
             const updateControls = () => {
-                seasonInput.disabled = searchButton.disabled = busy;
-                batchButton.disabled =
-                    busy ||
-                    shownSeason !== nonNegativeInteger(seasonInput.value) ||
-                    !seasonRows.some((row) => row.canBatchImport());
-            };
-            seasonInput.oninput = () => {
-                const changed = shownSeason !== nonNegativeInteger(seasonInput.value);
-                entries.hidden = changed;
-                status.textContent = changed ? '' : progress;
-                updateControls();
+                searchButton.disabled = busy;
+                batchButton.disabled = busy || !seasonRows.some((row) => row.canBatchImport());
             };
             episodeForm.onsubmit = async (event) => {
                 event.preventDefault();
                 if (busy || !isCurrent()) return;
-                const season = nonNegativeInteger(seasonInput.value);
-                if (season == null) {
-                    status.textContent = '请输入有效的季号';
-                    return;
-                }
                 busy = true;
                 updateControls();
                 status.textContent = '正在查找第 ' + season + ' 季…';
@@ -5128,7 +5111,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                     const work = await loadImportWork(client, match, season, () => {
                         if (!isCurrent()) throw new Error('搜索已更新');
                     });
-                    if (shownSeason !== season) {
+                    if (!loaded) {
                         seasonRows = work.episodes.map((number) => {
                             const episode = { tv: true, season, episode: number, seasons: work.seasons };
                             return createReleaseRow(
@@ -5139,16 +5122,15 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                                 updateControls
                             );
                         });
-                        shownSeason = season;
+                        loaded = true;
                         entries.replaceChildren(...seasonRows.map(({ row }) => row));
                     }
-                    entries.hidden = false;
                     await forEachConcurrent(
                         seasonRows.filter((row) => !row.hasCandidate()),
                         3,
                         (row) => row.searchRelease()
                     );
-                    progress = seasonRows.length
+                    const progress = seasonRows.length
                         ? '找到资源 ' +
                           seasonRows.filter((row) => row.hasCandidate()).length +
                           '/' +
@@ -5186,7 +5168,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 } catch (error) {
                     failure = error.message;
                 } finally {
-                    progress = [
+                    const progress = [
                         '已提交 ' + counts.submitted + ' 集',
                         counts.failed && '失败 ' + counts.failed + ' 集',
                         counts.uncertain && '待核对 ' + counts.uncertain + ' 集',
@@ -5196,12 +5178,63 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                         .filter(Boolean)
                         .join(' · ');
                     status.textContent = [progress, failure].filter(Boolean).join(' · ');
-                    log(match.title + ' · 第 ' + shownSeason + ' 季 · ' + status.textContent);
+                    log(match.title + ' · 第 ' + season + ' 季 · ' + status.textContent);
                     busy = entries.inert = false;
                     updateControls();
                 }
             };
-            return { card };
+            return card;
+        };
+        const createCard = (match, client, revision) => {
+            const card = template.content.firstElementChild.cloneNode(true);
+            const entries = card.querySelector('.movie-episode-results');
+            const status = card.querySelector('.movie-card-status');
+            const tv = match.type === 'tv';
+            const isCurrent = () => revision === queryRevision;
+            card.querySelector('h4').textContent = match.title;
+            card.querySelector('.movie-card-meta').textContent = [tv ? '剧集' : '电影', match.year]
+                .filter(Boolean)
+                .join(' · ');
+            if (!tv) {
+                const release = createReleaseRow(
+                    match,
+                    (check) => loadImportWork(client, match, null, check),
+                    isCurrent
+                );
+                entries.append(release.row);
+                return { card, searchRelease: release.searchRelease };
+            }
+            status.textContent = '正在读取季列表…';
+            return {
+                card,
+                async searchRelease() {
+                    try {
+                        const work = await loadImportWork(client, match, null, () => {
+                            if (!isCurrent()) throw new Error('搜索已更新');
+                        });
+                        const seasons = [
+                            ...new Map(
+                                work.seasons
+                                    .filter(
+                                        (item) =>
+                                            Number.isSafeInteger(item.season_number) &&
+                                            item.season_number >= 0
+                                    )
+                                    .map((item) => [item.season_number, item])
+                            ).values(),
+                        ].sort((left, right) => left.season_number - right.season_number);
+                        entries.replaceChildren(
+                            ...seasons.map((season) => createSeason(match, client, isCurrent, season))
+                        );
+                        status.textContent = seasons.length ? '' : 'TMDB 未列出季信息';
+                    } catch (error) {
+                        if (isCurrent()) {
+                            status.textContent = error.message;
+                            log('读取季列表失败 · ' + match.title + ' · ' + error.message);
+                        }
+                    }
+                },
+            };
         };
         const clear = () => {
             results.replaceChildren();

@@ -596,7 +596,9 @@ function setupImportForm(matcher, logs) {
             querySelector(selector) {
                 return {
                     h4: this.heading,
+                    h5: this.heading,
                     '.movie-card-meta': this.meta,
+                    '.movie-season-meta': this.meta,
                     form: this.episodeForm,
                     '.movie-card-status': this.summary,
                     '.movie-episode-results': this.entries,
@@ -647,6 +649,7 @@ function setupImportForm(matcher, logs) {
         '#movieSearchSummary': summary,
         '#movieSearchResults': results,
         '#movieSearchCard': { content: { firstElementChild: { cloneNode: cloneCard } } },
+        '#movieSearchSeason': { content: { firstElementChild: { cloneNode: cloneCard } } },
         '#movieSearchRelease': { content: { firstElementChild: { cloneNode: cloneRelease } } },
     };
     const section = { querySelector: (selector) => elements[selector] };
@@ -753,9 +756,9 @@ test('season search and batch import use only verified members of a nested seaso
     await form.onsubmit({ preventDefault() {} });
     assert.equal(results.cards.length, 2);
     const [movie, series] = results.cards;
-    assert.equal(movie.episodeForm.hidden, true);
-    const { episodeForm, entries, batch, season, summary } = series;
-    assert.equal(episodeForm.hidden, false);
+    assert.equal(movie.entries.rows.length, 1);
+    assert.equal(series.entries.rows.length, 1);
+    const { episodeForm, entries, batch, summary } = series.entries.rows[0];
     assert.equal(batch.disabled, true);
     assert.ok(catalog.every((path) => !path.startsWith('/stream/series/')));
     const search = () => episodeForm.onsubmit({ preventDefault() {} });
@@ -787,12 +790,116 @@ test('season search and batch import use only verified members of a nested seaso
     assert.equal(receipts[1].match, 'tv:11');
     assert.equal(receipts[1].season, 1);
     assert.equal(receipts[1].episode, 1);
-    season.value = '3';
-    season.oninput();
-    await search();
-    assert.match(summary.textContent, /未找到第 3 季/);
     assert.equal(catalog.filter((path) => path.startsWith('/stream/series/')).length, 2);
     assert.equal(batch.disabled, true);
+});
+
+test('all seasons display together and preserve independent resources and import progress', async () => {
+    const catalog = [];
+    const requests = [];
+    const submissions = [];
+    let failSecondSeason = true;
+    const filename = (season, suffix = '') => 'Example.S0' + season + 'E01' + suffix + '.mkv';
+    const matcher = loadMatcher(
+        new Map(),
+        async (url, options) => {
+            const path = new URL(url).pathname;
+            requests.push(path);
+            if (path === '/3/search/multi')
+                return Response.json({ results: [{ id: 11, name: 'Example', media_type: 'tv' }] });
+            if (path === '/3/tv/11')
+                return Response.json({
+                    id: 11,
+                    name: 'Example',
+                    seasons: [
+                        { season_number: 2, episode_count: 1, air_date: '2022-01-01' },
+                        { season_number: 0, episode_count: 1 },
+                        { season_number: 1, episode_count: 1 },
+                        { season_number: 2, episode_count: 1, air_date: '2022-01-01' },
+                        { season_number: -1 },
+                    ],
+                });
+            if (path === '/3/tv/11/external_ids') return Response.json({ imdb_id: 'tt1234567' });
+            if (/\/season\/[012]$/.test(path)) {
+                if (path.endsWith('/2') && failSecondSeason) throw new Error('季资料暂不可用');
+                return Response.json({ episodes: [{ episode_number: 1 }] });
+            }
+            if (path === '/v1/user/me') return Response.json({ sub: 'test-account' });
+            if (path === '/userres/v1/file/get_file_list') return Response.json({ data: { list: [] } });
+            if (path === '/cloudcollection/v1/resolve_res')
+                return Response.json({
+                    data: { btResInfo: { subfiles: [{ fileName: filename(1), fileSize: 1000 }] } },
+                });
+            assert.equal(path, '/cloudcollection/v1/create_task');
+            submissions.push(JSON.parse(options.body));
+            return Response.json({ data: { taskId: 'task-1' } });
+        },
+        ({ url, onload }) => {
+            catalog.push(new URL(url).pathname);
+            const season = Number(url.match(/:(\d+):1\.json$/)[1]);
+            onload({
+                status: 200,
+                response: {
+                    streams: [
+                        {
+                            infoHash: 'a'.repeat(40),
+                            fileIdx: 0,
+                            behaviorHints: { filename: filename(season) },
+                            title: '💾 2 GB',
+                        },
+                        {
+                            infoHash: 'b'.repeat(40),
+                            fileIdx: 0,
+                            behaviorHints: { filename: filename(season, '.Other') },
+                            title: '💾 1 GB',
+                        },
+                    ],
+                },
+            });
+        },
+        { location: { href: 'https://www.guangyapan.com/#/home/all/42-TV' } }
+    );
+    matcher.capture.token = 'test-token';
+    const logs = [];
+    const { results, form } = setupImportForm(matcher, logs);
+    await form.onsubmit({ preventDefault() {} });
+    const [specials, first, second] = results.cards[0].entries.rows;
+    assert.equal(results.cards[0].entries.rows.length, 3);
+    assert.equal(specials.heading.textContent, '特别篇');
+    assert.equal(first.heading.textContent, '第 1 季');
+    assert.equal(second.heading.textContent, '第 2 季');
+    assert.equal(second.meta.textContent, '1 集 · 2022');
+    assert.equal(catalog.length, 0);
+    assert.ok(!requests.some((path) => path.includes('/season/') || path.endsWith('/external_ids')));
+    const search = (season) => season.episodeForm.onsubmit({ preventDefault() {} });
+    await Promise.all([search(first), search(second)]);
+    assert.match(first.summary.textContent, /1\/1/);
+    assert.equal(second.summary.textContent, '季资料暂不可用');
+    failSecondSeason = false;
+    await search(second);
+    assert.match(second.summary.textContent, /1\/1/);
+    assert.equal(first.filename.textContent, filename(1));
+    assert.equal(second.filename.textContent, filename(2));
+    await first.batch.onclick();
+    assert.equal(submissions.length, 1);
+    assert.equal(submissions[0].newName, filename(1));
+    assert.equal(first.batch.disabled, true);
+    assert.equal(second.batch.disabled, false);
+    await second.next.onclick();
+    assert.equal(second.filename.textContent, filename(2, '.Other'));
+    second.previous.onclick();
+    assert.equal(second.filename.textContent, filename(2));
+    assert.match(first.status.textContent, /已提交/);
+    const firstRow = first.entries.rows[0];
+    const reads = catalog.length;
+    await search(first);
+    assert.equal(first.entries.rows[0], firstRow);
+    assert.equal(catalog.length, reads);
+    assert.equal(first.batch.disabled, true);
+    await search(specials);
+    assert.equal(specials.filename.textContent, filename(0));
+    assert.equal(requests.filter((path) => path === '/3/tv/11').length, 1);
+    assert.equal(requests.filter((path) => path.endsWith('/external_ids')).length, 1);
 });
 
 test('movie import receipts only resolve verified files from completed tasks in the current account', async () => {
