@@ -1,4 +1,4 @@
-/** Returns the closest title matches after applying an optional release year. */
+/** Returns the closest title matches and numbered sequels for a base film title. */
 async function searchImportWorks(client, input) {
     const query = input.normalize('NFKC').trim();
     const suffix = query.match(
@@ -13,6 +13,7 @@ async function searchImportWorks(client, input) {
     if (!queryKey) return [];
     const literalKey = wantedYear && suffix[4] && !query.endsWith('年') ? titleKey(query) : '';
     const best = [];
+    const sequels = [];
     const literal = [];
     let bestRank = 3;
     for (const item of await client.search(searchTitle)) {
@@ -33,13 +34,26 @@ async function searchImportWorks(client, input) {
               : names.some((name) => name.includes(queryKey))
                 ? 2
                 : 3;
+        if (
+            !wantedYear &&
+            rank === 1 &&
+            type === 'movie' &&
+            !/\d$/.test(queryKey) &&
+            names.some(
+                (name) =>
+                    name.startsWith(queryKey) &&
+                    /^(?:[2-9]|[1-9]\d)(?!\d|d(?:$|[^a-z]))/.test(name.slice(queryKey.length))
+            )
+        )
+            sequels.push(match);
         if (rank === 3 || rank > bestRank) continue;
         if (rank < bestRank) best.length = 0;
         bestRank = rank;
         best.push(match);
     }
     // A bare four-digit suffix may be part of the exact work title.
-    return bestRank > 0 && literal.length ? literal : best;
+    if (bestRank > 0 && literal.length) return literal;
+    return bestRank === 0 && best.some((match) => match.type === 'movie') ? [...best, ...sequels] : best;
 }
 
 /** Selects the largest eligible MKV, or the largest eligible MP4 as a fallback. */

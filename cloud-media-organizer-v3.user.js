@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      1.0.45
+// @version      1.0.46
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
     'use strict';
-    const VERSION = '1.0.45';
+    const VERSION = '1.0.46';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const nativeFetch = page.fetch.bind(page);
     const capture = { token: '' };
@@ -4482,6 +4482,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         if (!queryKey) return [];
         const literalKey = wantedYear && suffix[4] && !query.endsWith('年') ? titleKey(query) : '';
         const best = [];
+        const sequels = [];
         const literal = [];
         let bestRank = 3;
         for (const item of await client.search(searchTitle)) {
@@ -4502,12 +4503,25 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                   : names.some((name) => name.includes(queryKey))
                     ? 2
                     : 3;
+            if (
+                !wantedYear &&
+                rank === 1 &&
+                type === 'movie' &&
+                !/\d$/.test(queryKey) &&
+                names.some(
+                    (name) =>
+                        name.startsWith(queryKey) &&
+                        /^(?:[2-9]|[1-9]\d)(?!\d|d(?:$|[^a-z]))/.test(name.slice(queryKey.length))
+                )
+            )
+                sequels.push(match);
             if (rank === 3 || rank > bestRank) continue;
             if (rank < bestRank) best.length = 0;
             bestRank = rank;
             best.push(match);
         }
-        return bestRank > 0 && literal.length ? literal : best;
+        if (bestRank > 0 && literal.length) return literal;
+        return bestRank === 0 && best.some((match) => match.type === 'movie') ? [...best, ...sequels] : best;
     }
     function selectMovieRelease(streams, excludedHashes = /* @__PURE__ */ new Set(), episode) {
         let best;

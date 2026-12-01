@@ -47,7 +47,7 @@ test('import search keeps the closest titles after filtering by year', async () 
     const exact = { ...movie, id: 4, title: '复仇者联盟' };
     const client = { search: async () => [movie, series, exact, { id: 9, media_type: 'person' }] };
     const list = async (query) => Array.from(await searchImportWorks(client, query), (item) => item.id);
-    assert.deepEqual(await list('复仇者联盟'), [series.id, exact.id]);
+    assert.deepEqual(await list('复仇者联盟'), [series.id, exact.id, movie.id]);
     for (const suffix of [' ２０１８', '（2018）', '【2018】', '[2018]', '.2018', '2018年', '2018']) {
         assert.deepEqual(await list('复仇者联盟' + suffix), [exact.id]);
     }
@@ -62,7 +62,7 @@ test('import search keeps the closest titles after filtering by year', async () 
             await searchImportWorks({ search: async () => [unrelated, suffix, movie, alias] }, '复仇者联盟'),
             (item) => item.id
         ),
-        [alias.id]
+        [alias.id, movie.id]
     );
     assert.deepEqual(
         Array.from(
@@ -92,6 +92,27 @@ test('import search keeps the closest titles after filtering by year', async () 
         )[0].id,
         blade.id
     );
+});
+
+test('a base film title includes numbered sequels without broadening full-title and year searches', async () => {
+    const { searchImportWorks } = loadMatcher();
+    const movie = (id, title, year) => ({ id, title, media_type: 'movie', release_date: year + '-01-01' });
+    const first = movie(1, '博物馆奇妙夜', '2006');
+    const second = movie(2, '博物馆奇妙夜2', '2009');
+    const third = movie(3, '博物馆奇妙夜3：墓葬秘密', '2014');
+    const extras = [
+        movie(4, '博物馆奇妙夜幕后花絮', '2006'),
+        movie(5, '重温博物馆奇妙夜', '2014'),
+        movie(6, '博物馆奇妙夜2014', '2014'),
+        movie(7, '博物馆奇妙夜3D', '2014'),
+    ];
+    const client = { search: async () => [second, ...extras, first, third] };
+    const list = async (query) => Array.from(await searchImportWorks(client, query), (result) => result.id);
+    assert.deepEqual(await list('博物馆奇妙夜'), [1, 2, 3]);
+    assert.deepEqual(await list('博物馆奇妙夜（2006）'), [1]);
+    assert.deepEqual(await list('博物馆奇妙夜（2009）'), [2]);
+    assert.deepEqual(await list('博物馆奇妙夜2'), [2]);
+    assert.deepEqual(await list('博物馆奇妙夜3：墓葬秘密'), [3]);
 });
 
 test('the userscript runs on mobile and provides a touch-sized single-column workspace', () => {
