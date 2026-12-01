@@ -115,16 +115,32 @@ test('a base film title includes numbered sequels without broadening full-title 
     assert.deepEqual(await list('博物馆奇妙夜3：墓葬秘密'), [3]);
 });
 
-test('the userscript runs on mobile and provides a touch-sized single-column workspace', () => {
-    const core = fs.readFileSync(path.join(source, 'core.js'), 'utf8');
-    const panel = fs.readFileSync(path.join(source, 'panel.js'), 'utf8');
-    assert.doesNotMatch(core, /navigator\.userAgentData\?\.mobile[\s\S]{0,220}?\breturn\s*;/);
-    assert.match(panel, /const compactScreen = \(\) =>/);
-    assert.match(panel, /dialog\.style\.width = Math\.max\(1, width - margin \* 2\)/);
-    assert.match(panel, /@container\(max-width:820px\)/);
-    assert.match(panel, /#toggle\{width:56px;height:56px/);
-    assert.match(panel, /#movieSearchResults\{grid-template-columns:minmax\(0,1fr\);max-height:42cqh\}/);
-    assert.match(panel, /:is\(#subtitleRows,#mediaRows\)\{grid-template-columns:minmax\(0,1fr\)/);
+test('the userscript initializes on desktop Guangya and skips recognized mobile browsers', () => {
+    const bootstrap = new vm.Script(fs.readFileSync(path.join(source, 'bootstrap.js'), 'utf8'));
+    const start = (navigator, hostname = 'www.guangyapan.com') => {
+        const calls = [];
+        bootstrap.runInNewContext({
+            page: { navigator, innerWidth: 640 },
+            location: { hostname },
+            installHooks: () => calls.push('hooks'),
+            ready: (initialize) => initialize(),
+            initMergedMedia: () => calls.push('workspace'),
+        });
+        return calls;
+    };
+    assert.deepEqual(start({ userAgentData: { mobile: false }, platform: 'Win32', maxTouchPoints: 10 }), [
+        'hooks',
+        'workspace',
+    ]);
+    assert.deepEqual(start({ platform: 'MacIntel', maxTouchPoints: 0 }, 'guangyapan.com'), [
+        'hooks',
+        'workspace',
+    ]);
+    assert.deepEqual(start({}, 'example.com'), []);
+    assert.deepEqual(start({ userAgentData: { mobile: true } }), []);
+    assert.deepEqual(start({ userAgent: 'Mozilla/5.0 (Linux; Android 14)' }), []);
+    assert.deepEqual(start({ userAgent: 'Mozilla/5.0 (iPhone)' }), []);
+    assert.deepEqual(start({ platform: 'MacIntel', maxTouchPoints: 5 }), []);
 });
 
 test('AI identification sends compact deduplicated file context with the required identity rules', async () => {

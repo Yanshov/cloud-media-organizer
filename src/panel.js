@@ -173,7 +173,7 @@ label:has(>input[type=checkbox]){display:flex;align-items:flex-start;gap:8px}inp
 summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-bottom:12px}
 .workspace-overlay{position:fixed;inset:0;pointer-events:none}.box{position:fixed;display:flex;flex-direction:column;pointer-events:auto;width:1280px;height:800px;overflow:hidden;border:1px solid var(--border);border-radius:12px;background:var(--panel);box-shadow:0 24px 80px #0004;container-type:size;outline:none}
 .workspace-header,.workspace-body{--surface-pad:clamp(16px,2cqw,32px)}
-.workspace-header{display:flex;align-items:center;justify-content:space-between;gap:12px;height:52px;flex-shrink:0;padding:0 var(--surface-pad);cursor:grab;touch-action:none;user-select:none;background:var(--surface);border-bottom:1px solid var(--border)}
+.workspace-header{display:flex;align-items:center;justify-content:space-between;gap:12px;height:52px;flex-shrink:0;padding:0 var(--surface-pad);cursor:grab;user-select:none;background:var(--surface);border-bottom:1px solid var(--border)}
 .workspace-header h2{margin:0;font-size:20px;font-weight:650;white-space:nowrap}
 .workspace-header.dragging{cursor:grabbing}.workspace-header.pinned{cursor:default}.workspace-window-actions{display:flex;align-items:center;gap:8px}
 .workspace-movie-search{display:flex;align-items:center;gap:6px;flex:1;min-width:0;font-size:14px;cursor:default}
@@ -373,56 +373,6 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
     #settingsModels .sync-item>section{overflow:visible}
     .tool-list-heading{flex-wrap:wrap;gap:5px}#subtitleFilters{margin-left:auto}
 }
-@media(max-width:900px) and (pointer:coarse){
-    :host{right:8px!important;bottom:calc(8px + env(safe-area-inset-bottom))!important}
-    #toggle{width:56px;height:56px;border-radius:16px;touch-action:manipulation}
-    button{min-height:42px;touch-action:manipulation}
-    .box{border-radius:12px}
-    .workspace-header{padding-top:max(8px,env(safe-area-inset-top))}
-    .tool-statusbar{padding-bottom:max(8px,env(safe-area-inset-bottom))}
-}
-@container(max-width:820px){
-    .workspace-header:has(.workspace-movie-search:not([hidden])){
-        height:auto;min-height:0;flex-wrap:wrap;justify-content:space-between;gap:6px;padding:8px 10px
-    }
-    .workspace-header h2{font-size:17px}
-    .workspace-window-actions{gap:3px}
-    .workspace-window-actions button{display:grid;place-items:center;width:38px;height:40px;padding:5px;font-size:0}
-    .workspace-window-actions svg{width:20px;height:20px}
-    .workspace-movie-search{order:1;flex:1 0 100%}
-    .workspace-movie-search #movieSearchQuery{width:auto;flex:1;min-height:42px;padding:6px 8px;font-size:16px}
-    .workspace-movie-search button{min-height:42px;padding:6px 9px}
-    #movieSearchResults{grid-template-columns:minmax(0,1fr);max-height:42cqh}
-    .movie-card button{min-height:42px}
-    .workspace-window-actions #settingsWorkspace,.workspace-window-actions #pinWorkspace,.workspace-window-actions #closeWorkspace{font-size:0}
-    .tool-surface{padding:10px var(--surface-pad) 0}
-    .tool-commandbar{gap:6px;margin-bottom:8px;padding-bottom:8px}
-    .tool-commandbar button{min-height:42px;padding:6px 8px;font-size:14px}
-    .tool-statusbar{gap:6px;padding-block:6px}
-    .tool-status-text{min-width:0;flex-basis:100%}
-    :is(#subtitleRows,#mediaRows){grid-template-columns:minmax(0,1fr);gap:8px}
-    #subtitleSummary{grid-template-columns:minmax(0,1fr);gap:6px;padding:8px}
-    .tool-list-heading{align-items:flex-start;gap:6px}
-    .tool-list-heading select{max-width:min(48vw,210px);font-size:14px}
-    #subtitleFilters{gap:5px}
-    #subtitleFilters select{max-width:145px;padding:6px;font-size:14px}
-    #settingsWorkspace .settings-main{padding:10px}
-    #settingsWorkspace .settings-heading{align-items:flex-start;gap:8px}
-    #settingsWorkspace .settings-title{flex:1 1 100%}
-    #settingsWorkspace .settings-appearance{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%;gap:8px}
-    #settingsWorkspace .settings-appearance label{min-width:0;margin:0}
-    #settingsWorkspace .settings-appearance select{width:100%;min-width:0}
-    #settingsWorkspace #backToTools{width:100%;min-height:44px}
-    #settingsBasics .sync-item{padding:10px}
-    #settingsModels .sync-item{padding:10px}
-    #settingsModels .sync-item>section{overflow:visible}
-    #settingsModels .sync-item:has(#mediaAISettings)>section{display:flex}
-    #subtitleAccountSettings>div{grid-template-columns:minmax(0,1fr)}
-    #subtitleLog{height:34dvh}
-}
-@media(max-width:700px) and (orientation:landscape){
-    #toggle{width:48px;height:48px}
-}
 @container(max-height:660px){
     #workspaceSettings .settings-appearance{padding:0;gap:6px}
     #settingsModels .sync-item h3{margin-bottom:6px;font-size:18px}
@@ -546,28 +496,9 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         const header = root.querySelector('.workspace-header'),
             movieSearch = root.querySelector('#movieSearch'),
             pin = root.querySelector('#pinWorkspace');
-        const compactScreen = () =>
-            page.matchMedia?.('(max-width: 700px)').matches ||
-            page.navigator?.userAgentData?.mobile ||
-            /Android|iPhone|iPad|iPod|Mobile/i.test(page.navigator?.userAgent || '') ||
-            (page.navigator?.platform === 'MacIntel' && page.navigator.maxTouchPoints > 1);
         const place = (point) => {
             const width = page.innerWidth,
                 height = page.innerHeight;
-            if (compactScreen()) {
-                const margin = 8;
-                const left = Math.min(margin, Math.max(0, width - 1));
-                const top = Math.min(margin, Math.max(0, height - 1));
-                dialog.style.transform = 'none';
-                dialog.style.transformOrigin = 'top left';
-                dialog.style.maxWidth = dialog.style.maxHeight = 'none';
-                dialog.style.width = Math.max(1, width - margin * 2) + 'px';
-                dialog.style.height = Math.max(1, height - margin * 2) + 'px';
-                dialog.style.left = left + 'px';
-                dialog.style.top = top + 'px';
-                sizeSelect.title = '手机端自动使用当前屏幕可用尺寸';
-                return { left, top };
-            }
             // Size presets describe screenshot/device pixels, including OS scaling and browser zoom.
             const ratio =
                 Number.isFinite(page.devicePixelRatio) && page.devicePixelRatio > 0
