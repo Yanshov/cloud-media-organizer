@@ -35,7 +35,7 @@ function loadMatcher(storage = new Map(), fetchRequest = fetch, binaryRequest, e
     );
 }
 
-test('import title search lists ambiguous movies and series and supports a year filter', async () => {
+test('import search keeps the closest titles after filtering by year', async () => {
     const { searchImportWorks } = loadMatcher();
     const movie = {
         id: 299536,
@@ -47,8 +47,11 @@ test('import title search lists ambiguous movies and series and supports a year 
     const exact = { ...movie, id: 4, title: '复仇者联盟' };
     const client = { search: async () => [movie, series, exact, { id: 9, media_type: 'person' }] };
     const list = async (query) => Array.from(await searchImportWorks(client, query), (item) => item.id);
-    assert.deepEqual(await list('复仇者联盟'), [series.id, exact.id, movie.id]);
-    assert.deepEqual(await list('复仇者联盟 ２０１８'), [exact.id, movie.id]);
+    assert.deepEqual(await list('复仇者联盟'), [series.id, exact.id]);
+    for (const suffix of [' ２０１８', '（2018）', '【2018】', '[2018]', '.2018', '2018年', '2018']) {
+        assert.deepEqual(await list('复仇者联盟' + suffix), [exact.id]);
+    }
+    assert.deepEqual(await list('复仇者联盟3：无限战争'), [movie.id]);
     assert.deepEqual(await list('复仇者联盟 (2010)'), [series.id]);
     assert.deepEqual(await list('复仇者联盟 2022'), []);
     const unrelated = { ...movie, id: 8, title: '联盟战争' };
@@ -59,8 +62,21 @@ test('import title search lists ambiguous movies and series and supports a year 
             await searchImportWorks({ search: async () => [unrelated, suffix, movie, alias] }, '复仇者联盟'),
             (item) => item.id
         ),
-        [alias.id, movie.id, suffix.id]
+        [alias.id]
     );
+    assert.deepEqual(
+        Array.from(
+            await searchImportWorks({ search: async () => [unrelated, suffix, movie] }, '复仇者联盟'),
+            (item) => item.id
+        ),
+        [movie.id]
+    );
+    const wonderWoman = { ...movie, title: 'Wonder Woman 1984', release_date: '2020-01-01' };
+    const searchNumericTitle = async (query) =>
+        Array.from(await searchImportWorks({ search: async () => [wonderWoman] }, query), (item) => item.id);
+    assert.deepEqual(await searchNumericTitle('Wonder Woman 1984'), [wonderWoman.id]);
+    assert.deepEqual(await searchNumericTitle('Wonder Woman 1984 (2020)'), [wonderWoman.id]);
+    assert.deepEqual(await searchNumericTitle('Wonder Woman (1984)'), []);
     const blade = { ...movie, title: 'Blade Runner 2049', id: 335984 };
     assert.equal(
         (
@@ -390,7 +406,14 @@ test('movie search advances manually before and after imports and logs service o
                         results: [
                             { id: 1, title: 'Example', media_type: 'movie' },
                             ...(outcome === 'manual-next'
-                                ? [{ id: 2, title: 'Example 2', media_type: 'movie' }]
+                                ? [
+                                      {
+                                          id: 2,
+                                          title: 'Example 2',
+                                          original_title: 'Example',
+                                          media_type: 'movie',
+                                      },
+                                  ]
                                 : []),
                         ],
                     });
@@ -585,7 +608,15 @@ function setupImportForm(matcher, logs) {
     const cloneCard = () => {
         const season = { value: '1' };
         const batch = { disabled: true };
-        const episodeControls = { '[name=season]': season, '.movie-import-season': batch, button: {} };
+        const selectAll = { disabled: true, checked: false };
+        const nextBatch = { disabled: true };
+        const episodeControls = {
+            '[name=season]': season,
+            '.movie-import-season': batch,
+            '.movie-season-select-all': selectAll,
+            '.movie-season-next': nextBatch,
+            button: {},
+        };
         const entries = {
             rows: [],
             replaceChildren(...rows) {
@@ -601,6 +632,8 @@ function setupImportForm(matcher, logs) {
             episodeForm: { querySelector: (selector) => episodeControls[selector] },
             season,
             batch,
+            selectAll,
+            nextBatch,
             entries,
             summary: {},
             replaceWith(...cards) {
@@ -647,6 +680,7 @@ function setupImportForm(matcher, logs) {
             button: { disabled: true },
             previous: { disabled: true },
             next: { disabled: true, hidden: false },
+            selection: { checked: false, disabled: true, parentElement: { hidden: true }, setAttribute() {} },
         };
         const selectors = {
             h5: release.heading,
@@ -656,6 +690,7 @@ function setupImportForm(matcher, logs) {
             '.movie-card-import': release.button,
             '.movie-card-previous': release.previous,
             '.movie-card-next': release.next,
+            '.movie-release-selection': release.selection,
         };
         return { ...release, querySelector: (selector) => selectors[selector] };
     };
@@ -758,6 +793,18 @@ test('season search and batch import use only verified members of a nested seaso
                             behaviorHints: { filename: 'Example.S01E01E02.1080p.REMUX.mkv' },
                             title: '💾 3 GB',
                         },
+                        {
+                            infoHash: 'c'.repeat(40),
+                            fileIdx: 0,
+                            behaviorHints: { filename: 'Example.S01E01.720p.mkv' },
+                            title: '💾 0.5 GB',
+                        },
+                        {
+                            infoHash: 'd'.repeat(40),
+                            fileIdx: 0,
+                            behaviorHints: { filename: 'Example.S01E02.720p.mp4' },
+                            title: '💾 0.5 GB',
+                        },
                     ],
                 },
             });
@@ -772,8 +819,10 @@ test('season search and batch import use only verified members of a nested seaso
     const [movie, series] = results.cards;
     assert.equal(movie.entries.rows.length, 1);
     assert.equal(series.heading.textContent, 'Example · 第 1 季');
-    const { episodeForm, entries, batch, summary } = series;
+    const { episodeForm, entries, batch, selectAll, nextBatch, summary } = series;
     assert.equal(batch.disabled, true);
+    assert.equal(selectAll.disabled, true);
+    assert.equal(nextBatch.disabled, true);
     assert.ok(catalog.every((path) => !path.startsWith('/stream/series/')));
     const search = () => episodeForm.onsubmit({ preventDefault() {} });
     await search();
@@ -806,6 +855,29 @@ test('season search and batch import use only verified members of a nested seaso
     assert.equal(receipts[1].episode, 1);
     assert.equal(catalog.filter((path) => path.startsWith('/stream/series/')).length, 2);
     assert.equal(batch.disabled, true);
+
+    first.selection.checked = true;
+    first.selection.onchange();
+    assert.equal(selectAll.indeterminate, true);
+    await nextBatch.onclick();
+    assert.match(summary.textContent, /已切换 1\/1 集/);
+    assert.equal(first.filename.textContent, 'Example.S01E01.720p.mkv');
+    assert.equal(second.filename.textContent, filename(2));
+    assert.equal(catalog.filter((path) => path.startsWith('/stream/series/')).length, 3);
+
+    selectAll.checked = true;
+    selectAll.onchange();
+    assert.equal(first.selection.checked && second.selection.checked, true);
+    assert.equal(selectAll.indeterminate, false);
+    await nextBatch.onclick();
+    assert.match(summary.textContent, /已切换 1\/2 集/);
+    assert.equal(first.filename.textContent, 'Example.S01E01.720p.mkv');
+    assert.equal(second.filename.textContent, 'Example.S01E02.720p.mp4');
+    assert.equal(catalog.filter((path) => path.startsWith('/stream/series/')).length, 5);
+    assert.equal(submitted.length, 2);
+    selectAll.checked = false;
+    selectAll.onchange();
+    assert.equal(nextBatch.disabled, true);
 });
 
 test('seasons display as separate cards and preserve independent resources and import progress', async () => {

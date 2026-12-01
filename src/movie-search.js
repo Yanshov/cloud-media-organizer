@@ -1,32 +1,45 @@
-/** Lists TMDB works whose localized, original, or alternate title contains the query. */
+/** Returns the closest title matches after applying an optional release year. */
 async function searchImportWorks(client, input) {
     const query = input.normalize('NFKC').trim();
-    const suffix = query.match(/\s*\(((?:19|20)\d{2})\)$|\s+((?:19|20)\d{2})$/);
-    const year = Number(suffix?.[1] || suffix?.[2]) <= new Date().getFullYear() + 1 ? suffix : null;
-    const title = year ? query.slice(0, year.index).trim() : query;
-    const results = await client.search(title);
-    const queryKey = titleKey(title);
-    const wantedYear = year?.[1] || year?.[2];
-    return results
-        .flatMap((item) => {
-            const type = item.media_type;
-            const title = item.title || item.name;
-            const year = (item.release_date || item.first_air_date || '').slice(0, 4);
-            if (!['movie', 'tv'].includes(type) || !title || (wantedYear && year !== wantedYear)) return [];
-            const names = [title, item.original_title, item.original_name, ...(item.titleAliases || [])]
-                .filter(Boolean)
-                .map(titleKey);
-            const rank = names.includes(queryKey)
-                ? 0
-                : names.some((name) => name.startsWith(queryKey))
-                  ? 1
-                  : names.some((name) => name.includes(queryKey))
-                    ? 2
-                    : 3;
-            if (rank === 3) return [];
-            return [{ id: item.id, type, title, year, rank }];
-        })
-        .sort((left, right) => left.rank - right.rank);
+    const suffix = query.match(
+        /\s*(?:\(((?:19|20)\d{2})\)|\[((?:19|20)\d{2})\]|【((?:19|20)\d{2})】)$|(?:[\s._,·-]+|(?<=\p{Script=Han}))((?:19|20)\d{2})年?$/u
+    );
+    const titleWithYear = suffix && query.slice(0, suffix.index).trim();
+    const yearHint = suffix && (suffix[1] || suffix[2] || suffix[3] || suffix[4]);
+    const wantedYear =
+        titleKey(titleWithYear) && Number(yearHint) <= new Date().getFullYear() + 1 ? yearHint : '';
+    const searchTitle = wantedYear ? titleWithYear : query;
+    const queryKey = titleKey(searchTitle);
+    if (!queryKey) return [];
+    const literalKey = wantedYear && suffix[4] && !query.endsWith('年') ? titleKey(query) : '';
+    const best = [];
+    const literal = [];
+    let bestRank = 3;
+    for (const item of await client.search(searchTitle)) {
+        const type = item.media_type;
+        const title = item.title || item.name;
+        if (!['movie', 'tv'].includes(type) || !title) continue;
+        const year = (item.release_date || item.first_air_date || '').slice(0, 4);
+        const names = [title, item.original_title, item.original_name, ...(item.titleAliases || [])]
+            .filter(Boolean)
+            .map(titleKey);
+        const match = { id: item.id, type, title, year };
+        if (literalKey && names.includes(literalKey)) literal.push(match);
+        if (wantedYear && year !== wantedYear) continue;
+        const rank = names.includes(queryKey)
+            ? 0
+            : names.some((name) => name.startsWith(queryKey))
+              ? 1
+              : names.some((name) => name.includes(queryKey))
+                ? 2
+                : 3;
+        if (rank === 3 || rank > bestRank) continue;
+        if (rank < bestRank) best.length = 0;
+        bestRank = rank;
+        best.push(match);
+    }
+    // A bare four-digit suffix may be part of the exact work title.
+    return bestRank > 0 && literal.length ? literal : best;
 }
 
 /** Selects the largest eligible MKV, or the largest eligible MP4 as a fallback. */
@@ -408,6 +421,7 @@ function initMovieSearch(ui, log) {
         const importButton = row.querySelector('.movie-card-import');
         const previousButton = row.querySelector('.movie-card-previous');
         const nextButton = row.querySelector('.movie-card-next');
+        const selection = row.querySelector('.movie-release-selection');
         const history = [];
         const seen = new Set();
         const feedback = new Map();
@@ -418,6 +432,8 @@ function initMovieSearch(ui, log) {
         if (episode) {
             heading.hidden = false;
             heading.textContent = '第 ' + episode.season + ' 季第 ' + episode.episode + ' 集';
+            selection.parentElement.hidden = false;
+            selection.setAttribute('aria-label', '选择第 ' + episode.episode + ' 集');
         }
         const title = [match.title, heading.textContent].filter(Boolean).join(' · ');
         status.textContent = '等待查询资源';
@@ -427,8 +443,10 @@ function initMovieSearch(ui, log) {
             importButton.disabled = busy || !candidate || !!feedback.get(candidate.hash)?.blocked;
             previousButton.disabled = busy || position === 0;
             nextButton.disabled = busy;
+            selection.disabled = busy || !candidate;
             onChange();
         };
+        selection.onchange = onChange;
         const checkCurrent = () => {
             if (!isCurrent()) throw new Error('搜索已更新');
         };
@@ -452,9 +470,12 @@ function initMovieSearch(ui, log) {
             updateControls();
         };
 
-        const searchRelease = async (next = false) => {
+        const searchRelease = async (next = false, keepCurrent = false) => {
             if (!isCurrent() || busy) return;
-            if (next && history[position + 1]) return showCandidate(history[++position]);
+            if (next && history[position + 1]) {
+                showCandidate(history[++position]);
+                return true;
+            }
             busy = true;
             updateControls();
             status.textContent = '查找资源中…';
@@ -463,19 +484,24 @@ function initMovieSearch(ui, log) {
                 if (next) log('重新搜索下一候选 · ' + title + ' · 已排除 ' + seen.size + ' 个已展示种子');
                 const candidate = await findRelease(work, seen, checkCurrent);
                 checkCurrent();
-                position = history.length;
                 if (!candidate) {
-                    showCandidate();
+                    if (!keepCurrent) {
+                        position = history.length;
+                        showCandidate();
+                    }
+                    status.title = '';
                     status.textContent = seen.size
                         ? '暂无其他符合规则的 MKV 或 MP4'
                         : '无符合规则的 MKV 或 MP4';
                     log(title + ' · ' + status.textContent);
                     return;
                 }
+                position = history.length;
                 history.push(candidate);
                 seen.add(candidate.hash);
                 showCandidate(candidate);
                 log('选中候选 · ' + title + ' · ' + resource.textContent + ' · ' + candidate.filename);
+                return true;
             } catch (error) {
                 if (isCurrent()) {
                     log('搜索失败 · ' + title + ' · ' + error.message);
@@ -573,6 +599,8 @@ function initMovieSearch(ui, log) {
         return {
             row,
             searchRelease,
+            selection,
+            advanceCandidate: () => searchRelease(true, true),
             importCandidate,
             hasCandidate: () => history.length > 0,
             canBatchImport: () => !episodeHandled && !importButton.disabled,
@@ -604,12 +632,43 @@ function initMovieSearch(ui, log) {
             .join(' · ');
         const searchButton = episodeForm.querySelector('button');
         const batchButton = episodeForm.querySelector('.movie-import-season');
+        const selectAll = episodeForm.querySelector('.movie-season-select-all');
+        const nextBatchButton = episodeForm.querySelector('.movie-season-next');
         let seasonRows = [],
             loaded = false,
             busy = false;
+        const selectableRows = () => seasonRows.filter(({ selection }) => !selection.disabled);
         const updateControls = () => {
             searchButton.disabled = busy;
             batchButton.disabled = busy || !seasonRows.some((row) => row.canBatchImport());
+            const available = selectableRows();
+            const selected = available.filter(({ selection }) => selection.checked).length;
+            selectAll.disabled = busy || !available.length;
+            selectAll.checked = selected > 0 && selected === available.length;
+            selectAll.indeterminate = selected > 0 && selected < available.length;
+            nextBatchButton.disabled = busy || !selected;
+        };
+        selectAll.onchange = () => {
+            if (selectAll.disabled) return;
+            for (const { selection } of selectableRows()) selection.checked = selectAll.checked;
+            updateControls();
+        };
+        nextBatchButton.onclick = async () => {
+            if (nextBatchButton.disabled || !isCurrent()) return;
+            const targets = selectableRows().filter(({ selection }) => selection.checked);
+            busy = entries.inert = true;
+            updateControls();
+            let advanced = 0;
+            status.textContent = '正在切换 ' + targets.length + ' 集的候选…';
+            try {
+                await forEachConcurrent(targets, 3, async (target) => {
+                    if (await target.advanceCandidate()) advanced++;
+                });
+                if (isCurrent()) status.textContent = '已切换 ' + advanced + '/' + targets.length + ' 集';
+            } finally {
+                busy = entries.inert = false;
+                updateControls();
+            }
         };
         episodeForm.onsubmit = async (event) => {
             event.preventDefault();

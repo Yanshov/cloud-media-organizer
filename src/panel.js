@@ -188,6 +188,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 #movieSearchResults:empty{display:none}
 .movie-card{min-width:0;padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--panel)}
 .movie-card-heading,.movie-card-actions,.movie-card-episode{display:flex;align-items:center;flex-wrap:wrap;gap:6px 9px}
+.movie-card .movie-select-label{align-items:center;gap:5px;white-space:nowrap}
+.movie-card .movie-select-label input{margin:0}
 .movie-card h4{line-height:1.4}.movie-card-meta,.movie-card-status,.movie-card-filename{color:var(--muted);font-size:13px}
 .movie-card-resource{font-weight:600;font-variant-numeric:tabular-nums}.movie-card p,.movie-card-episode{margin:4px 0}
 .movie-card p:empty{display:none}.movie-card p{line-height:1.4}
@@ -477,6 +479,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                     <form class="movie-card-episode" aria-label="查找本季资源">
                         <button type="submit">查找整季</button>
                         <button type="button" class="movie-import-season" disabled>一键入库</button>
+                        <label class="movie-select-label"><input class="movie-season-select-all" type="checkbox" disabled>全选</label>
+                        <button type="button" class="movie-season-next" disabled>批量下一候选</button>
                     </form>
                     <p class="movie-card-status" role="status"></p>
                     <div class="movie-episode-results"></div>
@@ -486,6 +490,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                     <p class="movie-card-resource"></p><p class="movie-card-filename"></p>
                     <p class="movie-card-status" role="status"></p>
                     <div class="movie-card-actions">
+                        <label class="movie-select-label" hidden><input class="movie-release-selection" type="checkbox" disabled>选择</label>
                         <button class="movie-card-import" type="button" title="保存到光鸭当前打开的目录" disabled>入库</button>
                         <button class="movie-card-previous" type="button" disabled>上一候选</button>
                         <button class="movie-card-next" type="button" title="跳过当前电影或单集已展示的种子" disabled>下一候选</button>
