@@ -1125,16 +1125,18 @@ test('search import queue waits for cloud completion and dispatches only success
     const timers = [];
     const messages = [];
     const requestedIds = [];
-    let finished = false;
+    let pollCount = 0;
     const { createMovieImportQueue } = loadMatcher(new Map(), async (url, options) => {
         assert.equal(new URL(url).pathname, '/cloudcollection/v1/list_task');
         const { taskIds } = JSON.parse(options.body);
         requestedIds.push(taskIds);
+        pollCount++;
         return Response.json({
             data: {
                 list: [
-                    { taskId: 'one', status: finished ? 2 : 1, fileId: '101' },
+                    { taskId: 'one', status: pollCount === 1 ? 1 : 5, fileId: pollCount === 3 ? '101' : '0' },
                     { taskId: 'two', status: 3 },
+                    { taskId: 'three', status: 4 },
                     { taskId: 'unrelated', status: 2, fileId: '100' },
                 ],
             },
@@ -1166,12 +1168,15 @@ test('search import queue waits for cloud completion and dispatches only success
         });
     submit('one');
     submit('two');
+    submit('three');
     await timers.shift()();
-    assert.deepEqual(messages, ['云添加失败，请查看光鸭任务详情']);
-    finished = true;
+    assert.deepEqual(messages, ['云添加进行中', '云添加失败，请查看光鸭任务详情', '云添加已取消']);
+    await timers.shift()();
+    assert.equal(messages.at(-1), '云添加已结束，等待光鸭返回文件编号');
     await timers.shift()();
     await done;
-    assert.deepEqual(requestedIds, [['one', 'two'], ['one']]);
+    assert.deepEqual(messages.slice(-2), ['云添加部分已完成 · 正在核对所选视频', 'done']);
+    assert.deepEqual(requestedIds, [['one', 'two', 'three'], ['one'], ['one']]);
     assert.equal(timers.length, 0);
 });
 
@@ -1286,11 +1291,14 @@ test('completed search import moves the verified file before filling subtitles i
     assert.equal(uploaded, 'Fixture.2006.1080p.zh-cn.srt');
 });
 
-test('search import moves an already named episode and its sidecar out of the download directory', async () => {
+test('a partially completed search import moves only the verified episode and its sidecar', async () => {
     const video = { fileId: '201', fileName: 'Series.2020.S02E03.1080p.mkv', fileSize: 42 };
     const sub = { fileId: '202', fileName: 'Series.2020.S02E03.1080p.zh-cn.srt' };
     const attachment = { fileId: '203', fileName: 'poster.jpg' };
-    const files = new Map([['42', [video, sub, attachment]]]);
+    const files = new Map([
+        ['42', [{ fileId: '43', fileName: 'Download', resType: 2 }]],
+        ['43', [video, sub, attachment]],
+    ]);
     const created = [];
     const bytes = new TextEncoder().encode('1\n00:02:01,000 --> 00:02:09,000\n画面上是中文字幕。\n');
     const { finishMovieImport } = loadMatcher(
@@ -1318,7 +1326,7 @@ test('search import moves an already named episode and its sidecar out of the do
             }
             assert.ok(pathname.endsWith('/move_file'), pathname);
             assert.equal(body.parentId, '53');
-            const source = files.get('42');
+            const source = files.get('43');
             const [moved] = source.splice(
                 source.findIndex(({ fileId }) => fileId === body.fileIds[0]),
                 1
@@ -1343,12 +1351,24 @@ test('search import moves an already named episode and its sidecar out of the do
         report() {},
     };
     const logs = [];
-    const result = await finishMovieImport(job, { fileId: '201' }, { language: 'zh-cn' }, {}, (...parts) =>
+    const task = { fileId: '43', status: 5, isDir: true };
+    await assert.rejects(
+        finishMovieImport(
+            { ...job, receipt: { file: { ...job.receipt.file, size: null } } },
+            task,
+            {},
+            {},
+            () => {}
+        ),
+        /缺少所选视频大小/
+    );
+    assert.deepEqual(created, []);
+    const result = await finishMovieImport(job, task, { language: 'zh-cn' }, {}, (...parts) =>
         logs.push(parts.join(' '))
     );
     assert.equal(result, '已整理 · 已有可用外置字幕', logs.join('\n'));
     assert.deepEqual(created, ['剧集', 'Series.2020', 'Season 02']);
-    assert.deepEqual(files.get('42'), [attachment]);
+    assert.deepEqual(files.get('43'), [attachment]);
 });
 
 test('movie import receipts only resolve verified files from completed tasks in the current account', async () => {

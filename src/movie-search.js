@@ -344,16 +344,40 @@ function createMovieImportQueue(processImport, log, schedule = setTimeout) {
                     const byId = new Map(tasks.filter(Boolean).map((task) => [taskIdOf(task), task]));
                     for (const job of batch) {
                         const task = byId.get(job.receipt.taskId);
-                        if (!task) continue;
-                        const state = Number(task.status);
-                        if (state !== 2 && state !== 3 && !task.fileDeleted) continue;
-                        pending.delete(job.key);
-                        if (state === 3 || task.fileDeleted) {
+                        if (!task) {
+                            job.report('光鸭尚未返回任务状态，继续等待');
+                            continue;
+                        }
+                        const state = nonNegativeInteger(task.status);
+                        const terminal = task.fileDeleted || state === 3 || state === 4;
+                        if (terminal) {
+                            pending.delete(job.key);
                             job.report(
-                                task.fileDeleted ? '云添加文件已删除' : '云添加失败，请查看光鸭任务详情'
+                                task.fileDeleted
+                                    ? '云添加文件已删除'
+                                    : state === 4
+                                      ? '云添加已取消'
+                                      : '云添加失败，请查看光鸭任务详情'
                             );
                             continue;
                         }
+                        if (state !== 2 && state !== 5) {
+                            job.report(
+                                state === 0
+                                    ? '云添加排队中'
+                                    : state === 1
+                                      ? '云添加进行中'
+                                      : '等待核对云添加状态（' + (state ?? '未知') + '）'
+                            );
+                            continue;
+                        }
+                        const fileId = decimalId(task.fileId);
+                        if (!fileId || fileId === '0') {
+                            job.report('云添加已结束，等待光鸭返回文件编号');
+                            continue;
+                        }
+                        pending.delete(job.key);
+                        if (state === 5) job.report('云添加部分已完成 · 正在核对所选视频');
                         const directory = JSON.stringify([job.account, job.folder.id]);
                         void enqueueByKey(directories, directory, () => limit(job, task)).then(
                             job.report,
@@ -392,7 +416,9 @@ function createMovieImportQueue(processImport, log, schedule = setTimeout) {
 async function readLandedMovieImport(job, task, source) {
     const { folder, receipt } = job;
     const id = decimalId(task.fileId);
-    if (!id) throw new Error('云添加未返回可核对的文件编号');
+    if (!id || id === '0') throw new Error('云添加未返回可核对的文件编号');
+    const requiresSize = task.isDir || Number(task.status) === 5;
+    if (requiresSize && !(receipt.file.size > 0)) throw new Error('云添加缺少所选视频大小，无法核对落盘文件');
     for (let attempt = 0; attempt < 3; attempt++) {
         if (attempt) await sleep(750);
         const destination = await source.children(folder);
@@ -404,7 +430,6 @@ async function readLandedMovieImport(job, task, source) {
                 !node.directory &&
                 MEDIA_VIDEO.test(node.name) &&
                 node.name.normalize('NFC') === receipt.file.name.normalize('NFC') &&
-                (!task.isDir || receipt.file.size > 0) &&
                 (!receipt.file.size || node.size === receipt.file.size)
         );
         if (matches.length === 1)
