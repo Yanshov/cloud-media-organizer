@@ -323,14 +323,13 @@ async function matchImportedMovies(rows, { session, source }, check, log) {
 /** Waits for known imports in batches and processes each verified result once in this tab. */
 function createMovieImportQueue(processImport, log, schedule = setTimeout, onIdle = () => {}) {
     const pending = new Map();
-    const directories = new Map();
-    const limit = subtitleRequestPool(0, 2, processImport);
     let running = false;
     let processing = 0;
     const notifyIdle = () => {
         if (!pending.size && !processing) onIdle();
     };
     const poll = async () => {
+        const ready = [];
         try {
             for (const jobs of groupBatch([...pending.values()], (job) => job.account)) {
                 for (let offset = 0; offset < jobs.length; offset += 50) {
@@ -386,21 +385,24 @@ function createMovieImportQueue(processImport, log, schedule = setTimeout, onIdl
                             state === 5 ? '云添加部分已完成 · 等待检查所选视频' : '云添加完成 · 等待检查字幕',
                             'checking'
                         );
-                        const directory = JSON.stringify([job.account, job.folder.id]);
-                        processing++;
-                        void enqueueByKey(directories, directory, () => limit(job, task))
-                            .then(
-                                ({ message, stage }) => job.report(message, stage),
-                                (error) => job.report('自动处理待确认 · ' + error.message, 'attention')
-                            )
-                            .finally(() => {
-                                processing--;
-                                notifyIdle();
-                            });
+                        ready.push({ job, task });
                     }
                 }
             }
         } finally {
+            if (ready.length) {
+                processing++;
+                void Promise.resolve()
+                    .then(() => processImport(ready))
+                    .catch((error) => {
+                        for (const { job } of ready)
+                            job.report('自动处理待确认 · ' + error.message, 'attention');
+                    })
+                    .finally(() => {
+                        processing--;
+                        notifyIdle();
+                    });
+            }
             if (pending.size) schedule(poll, 10000);
             else running = false;
             notifyIdle();
@@ -836,7 +838,7 @@ function initMovieSearch(ui, log, processImport) {
                 const account = await guangyaAccount(token);
                 if (!account) throw new Error('无法核对光鸭账号，请刷新后重试');
                 const folder = candidate.episode
-                    ? (context.seasonFolder ??= await ensureMovieImportSeason(
+                    ? await (context.seasonFolder ??= ensureMovieImportSeason(
                           context,
                           account,
                           work,
@@ -1105,11 +1107,12 @@ function initMovieSearch(ui, log, processImport) {
                 failure = '';
             try {
                 const context = importContext();
-                for (const target of targets) {
-                    status.textContent = '正在入库 ' + (attempted + 1) + '/' + targets.length + ' 集…';
+                status.textContent = '正在提交 ' + targets.length + ' 集…';
+                await forEachConcurrent(targets, 3, async (target) => {
                     counts[await target.importCandidate(context)]++;
                     attempted++;
-                }
+                    status.textContent = '已处理 ' + attempted + '/' + targets.length + ' 集的提交…';
+                });
             } catch (error) {
                 failure = error.message;
             } finally {

@@ -528,6 +528,84 @@ function subtitleOrganizeHints(row) {
         endEpisode: hint.endEpisode ?? parsed.endEpisode,
     };
 }
+/** Selects and verifies a subtitle, trying deferred sources if needed. */
+async function downloadPanelSubtitle(
+    row,
+    config,
+    service,
+    log,
+    check,
+    { pausedDownloads = new Set(), observe = () => {}, makeName } = {}
+) {
+    const candidates = [
+        ...(row.selectedCandidate ? [row.selectedCandidate] : []),
+        ...(row.autoCandidates || []).filter((item) => item !== row.selectedCandidate),
+    ];
+    log('下载开始', `${row.node.name} · ${candidates.length} 个候选`);
+    let suspicious = false;
+    const failures = [],
+        attempted = new Set();
+    while (
+        candidates.length ||
+        row.sources.some((source) => source.deferred || source.deferredTerms?.length)
+    ) {
+        if (!candidates.length) {
+            log('来源补查', `${row.node.name} · 已有候选下载失败，查询此前暂缓的来源`);
+            await searchSubtitleSources(row, config, service, log, check, true);
+            candidates.push(...row.autoCandidates.filter((candidate) => !attempted.has(candidate)));
+            if (!candidates.length) break;
+        }
+        const candidate = candidates.shift();
+        attempted.add(candidate);
+        check();
+        if (pausedDownloads.has(candidate.source)) {
+            candidate.downloadFailed = true;
+            failures.push(candidate.source + ' 本批下载已暂停');
+            continue;
+        }
+        try {
+            const issue = !makeName && subtitleCandidateNameIssue(row, candidate);
+            if (issue) throw new Error(issue);
+            log('候选下载', `${row.node.name} · ${subtitleCandidateLabel(candidate)} 开始`);
+            const prepared = await prepareOnlineSubtitle(row, candidate, config, service, log, check, true);
+            const name = makeName ? makeName(prepared) : prepared.name;
+            assertSubtitleWriteName(row, name);
+            return name === prepared.name ? prepared : { ...prepared, name };
+        } catch (error) {
+            observe(error);
+            check();
+            if (error.phase === 'drive-auth' || (error.stop && !isSubtitleSourceError(error))) throw error;
+            candidate.downloadFailed = true;
+            suspicious ||= !!error.subtitleSuspicious;
+            const source = row.sources?.find((source) => source.name === candidate.source);
+            if (source)
+                saveSubtitleSourceReport(source, config, {
+                    downloadErrors: [error.message],
+                });
+            const paused =
+                error.downloadPaused ||
+                (isSubtitleSourceError(error) && subtitleSourcePaused(error)) ||
+                (error.phase === 'transfer' && [429, 509].includes(error.status));
+            if (paused) {
+                pausedDownloads.add(candidate.source);
+                service.pauseSearchSource?.(candidate.source, error.message);
+                if (source) source.paused = subtitleDiagnosticText(error.message, config);
+            }
+            selectSubtitleCandidate(row, config.language);
+            row.searchMessage = subtitleSearchMessage(row);
+            failures.push(
+                candidate.source + ' · ' + (candidate.name || candidate.release) + '：' + error.message
+            );
+            log('候选失败', `${row.node.name} · ${candidate.source}：${error.message}`);
+        }
+    }
+    if (suspicious) row.coverageUnconfirmed = true;
+    throw new Error(
+        (suspicious ? '字幕可疑，待确认：' : '候选均未通过下载/正文检查：') + failures.join('；')
+    );
+}
+const subtitleWriteQueues = new Map();
+
 async function savePanelSubtitle(
     drive,
     row,
@@ -535,9 +613,12 @@ async function savePanelSubtitle(
     progress,
     check
 ) {
-    const target = await drive.save(row, name, bytes, progress, check, {
-        language,
-        beforeWrite: (nodes) => checkSubtitleWriteDirectory(row, name, nodes),
+    const target = await enqueueByKey(subtitleWriteQueues, String(row.node.parentId || '0'), () => {
+        check();
+        return drive.save(row, name, bytes, progress, check, {
+            language,
+            beforeWrite: (nodes) => checkSubtitleWriteDirectory(row, name, nodes),
+        });
     });
     row.subtitles.push(target);
     row.siblingNames?.add(name.toLowerCase());
@@ -561,13 +642,15 @@ async function recoverPanelSubtitles(drive, row, report, check) {
 
 const movieOrganizationQueues = new Map();
 
-/** Organizes the confirmed file and fills a verified subtitle beside it. */
-async function finishMovieImport(job, task, config, service, log) {
+/** Loads a completed cloud task and checks its subtitle coverage. */
+async function prepareMovieImport(job, task, config, log, drives) {
     const { work, report } = job;
     const session = job.session;
     const source = guangyaSource(session);
     const history = mediaFileHistory(session);
-    const drive = subtitleDrive({ session, source });
+    const key = session.token || session;
+    if (!drives.has(key)) drives.set(key, subtitleDrive({ session, source }));
+    const drive = drives.get(key);
     const check = () => {};
     report('正在核对落盘文件', 'checking');
     const { node, siblings: landedSiblings, sourceFolders } = await readLandedMovieImport(job, task, source);
@@ -583,7 +666,6 @@ async function finishMovieImport(job, task, config, service, log) {
         ...work.episode,
     };
     const subtitles = mediaSubtitleLinks(landedSiblings, node.parentId, history).linked.get(node.id) || [];
-    report('正在检查内嵌和外置字幕', 'checking');
     const row = {
         node,
         history,
@@ -609,8 +691,37 @@ async function finishMovieImport(job, task, config, service, log) {
             videoReleaseTitle: parseMediaName(node.originalName || node.name).query,
         },
     };
-    const subtitleResult = await completeMovieImportSubtitle(row, drive, config, service, report, log, check);
-    if (!subtitleResult) return { message: '字幕仍待补齐 · 等待手动处理', stage: 'attention' };
+    const coverage = await checkMovieImportSubtitles(row, drive, config, report, log, check);
+    return { job, row, media, source, drive, sourceFolders, coverage };
+}
+
+/** Fills missing subtitles and organizes the verified files. */
+async function finishPreparedMovieImport(prepared, config, service, log, pausedDownloads) {
+    const { job, row, media, source, drive, sourceFolders, coverage } = prepared;
+    const { node } = row;
+    const { report, session } = job;
+    const check = () => {};
+    let subtitleResult = coverage;
+    if (!subtitleResult) {
+        report('正在查找字幕', 'searching');
+        await searchSubtitleSources(row, config, service, log, check);
+        let subtitle;
+        try {
+            subtitle = await downloadPanelSubtitle(row, config, service, log, check, {
+                pausedDownloads,
+                makeName: ({ name, language }) => {
+                    const ext = name.split('.').at(-1).toLowerCase();
+                    return subtitleUploadName(`${mediaStem(node.name)}.${language}.${ext}`, ext);
+                },
+            });
+        } catch (error) {
+            if (error.stop || error.phase === 'drive-auth') throw error;
+            return { message: '字幕仍待补齐 · ' + error.message, stage: 'attention' };
+        }
+        report('正在补齐并核验字幕', 'filling');
+        await savePanelSubtitle(drive, row, subtitle, (phase) => log('自动补齐', phase), check);
+        subtitleResult = '字幕已补齐并核验';
+    }
 
     const items = mediaOrganizationItems(
         media,
@@ -623,28 +734,30 @@ async function finishMovieImport(job, task, config, service, log) {
         }))
     );
     const { id: rootId } = mediaClassificationRoot();
-    await enqueueByKey(movieOrganizationQueues, job.account ?? session.token, async () => {
-        const children = cachedDriveChildren(source, new Map(), check);
-        const targets = new Set();
-        for (const item of items) {
-            const key = item.destination.normalize('NFKC').toLowerCase();
-            if (targets.has(key) || (await mediaDestinationConflict(item, rootId, children, check)))
-                throw new Error('目标同名冲突：' + item.destination);
-            targets.add(key);
-        }
-        const writer = mediaOrganizerWriter({ ...session, parent: rootId }, source);
-        report('正在改名和移动到 /' + items[0].destination, 'organizing');
-        await writer.prepare(items, check);
-        await writer.validate();
-        for (const item of items) {
-            const result = item.atDestination ? '已是标准名称与位置' : await writer.execute(item, check);
-            log('自动整理', '/' + item.destination + ' · ' + result);
-            if (item.node === node) {
-                mediaRecords.remember(media);
-                mediaRecords.save();
+    await enqueueByKey(movieOrganizationQueues, job.account ?? session.token, () =>
+        enqueueByKey(subtitleWriteQueues, String(node.parentId || '0'), async () => {
+            const children = cachedDriveChildren(source, new Map(), check);
+            const targets = new Set();
+            for (const item of items) {
+                const key = item.destination.normalize('NFKC').toLowerCase();
+                if (targets.has(key) || (await mediaDestinationConflict(item, rootId, children, check)))
+                    throw new Error('目标同名冲突：' + item.destination);
+                targets.add(key);
             }
-        }
-    });
+            const writer = mediaOrganizerWriter({ ...session, parent: rootId }, source);
+            report('正在改名和移动到 /' + items[0].destination, 'organizing');
+            await writer.prepare(items, check);
+            await writer.validate();
+            for (const item of items) {
+                const result = item.atDestination ? '已是标准名称与位置' : await writer.execute(item, check);
+                log('自动整理', '/' + item.destination + ' · ' + result);
+                if (item.node === node) {
+                    mediaRecords.remember(media);
+                    mediaRecords.save();
+                }
+            }
+        })
+    );
 
     job.queueCleanup?.(
         sourceFolders.filter((folder) => folder.id !== node.parentId),
@@ -653,12 +766,10 @@ async function finishMovieImport(job, task, config, service, log) {
     return { message: '已整理 · ' + subtitleResult, stage: 'complete' };
 }
 
-/** Checks coverage and writes a verified subtitle before organizing a cloud import. */
-async function completeMovieImportSubtitle(row, drive, config, service, report, log, check) {
+/** Checks embedded tracks first, then verifies existing sidecars. */
+async function checkMovieImportSubtitles(row, drive, config, report, log, check) {
     const { node } = row;
-    await recoverPanelSubtitles(drive, row, (phase) => log('自动字幕对账', phase), check);
-    await inspectExistingSubtitles(row, drive, config.language, log, check);
-    if (row.complete) return '已有可用外置字幕';
+    report('正在检查内嵌字幕', 'checking');
     row.embedded = await drive.inspectEmbedded(node, check);
     const tracks = row.embedded.tracks || [];
     const embedded =
@@ -669,38 +780,56 @@ async function completeMovieImportSubtitle(row, drive, config, service, report, 
               )
             : row.embedded.chinese;
     if (embedded) return '已有可用内嵌字幕';
-    report('正在查找字幕', 'searching');
-    if (row.parsed.tv) await service.prepareSeason?.([row], config, check);
-    await searchSubtitleSources(row, config, service, log, check);
-    const tried = new Set();
-    for (const resume of [false, true]) {
-        if (resume) await searchSubtitleSources(row, config, service, log, check, true);
-        for (const candidate of row.autoCandidates || []) {
-            if (tried.has(candidate)) continue;
-            tried.add(candidate);
-            let prepared;
-            try {
-                prepared = await prepareOnlineSubtitle(row, candidate, config, service, log, check);
-            } catch (error) {
-                if (isFatalDriveError(error)) throw error;
-                candidate.downloadFailed = true;
-                log('自动字幕候选失败', candidate.name + ' · ' + error.message);
-                continue;
-            }
-            report('正在补齐并核验字幕', 'filling');
-            const ext = prepared.name.split('.').at(-1).toLowerCase();
-            const name = subtitleUploadName(`${mediaStem(node.name)}.${prepared.language}.${ext}`, ext);
-            await savePanelSubtitle(
-                drive,
-                row,
-                { ...prepared, name },
-                (phase) => log('自动补齐', phase),
-                check
-            );
-            return '字幕已补齐并核验';
+    report('正在检查已有外挂字幕', 'checking');
+    await recoverPanelSubtitles(drive, row, (phase) => log('自动字幕对账', phase), check);
+    await inspectExistingSubtitles(row, drive, config.language, log, check);
+    return row.complete ? '已有可用外置字幕' : '';
+}
+
+/** Reuses the organizer's season search and subtitle checks for completed import tasks. */
+function createMovieImportProcessor(settings, service, log) {
+    const inspect = subtitleRequestPool(0, 4, prepareMovieImport);
+    const prepareSeason = subtitleRequestPool(0, 2, (rows, config) => service.prepareSeason?.(rows, config));
+    const finish = subtitleRequestPool(0, 4, finishPreparedMovieImport);
+    const drives = new Map();
+    const reportError = (job, error) => job.report('自动处理待确认 · ' + error.message, 'attention');
+    return async (entries) => {
+        const config = settings();
+        const pausedDownloads = new Set();
+        const checked = await Promise.all(
+            entries.map(async ({ job, task }) => {
+                try {
+                    return await inspect(job, task, config, log, drives);
+                } catch (error) {
+                    reportError(job, error);
+                }
+            })
+        );
+        const items = checked.filter(Boolean);
+        const seasonSearches = new Map();
+        for (const group of subtitleSearchGroups(
+            items.filter((item) => !item.coverage && item.row.parsed.tv).map((item) => item.row)
+        )) {
+            const preparation = prepareSeason(group, config).catch((error) => {
+                log('自动整季准备失败', error.message);
+            });
+            for (const row of group) seasonSearches.set(row, preparation);
         }
-    }
-    return '';
+        await Promise.all(
+            items.map(async (item) => {
+                try {
+                    if (seasonSearches.has(item.row)) {
+                        item.job.report('正在查找整季字幕', 'searching');
+                        await seasonSearches.get(item.row);
+                    }
+                    const { message, stage } = await finish(item, config, service, log, pausedDownloads);
+                    item.job.report(message, stage);
+                } catch (error) {
+                    reportError(item.job, error);
+                }
+            })
+        );
+    };
 }
 
 function subtitleEpisodeRangeSummary(rows) {
@@ -910,12 +1039,17 @@ function initSubtitles(flow) {
             return null;
         }
     };
-    flow.finishMovieImport = (job, task) => {
-        const config = settings();
-        const ai = configuredAI();
-        if (ai) config.reviewCandidates = createSubtitleReviewer(ai, config.language, diag);
-        return finishMovieImport(job, task, config, service, diag);
-    };
+    flow.finishMovieImport = createMovieImportProcessor(
+        () => {
+            const config = settings();
+            config.preparedCandidates = new Map();
+            const ai = configuredAI();
+            if (ai) config.reviewCandidates = createSubtitleReviewer(ai, config.language, diag);
+            return config;
+        },
+        service,
+        diag
+    );
     const meter = (done, total) => {
         const bar = ui.get('subtitleMeter');
         bar.hidden = total === 0;
@@ -1958,7 +2092,6 @@ function initSubtitles(flow) {
             if (draft.scan !== scan || draft.drive !== drive || checkedScope === null)
                 throw Object.assign(new Error('检查范围已改变，请重新检查目录'), { stop: true });
         };
-        const writes = new Map();
         const validateTarget = (entry) => {
             const { row } = entry;
             if (
@@ -1995,20 +2128,19 @@ function initSubtitles(flow) {
                         status('正在' + action + ' · ' + row.node.name);
                         diag(action + '开始', label + ' → ' + row.path);
                         const bytes = prepared.get(entry) ?? (await readPrepared(entry, verify));
-                        await enqueueByKey(writes, String(row.node.parentId || '0'), () => {
-                            verify();
-                            validateTarget(entry);
-                            return savePanelSubtitle(
-                                draft.drive,
-                                row,
-                                { ...entry, bytes },
-                                (phase) => {
-                                    status(phase + ' · ' + row.node.name);
-                                    diag('网盘写入', row.node.name + ' · ' + phase);
-                                },
-                                verify
-                            );
-                        });
+                        await savePanelSubtitle(
+                            draft.drive,
+                            row,
+                            { ...entry, bytes },
+                            (phase) => {
+                                status(phase + ' · ' + row.node.name);
+                                diag('网盘写入', row.node.name + ' · ' + phase);
+                            },
+                            () => {
+                                verify();
+                                validateTarget(entry);
+                            }
+                        );
                         flow.invalidate(action + '字幕使整理预览失效');
                         row.error = '';
                         row.searchMessage =
@@ -2965,99 +3097,10 @@ function initSubtitles(flow) {
                     row.error = '';
                     try {
                         status('正在核验候选字幕 · ' + row.node.name);
-                        const candidates = [
-                            row.selectedCandidate,
-                            ...(row.autoCandidates || []).filter((item) => item !== row.selectedCandidate),
-                        ];
-                        diag('下载开始', `${row.node.name} · ${candidates.length} 个候选`);
-                        let payload = null,
-                            suspicious = false;
-                        const failures = [],
-                            attempted = new Set();
-                        while (
-                            candidates.length ||
-                            row.sources.some((source) => source.deferred || source.deferredTerms?.length)
-                        ) {
-                            if (!candidates.length) {
-                                diag('来源补查', `${row.node.name} · 已有候选下载失败，查询此前暂缓的来源`);
-                                await searchSubtitleSources(row, config, service, diag, check, true);
-                                candidates.push(
-                                    ...row.autoCandidates.filter((candidate) => !attempted.has(candidate))
-                                );
-                                if (!candidates.length) break;
-                            }
-                            const candidate = candidates.shift();
-                            attempted.add(candidate);
-                            check();
-                            if (pausedDownloads.has(candidate.source)) {
-                                candidate.downloadFailed = true;
-                                failures.push(candidate.source + ' 本批下载已暂停');
-                                continue;
-                            }
-                            try {
-                                const issue = subtitleCandidateNameIssue(row, candidate);
-                                if (issue) throw new Error(issue);
-                                diag(
-                                    '候选下载',
-                                    `${row.node.name} · ${subtitleCandidateLabel(candidate)} 开始`
-                                );
-                                const prepared = await prepareOnlineSubtitle(
-                                    row,
-                                    candidate,
-                                    config,
-                                    service,
-                                    diag,
-                                    check,
-                                    true
-                                );
-                                assertSubtitleWriteName(row, prepared.name);
-                                payload = prepared;
-                                break;
-                            } catch (error) {
-                                observe(error);
-                                check();
-                                if (
-                                    error.phase === 'drive-auth' ||
-                                    (error.stop && !isSubtitleSourceError(error))
-                                )
-                                    throw error;
-                                candidate.downloadFailed = true;
-                                suspicious ||= !!error.subtitleSuspicious;
-                                const source = row.sources?.find(
-                                    (source) => source.name === candidate.source
-                                );
-                                if (source)
-                                    saveSubtitleSourceReport(source, config, {
-                                        downloadErrors: [error.message],
-                                    });
-                                const paused =
-                                    error.downloadPaused ||
-                                    (isSubtitleSourceError(error) && subtitleSourcePaused(error)) ||
-                                    (error.phase === 'transfer' && [429, 509].includes(error.status));
-                                if (paused) {
-                                    pausedDownloads.add(candidate.source);
-                                    service.pauseSearchSource?.(candidate.source, error.message);
-                                    if (source) source.paused = subtitleDiagnosticText(error.message, config);
-                                }
-                                selectSubtitleCandidate(row, config.language);
-                                row.searchMessage = subtitleSearchMessage(row);
-                                failures.push(
-                                    candidate.source +
-                                        ' · ' +
-                                        (candidate.name || candidate.release) +
-                                        '：' +
-                                        error.message
-                                );
-                                diag('候选失败', `${row.node.name} · ${candidate.source}：${error.message}`);
-                            }
-                        }
-                        if (!payload) {
-                            if (suspicious) row.coverageUnconfirmed = true;
-                            throw new Error(
-                                (suspicious ? '字幕可疑，待确认：' : '候选均未通过下载/正文检查：') +
-                                    failures.join('；')
-                            );
-                        }
+                        const payload = await downloadPanelSubtitle(row, config, service, diag, check, {
+                            pausedDownloads,
+                            observe,
+                        });
                         if (row.parsed.tv && stagedBytes + payload.bytes.length > SUBTITLE_BATCH_LIMIT)
                             throw new Error('整批剧集字幕超过 64 MiB，请缩小选区');
                         stagedBytes += payload.bytes.length;

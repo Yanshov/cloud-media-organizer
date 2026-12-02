@@ -13,10 +13,10 @@ const body = modules
 
 /** Loads the userscript's matching functions with isolated settings. */
 function loadMatcher(storage = new Map(), fetchRequest = fetch, binaryRequest, environment = {}) {
-    return vm.runInNewContext(
+    const matcher = vm.runInNewContext(
         '(() => {\n' +
             body +
-            '\nreturn { createMovieImportQueue, finishMovieImport, subtitle3dIssue, subtitleCandidateFilter, subtitleAICandidate, subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, mediaOrganizerWriter, mediaSubtitleLinks, mediaFileHistory, inspectExistingSubtitles, subtitleCoverageState, subtitleCanSupplement, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, searchImportWorks, initMovieSearch, selectMovieRelease, importMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
+            '\nreturn { createMovieImportQueue, createMovieImportProcessor, prepareMovieImport, finishPreparedMovieImport, subtitle3dIssue, subtitleCandidateFilter, subtitleAICandidate, subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, mediaOrganizerWriter, mediaSubtitleLinks, mediaFileHistory, inspectExistingSubtitles, subtitleCoverageState, subtitleCanSupplement, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, searchImportWorks, initMovieSearch, selectMovieRelease, importMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
         {
             window: { fetch: fetchRequest },
             AbortController,
@@ -33,6 +33,11 @@ function loadMatcher(storage = new Map(), fetchRequest = fetch, binaryRequest, e
             ...environment,
         }
     );
+    matcher.finishMovieImport = async (job, task, config, service, log) => {
+        const prepared = await matcher.prepareMovieImport(job, task, config, log, new Map());
+        return matcher.finishPreparedMovieImport(prepared, config, service, log);
+    };
+    return matcher;
 }
 
 test('import search keeps the closest titles after filtering by year', async () => {
@@ -1234,7 +1239,7 @@ test(
                     if (line === '空来源目录已移入回收站 · Example') finishCleanup();
                 },
             },
-            async (job) => {
+            async ([{ job }]) => {
                 job.report('正在查找字幕', 'searching');
                 assert.match(results.cards[0].progressText.textContent, /处理中/);
                 assert.match(
@@ -1242,7 +1247,7 @@ test(
                     /正在查找字幕/
                 );
                 job.queueCleanup([attachmentFolder], '300');
-                return { message: '已整理', stage: 'complete' };
+                job.report('已整理', 'complete');
             }
         );
         await form.onsubmit({ preventDefault() {} });
@@ -1294,10 +1299,10 @@ test('search import queue waits for cloud completion and dispatches only success
         complete = resolve;
     });
     const queue = createMovieImportQueue(
-        async (job, task) => {
+        async ([{ job, task }]) => {
             assert.equal(job.receipt.taskId, 'one');
             assert.equal(task.fileId, '101');
-            return { message: 'done', stage: 'complete' };
+            job.report('done', 'complete');
         },
         () => {},
         (poll) => timers.push(poll)
@@ -1325,6 +1330,66 @@ test('search import queue waits for cloud completion and dispatches only success
     assert.deepEqual(messages.slice(-2), ['云添加部分已完成 · 等待检查所选视频', 'done']);
     assert.deepEqual(requestedIds, [['one', 'two', 'three'], ['one'], ['one']]);
     assert.equal(timers.length, 0);
+});
+
+test('completed episodes in the same directory are checked concurrently and share one season lookup', async () => {
+    const started = [];
+    const prepared = [];
+    const stages = [];
+    let releaseReads;
+    const bothReading = new Promise((resolve) => {
+        releaseReads = resolve;
+    });
+    const files = [1, 2].map((episode) => ({
+        fileId: String(episode),
+        fileName: `Example.S01E0${episode}.mp4`,
+        fileSize: 42,
+    }));
+    const { createMovieImportProcessor } = loadMatcher(new Map(), async (url) => {
+        assert.ok(url.endsWith('/get_file_list'));
+        await bothReading;
+        return Response.json({ data: { list: files } });
+    });
+    const process = createMovieImportProcessor(
+        () => ({ language: 'zh-cn', thunder: true }),
+        {
+            async prepareSeason(rows) {
+                prepared.push(Array.from(rows, (row) => row.parsed.episode));
+            },
+            async thunderSearch() {
+                return [];
+            },
+        },
+        () => {}
+    );
+    const session = { token: 'test-token', getToken: async () => 'test-token' };
+    await process(
+        files.map((file, index) => ({
+            task: { fileId: file.fileId },
+            job: {
+                folder: { id: '42' },
+                session,
+                work: {
+                    id: 4,
+                    type: 'tv',
+                    title: 'Example',
+                    year: '2020',
+                    detail: {},
+                    episode: { season: 1, episode: index + 1 },
+                },
+                receipt: { file: { name: file.fileName, size: file.fileSize } },
+                report(message, stage) {
+                    if (message === '正在核对落盘文件') {
+                        started.push(file.fileId);
+                        if (started.length === 2) releaseReads();
+                    }
+                    if (stage === 'attention') stages.push(file.fileId);
+                },
+            },
+        }))
+    );
+    assert.deepEqual(prepared, [[1, 2]]);
+    assert.deepEqual(stages.sort(), ['1', '2']);
 });
 
 test('search import resolves uncertain subtitle coverage before renaming and moving', async () => {
@@ -1458,6 +1523,7 @@ test('a partially completed search import moves only the verified episode and it
         ['43', [video, sub, attachment]],
     ]);
     const created = [];
+    const subtitleReads = [];
     const bytes = new TextEncoder().encode('1\n00:02:01,000 --> 00:02:09,000\n画面上是中文字幕。\n');
     const { finishMovieImport } = loadMatcher(
         new Map(),
@@ -1475,6 +1541,9 @@ test('a partially completed search import moves only the verified episode and it
                 return Response.json({});
             }
             if (pathname.endsWith('/get_res_download_url')) {
+                subtitleReads.push(body.fileId);
+                if (body.fileId === video.fileId)
+                    return Response.json({ data: { signedURL: 'https://example.test/video.mkv' } });
                 assert.equal(body.fileId, sub.fileId);
                 assert.deepEqual(
                     files.get('43').map(({ fileId }) => fileId),
@@ -1492,7 +1561,8 @@ test('a partially completed search import moves only the verified episode and it
             files.set(body.parentId, [...siblings, moved]);
             return Response.json({});
         },
-        ({ onload }) => onload({ status: 200, response: bytes.buffer })
+        ({ url, onload }) =>
+            onload({ status: 200, response: url.endsWith('.srt') ? bytes.buffer : new ArrayBuffer(0) })
     );
     const job = {
         folder: { id: '42' },
@@ -1525,6 +1595,7 @@ test('a partially completed search import moves only the verified episode and it
         logs.push(parts.join(' '))
     );
     assert.equal(result.message, '已整理 · 已有可用外置字幕', logs.join('\n'));
+    assert.deepEqual(subtitleReads, ['201', '202']);
     assert.deepEqual(created, ['剧集', 'Series.2020', 'Season 02']);
     assert.deepEqual(files.get('43'), [attachment]);
 });
