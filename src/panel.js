@@ -179,6 +179,14 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .workspace-movie-search{display:flex;align-items:center;gap:6px;flex:1;min-width:0;font-size:14px;cursor:default}
 .workspace-movie-search input{width:clamp(100px,22cqw,260px);flex:0 1 auto;margin:0;padding:5px 9px;user-select:text}
 .workspace-movie-search button{padding:5px 9px;white-space:nowrap;flex:none}
+#movieImportTasks{flex:none;margin-bottom:12px;border:1px solid var(--border);border-radius:8px;background:var(--panel)}
+.movie-import-tasks-header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px}
+.movie-import-tasks-header h3,.movie-import-task h4,.movie-import-task p{margin:0}
+#movieImportTaskSummary,.movie-import-task-name,.movie-import-task-id{color:var(--muted);font-size:13px}
+#movieImportTaskSummary{margin:3px 0 0}
+#movieImportTaskList{list-style:none;margin:0;padding:0;max-height:32cqh;overflow:auto;overscroll-behavior:contain}
+.movie-import-task{display:grid;gap:3px;padding:8px 12px;border-top:1px solid var(--border);overflow-wrap:anywhere;font-size:14px}
+.movie-import-task-status{font-weight:600}
 #movieResults{flex:none;margin-bottom:16px;padding-bottom:12px;border-bottom:1px solid var(--border)}
 #movieSearchSummary{margin:0 0 6px;color:var(--muted);font-size:14px}
 #movieSearchResults{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:8px;max-height:36cqh;overflow:auto;overscroll-behavior:contain}
@@ -406,6 +414,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             <form id="movieSearch" class="workspace-movie-search" aria-label="搜索影视资源入库">
                 <input id="movieSearchQuery" type="search" placeholder="搜索电影或剧集" aria-label="电影名或剧名，可加年份" autocomplete="off" maxlength="160" required>
                 <button type="submit">搜索</button>
+                <button id="showMovieImportTasks" type="button" aria-controls="movieImportTasks" aria-expanded="false">入库任务</button>
             </form>
             <div class="workspace-window-actions">
                 <button id="settingsWorkspace" type="button" aria-controls="workspaceSettings" aria-expanded="false">设置</button>
@@ -414,6 +423,19 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             </div>
         </header>
         <div class="workspace-body">
+            <section id="movieImportTasks" aria-labelledby="movieImportTasksTitle" hidden>
+                <div class="movie-import-tasks-header">
+                    <div><h3 id="movieImportTasksTitle">入库任务</h3><p id="movieImportTaskSummary">本页暂无入库任务</p></div>
+                    <button id="closeMovieImportTasks" type="button">收起</button>
+                </div>
+                <ul id="movieImportTaskList" tabindex="0" aria-label="入库任务列表"></ul>
+                <template id="movieImportTaskRow"><li class="movie-import-task">
+                    <h4></h4>
+                    <p class="movie-import-task-name"></p>
+                    <p class="movie-import-task-status"></p>
+                    <p class="movie-import-task-id" hidden></p>
+                </li></template>
+            </section>
             <section id="movieResults" aria-label="影视搜索结果" hidden>
                 <p id="movieSearchSummary" role="status"></p>
                 <div id="movieSearchResults" tabindex="0" aria-label="作品列表"></div>
@@ -679,12 +701,14 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         }
         arrangeToolPane(pane);
         const movieResults = root.querySelector('#movieResults');
-        pane.querySelector('.tool-surface').prepend(movieResults);
+        const movieImportTasks = root.querySelector('#movieImportTasks');
+        pane.querySelector('.tool-surface').prepend(movieImportTasks, movieResults);
         const elements = new Map();
         const settingsSections = [];
         const ui = {
             movieSearch,
             movieResults,
+            movieImportTasks,
             get: (name) => {
                 if (!elements.has(name))
                     elements.set(

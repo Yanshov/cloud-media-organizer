@@ -654,6 +654,60 @@ async function loadImportWork(client, match, season, check) {
     };
 }
 
+/** Shows import progress for this page, including after a new search replaces the result cards. */
+function createMovieImportTaskList(form, panel) {
+    const button = form.querySelector('#showMovieImportTasks');
+    const close = panel.querySelector('#closeMovieImportTasks');
+    const summary = panel.querySelector('#movieImportTaskSummary');
+    const list = panel.querySelector('#movieImportTaskList');
+    const template = panel.querySelector('#movieImportTaskRow');
+    const tasks = new Map();
+    const setOpen = (open) => {
+        panel.hidden = !open;
+        button.setAttribute('aria-expanded', String(open));
+        if (open) panel.scrollIntoView?.({ block: 'nearest' });
+    };
+    button.onclick = () => setOpen(panel.hidden);
+    close.onclick = () => {
+        setOpen(false);
+        button.focus();
+    };
+    return ({ work, candidate }) => {
+        const row = template.content.firstElementChild.cloneNode(true);
+        const heading = row.querySelector('h4');
+        const status = row.querySelector('.movie-import-task-status');
+        const receipt = row.querySelector('.movie-import-task-id');
+        heading.textContent = candidate.episode
+            ? `${work.title} · 第 ${candidate.episode.season} 季第 ${candidate.episode.episode} 集`
+            : work.title;
+        row.querySelector('.movie-import-task-name').textContent = candidate.filename;
+        list.prepend(row);
+        return (message, stage, taskId) => {
+            status.textContent = message;
+            if (taskId) {
+                receipt.textContent = '任务号 ' + taskId;
+                receipt.hidden = false;
+            }
+            tasks.set(row, stage);
+            const finished = [...tasks].filter(([, state]) =>
+                ['complete', 'attention', 'submitted'].includes(state)
+            );
+            const active = tasks.size - finished.length;
+            for (const [oldRow] of finished.slice(0, Math.max(0, finished.length - 200))) {
+                tasks.delete(oldRow);
+                oldRow.remove();
+            }
+            const stages = [...tasks.values()];
+            button.textContent = active ? `入库任务 (${active})` : '入库任务';
+            summary.textContent = [
+                '进行中 ' + active,
+                '已整理 ' + stages.filter((state) => state === 'complete').length,
+                '待处理 ' + stages.filter((state) => state === 'attention').length,
+            ].join(' · ');
+        };
+    };
+}
+
 /** Connects title search and independent resource cards to the workspace. */
 function initMovieSearch(ui, log, processImport) {
     const form = ui.movieSearch;
@@ -664,6 +718,7 @@ function initMovieSearch(ui, log, processImport) {
     const template = section.querySelector('#movieSearchCard');
     const seasonTemplate = section.querySelector('#movieSearchSeason');
     const releaseTemplate = section.querySelector('#movieSearchRelease');
+    const addTask = createMovieImportTaskList(form, ui.movieImportTasks);
     const submitted = new Map();
     const submitting = new Set();
     const directoryQueues = new Map();
@@ -844,6 +899,7 @@ function initMovieSearch(ui, log, processImport) {
             let reservedKey;
             let targetFolderKey;
             let blocked = false;
+            let updateTask;
             const revision = ++importRevision;
             activeSubmissions++;
             importStage = 'submitting';
@@ -898,6 +954,8 @@ function initMovieSearch(ui, log, processImport) {
                 }
                 submitting.add(key);
                 reservedKey = key;
+                updateTask = addTask({ work, candidate });
+                updateTask('正在解析资源', 'submitting');
                 const receipt = await importMovieRelease(candidate, folder, session, requestJson, log);
                 const { taskId } = receipt;
                 const message = (enqueueImport ? '已提交，等待云添加完成 · ' : '已提交 · ') + folder.path;
@@ -908,6 +966,7 @@ function initMovieSearch(ui, log, processImport) {
                 episodeHandled = true;
                 status.textContent = message;
                 status.title = '任务号 ' + taskId;
+                updateTask(message, importStage, taskId);
                 log('入库已提交 · 任务号 ' + taskId + ' · 目标 ' + folder.path);
                 try {
                     rememberMovieImport(account, folder, work, receipt);
@@ -936,6 +995,7 @@ function initMovieSearch(ui, log, processImport) {
                     },
                     report(message, stage) {
                         const detail = '任务号 ' + taskId;
+                        updateTask(message, stage);
                         const current = feedback.get(candidate.hash);
                         if (current) feedback.set(candidate.hash, { ...current, message, detail });
                         if (submitted.has(key)) submitted.set(key, { message, stage });
@@ -961,6 +1021,8 @@ function initMovieSearch(ui, log, processImport) {
                     evict(submitted, 100);
                 }
                 status.textContent = error.message;
+                updateTask ??= addTask({ work, candidate });
+                updateTask((error.uncertain ? '入库待核对 · ' : '入库失败 · ') + error.message, 'attention');
                 if (error.accountChanged || error.directoryChanged) throw error;
                 return error.uncertain ? 'uncertain' : 'failed';
             } finally {

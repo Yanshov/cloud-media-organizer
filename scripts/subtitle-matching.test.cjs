@@ -651,7 +651,37 @@ test('movie search advances manually before and after imports and logs service o
 /** Provides the workspace form and result card controls for the import controller. */
 function setupImportForm(matcher, logs, processImport) {
     const input = { value: 'Example' };
-    const form = { querySelector: () => input };
+    const taskButton = {
+        setAttribute(name, value) {
+            this[name] = value;
+        },
+        focus() {},
+    };
+    const form = { querySelector: (selector) => (selector === '#showMovieImportTasks' ? taskButton : input) };
+    const taskRows = [];
+    const taskSummary = {};
+    const taskClose = {};
+    const taskElements = {
+        '#closeMovieImportTasks': taskClose,
+        '#movieImportTaskSummary': taskSummary,
+        '#movieImportTaskList': { prepend: (row) => taskRows.unshift(row) },
+        '#movieImportTaskRow': {
+            content: {
+                firstElementChild: {
+                    cloneNode() {
+                        const fields = {
+                            h4: {},
+                            '.movie-import-task-name': {},
+                            '.movie-import-task-status': {},
+                            '.movie-import-task-id': {},
+                        };
+                        return { querySelector: (selector) => fields[selector] };
+                    },
+                },
+            },
+        },
+    };
+    const movieImportTasks = { hidden: true, querySelector: (selector) => taskElements[selector] };
     const summary = {};
     const results = {
         cards: [],
@@ -764,11 +794,11 @@ function setupImportForm(matcher, logs, processImport) {
     };
     const section = { querySelector: (selector) => elements[selector] };
     matcher.initMovieSearch(
-        { movieSearch: form, movieResults: section, get: () => ({ value: 'test-key' }) },
+        { movieSearch: form, movieResults: section, movieImportTasks, get: () => ({ value: 'test-key' }) },
         (line) => logs.push(line),
         processImport
     );
-    return { input, form, results, summary };
+    return { input, form, results, summary, movieImportTasks, taskRows, taskSummary, taskButton, taskClose };
 }
 
 /** Simulates directory creation and readback for season imports. */
@@ -1241,42 +1271,69 @@ test(
         );
         matcher.capture.token = 'test-token';
         const logs = [];
-        const { form, results } = setupImportForm(
-            matcher,
-            {
-                push(line) {
-                    logs.push(line);
-                    if (line === '空来源目录已移入回收站 · Example') finishCleanup();
+        const { input, form, results, movieImportTasks, taskRows, taskSummary, taskButton, taskClose } =
+            setupImportForm(
+                matcher,
+                {
+                    push(line) {
+                        logs.push(line);
+                        if (line === '空来源目录已移入回收站 · Example') finishCleanup();
+                    },
                 },
-            },
-            async (entries) => {
-                assert.deepEqual(Array.from(entries, ({ job }) => job.work.episode.episode).sort(), [1, 2]);
-                for (const { job } of entries) {
-                    job.report('正在查找字幕', 'searching');
-                    assert.match(results.cards[0].progressText.textContent, /处理中/);
-                    assert.match(
-                        results.cards[0].entries.rows[job.work.episode.episode - 1].status.textContent,
-                        /正在查找字幕/
+                async (entries) => {
+                    assert.deepEqual(
+                        Array.from(entries, ({ job }) => job.work.episode.episode).sort(),
+                        [1, 2]
                     );
-                    job.queueCleanup([attachmentFolder], '300');
-                    job.report('已整理', 'complete');
+                    for (const { job } of entries) {
+                        job.report('正在查找字幕', 'searching');
+                        const row = taskRows.find((item) =>
+                            item
+                                .querySelector('h4')
+                                .textContent.endsWith('第 ' + job.work.episode.episode + ' 集')
+                        );
+                        assert.match(
+                            row.querySelector('.movie-import-task-status').textContent,
+                            /正在查找字幕/
+                        );
+                        assert.match(row.querySelector('.movie-import-task-id').textContent, /任务号/);
+                        job.queueCleanup([attachmentFolder], '300');
+                        job.report('已整理', 'complete');
+                    }
                 }
-            }
-        );
+            );
         await form.onsubmit({ preventDefault() {} });
         const [season] = results.cards;
         await season.episodeForm.onsubmit({ preventDefault() {} });
         await season.batch.onclick();
         assert.match(season.progressText.textContent, /等待云添加 2/);
+        assert.equal(taskButton.textContent, '入库任务 (2)');
+        taskButton.onclick();
+        assert.equal(movieImportTasks.hidden, false);
         await timers.shift()();
         assert.equal(season.progress.value, 0);
         assert.match(season.entries.rows[0].status.textContent, /等待本批云添加结束/);
         assert.deepEqual(removed, []);
+        input.value = 'Another title';
+        input.oninput();
+        await form.onsubmit({ preventDefault() {} });
+        assert.equal(results.cards.length, 0);
+        assert.equal(movieImportTasks.hidden, false);
+        assert.equal(taskRows.length, 2);
+        taskClose.onclick();
+        assert.equal(movieImportTasks.hidden, true);
         secondReady = true;
         await timers.shift()();
         await cleanupDone;
         assert.equal(season.progress.value, 2);
         assert.match(season.progressText.textContent, /已整理 2\/2 集/);
+        taskButton.onclick();
+        assert.equal(movieImportTasks.hidden, false);
+        assert.match(taskSummary.textContent, /已整理 2/);
+        assert.equal(taskButton.textContent, '入库任务');
+        assert.ok(
+            taskRows.every((row) => row.querySelector('.movie-import-task-status').textContent === '已整理')
+        );
         assert.deepEqual(removed, ['102', '101']);
         assert.deepEqual(
             folders.get('42').map((node) => node.fileId),
