@@ -688,10 +688,13 @@ function createMovieImportTaskList(form, panel) {
                 receipt.textContent = '任务号 ' + taskId;
                 receipt.hidden = false;
             }
-            tasks.set(row, stage);
-            const finished = [...tasks].filter(([, state]) =>
-                ['complete', 'attention', 'submitted'].includes(state)
-            );
+            if (stage === 'complete') {
+                tasks.delete(row);
+                row.remove();
+            } else {
+                tasks.set(row, stage);
+            }
+            const finished = [...tasks].filter(([, state]) => state === 'attention' || state === 'submitted');
             const active = tasks.size - finished.length;
             for (const [oldRow] of finished.slice(0, Math.max(0, finished.length - 200))) {
                 tasks.delete(oldRow);
@@ -699,11 +702,9 @@ function createMovieImportTaskList(form, panel) {
             }
             const stages = [...tasks.values()];
             button.textContent = active ? `入库任务 (${active})` : '入库任务';
-            summary.textContent = [
-                '进行中 ' + active,
-                '已整理 ' + stages.filter((state) => state === 'complete').length,
-                '待处理 ' + stages.filter((state) => state === 'attention').length,
-            ].join(' · ');
+            summary.textContent = tasks.size
+                ? '进行中 ' + active + ' · 待处理 ' + stages.filter((state) => state === 'attention').length
+                : '本页暂无入库任务';
         };
     };
 }

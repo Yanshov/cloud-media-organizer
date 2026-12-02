@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      1.0.58
+// @version      1.0.59
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
     'use strict';
-    const VERSION = '1.0.58';
+    const VERSION = '1.0.59';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const nativeFetch = page.fetch.bind(page);
     const capture = { token: '' };
@@ -4979,9 +4979,14 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                     receipt.textContent = '任务号 ' + taskId;
                     receipt.hidden = false;
                 }
-                tasks.set(row, stage);
-                const finished = [...tasks].filter(([, state]) =>
-                    ['complete', 'attention', 'submitted'].includes(state)
+                if (stage === 'complete') {
+                    tasks.delete(row);
+                    row.remove();
+                } else {
+                    tasks.set(row, stage);
+                }
+                const finished = [...tasks].filter(
+                    ([, state]) => state === 'attention' || state === 'submitted'
                 );
                 const active = tasks.size - finished.length;
                 for (const [oldRow] of finished.slice(0, Math.max(0, finished.length - 200))) {
@@ -4990,11 +4995,12 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 }
                 const stages = [...tasks.values()];
                 button.textContent = active ? `入库任务 (${active})` : '入库任务';
-                summary.textContent = [
-                    '进行中 ' + active,
-                    '已整理 ' + stages.filter((state) => state === 'complete').length,
-                    '待处理 ' + stages.filter((state) => state === 'attention').length,
-                ].join(' · ');
+                summary.textContent = tasks.size
+                    ? '进行中 ' +
+                      active +
+                      ' · 待处理 ' +
+                      stages.filter((state) => state === 'attention').length
+                    : '本页暂无入库任务';
             };
         };
     }

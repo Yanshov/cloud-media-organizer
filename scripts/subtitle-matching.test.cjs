@@ -675,7 +675,12 @@ function setupImportForm(matcher, logs, processImport) {
                             '.movie-import-task-status': {},
                             '.movie-import-task-id': {},
                         };
-                        return { querySelector: (selector) => fields[selector] };
+                        return {
+                            querySelector: (selector) => fields[selector],
+                            remove() {
+                                taskRows.splice(taskRows.indexOf(this), 1);
+                            },
+                        };
                     },
                 },
             },
@@ -1299,6 +1304,7 @@ test(
                         assert.match(row.querySelector('.movie-import-task-id').textContent, /任务号/);
                         job.queueCleanup([attachmentFolder], '300');
                         job.report('已整理', 'complete');
+                        assert.ok(!taskRows.includes(row));
                     }
                 }
             );
@@ -1329,11 +1335,9 @@ test(
         assert.match(season.progressText.textContent, /已整理 2\/2 集/);
         taskButton.onclick();
         assert.equal(movieImportTasks.hidden, false);
-        assert.match(taskSummary.textContent, /已整理 2/);
+        assert.equal(taskSummary.textContent, '本页暂无入库任务');
         assert.equal(taskButton.textContent, '入库任务');
-        assert.ok(
-            taskRows.every((row) => row.querySelector('.movie-import-task-status').textContent === '已整理')
-        );
+        assert.deepEqual(taskRows, []);
         assert.deepEqual(removed, ['102', '101']);
         assert.deepEqual(
             folders.get('42').map((node) => node.fileId),
