@@ -323,13 +323,13 @@ async function matchImportedMovies(rows, { session, source }, check, log) {
 /** Waits for known imports in batches and processes each verified result once in this tab. */
 function createMovieImportQueue(processImport, log, schedule = setTimeout, onIdle = () => {}) {
     const pending = new Map();
+    const ready = new Map();
     let running = false;
     let processing = 0;
     const notifyIdle = () => {
-        if (!pending.size && !processing) onIdle();
+        if (!pending.size && !ready.size && !processing) onIdle();
     };
     const poll = async () => {
-        const ready = [];
         try {
             for (const jobs of groupBatch([...pending.values()], (job) => job.account)) {
                 for (let offset = 0; offset < jobs.length; offset += 50) {
@@ -381,21 +381,31 @@ function createMovieImportQueue(processImport, log, schedule = setTimeout, onIdl
                             continue;
                         }
                         pending.delete(job.key);
-                        job.report(
-                            state === 5 ? '云添加部分已完成 · 等待检查所选视频' : '云添加完成 · 等待检查字幕',
-                            'checking'
-                        );
-                        ready.push({ job, task });
+                        if (job.batch) job.report('已落盘 · 等待本批云添加结束');
+                        ready.set(job.key, { job, task });
                     }
                 }
             }
         } finally {
-            if (ready.length) {
+            const waitingBatches = new Set([...pending.values()].map((job) => job.batch));
+            const completed = [...ready.values()].filter(
+                ({ job }) => !job.batch || (!job.batch.submitting && !waitingBatches.has(job.batch))
+            );
+            for (const entries of groupBatch(completed, ({ job }) => job.batch)) {
+                for (const { job, task } of entries) {
+                    ready.delete(job.key);
+                    job.report(
+                        Number(task.status) === 5
+                            ? '云添加部分已完成 · 等待检查所选视频'
+                            : '云添加完成 · 等待检查字幕',
+                        'checking'
+                    );
+                }
                 processing++;
                 void Promise.resolve()
-                    .then(() => processImport(ready))
+                    .then(() => processImport(entries))
                     .catch((error) => {
-                        for (const { job } of ready)
+                        for (const { job } of entries)
                             job.report('自动处理待确认 · ' + error.message, 'attention');
                     })
                     .finally(() => {
@@ -403,14 +413,14 @@ function createMovieImportQueue(processImport, log, schedule = setTimeout, onIdl
                         notifyIdle();
                     });
             }
-            if (pending.size) schedule(poll, 10000);
+            if (pending.size || ready.size) schedule(poll, 10000);
             else running = false;
             notifyIdle();
         }
     };
     return (job) => {
         const key = JSON.stringify([job.account, job.receipt.taskId]);
-        if (pending.has(key)) return;
+        if (pending.has(key) || ready.has(key)) return;
         let previousMessage;
         pending.set(key, {
             ...job,
@@ -890,6 +900,7 @@ function initMovieSearch(ui, log, processImport) {
                 if (enqueueImport) importsIdle = false;
                 enqueueImport?.({
                     account,
+                    batch: context.batch,
                     folder,
                     work,
                     receipt,
@@ -1105,8 +1116,9 @@ function initMovieSearch(ui, log, processImport) {
             };
             let attempted = 0,
                 failure = '';
+            const batch = { submitting: true };
             try {
-                const context = importContext();
+                const context = { ...importContext(), batch };
                 status.textContent = '正在提交 ' + targets.length + ' 集…';
                 await forEachConcurrent(targets, 3, async (target) => {
                     counts[await target.importCandidate(context)]++;
@@ -1116,6 +1128,7 @@ function initMovieSearch(ui, log, processImport) {
             } catch (error) {
                 failure = error.message;
             } finally {
+                batch.submitting = false;
                 const progress = [
                     '已提交 ' + counts.submitted + ' 集',
                     counts.failed && '失败 ' + counts.failed + ' 集',

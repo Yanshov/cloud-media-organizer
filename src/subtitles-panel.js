@@ -1,6 +1,6 @@
-function subtitleSearchGroups(rows) {
-    // A season runs sequentially so the first episode can establish shared caches.
-    return groupBatch(rows, (row) => {
+function subtitleSearchGroups(items, rowOf = (row) => row) {
+    return groupBatch(items, (item) => {
+        const row = rowOf(item);
         const { parsed } = row;
         return parsed.tv
             ? JSON.stringify([parsed.tmdbId || '', titleKey(parsed.query), parsed.year || '', parsed.season])
@@ -472,6 +472,38 @@ function checkSubtitleWriteDirectory(row, name, nodes) {
     if (before.length !== after.length || before.some((sub, index) => sub !== after[index]))
         throw new Error('目录中的关联字幕已变化，请重新检查目录');
 }
+
+/** Rejects an incomplete or conflicting batch before any subtitle is uploaded. */
+function seasonSubtitleBatchIssue(entries, expectedCount) {
+    if (entries.length !== expectedCount) return '本批剧集未全部通过正文检查';
+    if (new Set(entries.map(subtitleWriteDestination)).size !== entries.length)
+        return '本批剧集存在同目录同名字幕';
+    return '';
+}
+
+/** Checks current directory contents and prepares all bytes for a season upload. */
+async function prepareSeasonSubtitleWrites(entries, source, read, check, log) {
+    const children = cachedDriveChildren(source, new Map(), check);
+    const prepared = new Map();
+    let totalBytes = 0;
+    await batchStage(
+        entries,
+        '剧集写入前核对',
+        log,
+        async (entry, verify) => {
+            const bytes = await read(entry, verify);
+            const nodes = await children(entry.row.node.parentId);
+            verify();
+            checkSubtitleWriteDirectory(entry.row, entry.name, nodes);
+            totalBytes += bytes.length;
+            if (totalBytes > SUBTITLE_BATCH_LIMIT) throw new Error('整批剧集字幕超过 64 MiB，请缩小选区');
+            prepared.set(entry, bytes);
+        },
+        check,
+        4
+    );
+    return prepared;
+}
 function subtitleOrganizeHints(row) {
     const sub = row.complete
             ? row.verifiedSubtitle
@@ -695,33 +727,12 @@ async function prepareMovieImport(job, task, config, log, drives) {
     return { job, row, media, source, drive, sourceFolders, coverage };
 }
 
-/** Fills missing subtitles and organizes the verified files. */
-async function finishPreparedMovieImport(prepared, config, service, log, pausedDownloads) {
-    const { job, row, media, source, drive, sourceFolders, coverage } = prepared;
+/** Organizes files after subtitle coverage has been confirmed. */
+async function finishPreparedMovieImport(prepared, log) {
+    const { job, row, media, source, sourceFolders, coverage } = prepared;
     const { node } = row;
     const { report, session } = job;
     const check = () => {};
-    let subtitleResult = coverage;
-    if (!subtitleResult) {
-        report('正在查找字幕', 'searching');
-        await searchSubtitleSources(row, config, service, log, check);
-        let subtitle;
-        try {
-            subtitle = await downloadPanelSubtitle(row, config, service, log, check, {
-                pausedDownloads,
-                makeName: ({ name, language }) => {
-                    const ext = name.split('.').at(-1).toLowerCase();
-                    return subtitleUploadName(`${mediaStem(node.name)}.${language}.${ext}`, ext);
-                },
-            });
-        } catch (error) {
-            if (error.stop || error.phase === 'drive-auth') throw error;
-            return { message: '字幕仍待补齐 · ' + error.message, stage: 'attention' };
-        }
-        report('正在补齐并核验字幕', 'filling');
-        await savePanelSubtitle(drive, row, subtitle, (phase) => log('自动补齐', phase), check);
-        subtitleResult = '字幕已补齐并核验';
-    }
 
     const items = mediaOrganizationItems(
         media,
@@ -763,7 +774,7 @@ async function finishPreparedMovieImport(prepared, config, service, log, pausedD
         sourceFolders.filter((folder) => folder.id !== node.parentId),
         node.parentId
     );
-    return { message: '已整理 · ' + subtitleResult, stage: 'complete' };
+    report('已整理 · ' + coverage, 'complete');
 }
 
 /** Checks embedded tracks first, then verifies existing sidecars. */
@@ -790,9 +801,99 @@ async function checkMovieImportSubtitles(row, drive, config, report, log, check)
 function createMovieImportProcessor(settings, service, log) {
     const inspect = subtitleRequestPool(0, 4, prepareMovieImport);
     const prepareSeason = subtitleRequestPool(0, 2, (rows, config) => service.prepareSeason?.(rows, config));
+    const fill = subtitleRequestPool(0, 4, async (item, config, pausedDownloads, check) => {
+        const { job, row } = item;
+        job.report('正在查找字幕', 'searching');
+        await searchSubtitleSources(row, config, service, log, check);
+        return downloadPanelSubtitle(row, config, service, log, check, {
+            pausedDownloads,
+            makeName: ({ name, language }) => {
+                const ext = name.split('.').at(-1).toLowerCase();
+                return subtitleUploadName(`${mediaStem(row.node.name)}.${language}.${ext}`, ext);
+            },
+        });
+    });
+    const save = subtitleRequestPool(0, 4, savePanelSubtitle);
     const finish = subtitleRequestPool(0, 4, finishPreparedMovieImport);
     const drives = new Map();
-    const reportError = (job, error) => job.report('自动处理待确认 · ' + error.message, 'attention');
+    const reportError = (job, error) =>
+        job.report('自动处理待确认 · ' + error.message + ' · 可用「识别并检查」继续处理', 'attention');
+    const supplement = async (group, config, pausedDownloads) => {
+        const season = group[0].row.parsed.tv;
+        const check = () => {};
+        if (season) {
+            for (const { job } of group) job.report('正在查找整季字幕', 'searching');
+            try {
+                await prepareSeason(
+                    group.map(({ row }) => row),
+                    config
+                );
+            } catch (error) {
+                log('自动整季准备失败', error.message);
+            }
+        }
+        const entries = [];
+        const failures = new Map();
+        let stagedBytes = 0;
+        await Promise.all(
+            group.map(async (item) => {
+                try {
+                    const subtitle = await fill(item, config, pausedDownloads, check);
+                    if (season && stagedBytes + subtitle.bytes.length > SUBTITLE_BATCH_LIMIT)
+                        throw new Error('整批剧集字幕超过 64 MiB，请缩小选区');
+                    stagedBytes += subtitle.bytes.length;
+                    entries.push({ item, row: item.row, ...subtitle });
+                } catch (error) {
+                    failures.set(item, error.message);
+                }
+            })
+        );
+        let issue = season ? seasonSubtitleBatchIssue(entries, group.length) : '';
+        if (season && !issue) {
+            try {
+                for (const { job } of group) job.report('正在核对整批字幕', 'filling');
+                await prepareSeasonSubtitleWrites(
+                    entries,
+                    group[0].source,
+                    (entry) => entry.bytes,
+                    check,
+                    (message) => log('批量统计', message)
+                );
+            } catch (error) {
+                issue = error.message;
+            }
+        }
+        if (issue) {
+            const [firstFailure] = failures;
+            for (const item of group) {
+                const failure = failures.has(item) ? [item, failures.get(item)] : firstFailure;
+                const reason = failure ? failure[0].row.node.name + ' · ' + failure[1] : '';
+                const detail = ['整批补齐暂缓', issue, reason, '可用「识别并检查」继续处理']
+                    .filter(Boolean)
+                    .join(' · ');
+                item.job.report(detail, 'attention');
+            }
+            return;
+        }
+        for (const [item, reason] of failures)
+            item.job.report('字幕仍待补齐 · ' + reason + ' · 可用「识别并检查」继续处理', 'attention');
+        await Promise.all(
+            entries.map(async (entry) => {
+                const { item, row } = entry;
+                item.job.report('正在补齐并核验字幕', 'filling');
+                try {
+                    await save(item.drive, row, entry, (phase) => log('自动补齐', phase), check);
+                    item.coverage = '字幕已补齐并核验';
+                } catch (error) {
+                    const label = error.pendingUpload ? '字幕上传待对账' : '字幕补齐失败';
+                    item.job.report(
+                        label + ' · ' + error.message + ' · 可用「识别并检查」继续处理',
+                        'attention'
+                    );
+                }
+            })
+        );
+    };
     return async (entries) => {
         const config = settings();
         const pausedDownloads = new Set();
@@ -806,28 +907,24 @@ function createMovieImportProcessor(settings, service, log) {
             })
         );
         const items = checked.filter(Boolean);
-        const seasonSearches = new Map();
-        for (const group of subtitleSearchGroups(
-            items.filter((item) => !item.coverage && item.row.parsed.tv).map((item) => item.row)
-        )) {
-            const preparation = prepareSeason(group, config).catch((error) => {
-                log('自动整季准备失败', error.message);
-            });
-            for (const row of group) seasonSearches.set(row, preparation);
-        }
         await Promise.all(
-            items.map(async (item) => {
-                try {
-                    if (seasonSearches.has(item.row)) {
-                        item.job.report('正在查找整季字幕', 'searching');
-                        await seasonSearches.get(item.row);
-                    }
-                    const { message, stage } = await finish(item, config, service, log, pausedDownloads);
-                    item.job.report(message, stage);
-                } catch (error) {
-                    reportError(item.job, error);
-                }
-            })
+            groupBatch(items, ({ job }) => job.account ?? job.session.token).flatMap((account) =>
+                subtitleSearchGroups(account, ({ row }) => row).map(async (group) => {
+                    const missing = group.filter((item) => !item.coverage);
+                    if (missing.length) await supplement(missing, config, pausedDownloads);
+                    await Promise.all(
+                        group
+                            .filter((item) => item.coverage)
+                            .map(async (item) => {
+                                try {
+                                    await finish(item, log);
+                                } catch (error) {
+                                    reportError(item.job, error);
+                                }
+                            })
+                    );
+                })
+            )
         );
     };
 }
@@ -2187,26 +2284,14 @@ function initSubtitles(flow) {
                     await writeEntries(entries);
                     continue;
                 }
-                const children = cachedDriveChildren(subtitleContext.source, new Map(), verify);
-                const prepared = new Map();
-                let totalBytes = 0;
+                let prepared;
                 try {
-                    await batchStage(
+                    prepared = await prepareSeasonSubtitleWrites(
                         entries,
-                        '剧集写入前核对',
-                        batchLog,
-                        async (entry, check) => {
-                            const bytes = await readPrepared(entry, check);
-                            const nodes = await children(entry.row.node.parentId);
-                            check();
-                            checkSubtitleWriteDirectory(entry.row, entry.name, nodes);
-                            totalBytes += bytes.length;
-                            if (totalBytes > SUBTITLE_BATCH_LIMIT)
-                                throw new Error('整批剧集字幕超过 64 MiB，请缩小选区');
-                            prepared.set(entry, bytes);
-                        },
+                        subtitleContext.source,
+                        readPrepared,
                         verify,
-                        4
+                        batchLog
                     );
                 } catch (error) {
                     verify();
@@ -3132,12 +3217,7 @@ function initSubtitles(flow) {
             );
             if (!rows[0].parsed.tv) return plan;
             const staged = plan.filter((entry) => entry.state === 'ready');
-            const reason =
-                staged.length !== rows.length
-                    ? '本批剧集未全部通过正文检查'
-                    : new Set(staged.map(subtitleWriteDestination)).size !== staged.length
-                      ? '本批剧集存在同目录同名字幕'
-                      : '';
+            const reason = seasonSubtitleBatchIssue(staged, rows.length);
             if (reason) {
                 for (const entry of staged) Object.assign(entry, { state: 'invalid', reason });
                 diag('整批暂缓', reason);

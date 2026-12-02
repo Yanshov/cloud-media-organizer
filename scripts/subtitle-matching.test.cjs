@@ -34,8 +34,23 @@ function loadMatcher(storage = new Map(), fetchRequest = fetch, binaryRequest, e
         }
     );
     matcher.finishMovieImport = async (job, task, config, service, log) => {
-        const prepared = await matcher.prepareMovieImport(job, task, config, log, new Map());
-        return matcher.finishPreparedMovieImport(prepared, config, service, log);
+        let result;
+        await matcher.createMovieImportProcessor(
+            () => config,
+            service,
+            log
+        )([
+            {
+                job: {
+                    ...job,
+                    report: (message, stage) => {
+                        result = { message, stage };
+                    },
+                },
+                task,
+            },
+        ]);
+        return result;
     };
     return matcher;
 }
@@ -1146,10 +1161,6 @@ test(
         let created = 0;
         let submitted = 0;
         let secondReady = false;
-        let finishFirst;
-        const firstDone = new Promise((resolve) => {
-            finishFirst = resolve;
-        });
         let finishCleanup;
         const cleanupDone = new Promise((resolve) => {
             finishCleanup = resolve;
@@ -1235,19 +1246,21 @@ test(
             {
                 push(line) {
                     logs.push(line);
-                    if (line.includes('E01.mkv · 已整理')) finishFirst();
                     if (line === '空来源目录已移入回收站 · Example') finishCleanup();
                 },
             },
-            async ([{ job }]) => {
-                job.report('正在查找字幕', 'searching');
-                assert.match(results.cards[0].progressText.textContent, /处理中/);
-                assert.match(
-                    results.cards[0].entries.rows[Number(job.receipt.taskId) - 1].status.textContent,
-                    /正在查找字幕/
-                );
-                job.queueCleanup([attachmentFolder], '300');
-                job.report('已整理', 'complete');
+            async (entries) => {
+                assert.deepEqual(Array.from(entries, ({ job }) => job.work.episode.episode).sort(), [1, 2]);
+                for (const { job } of entries) {
+                    job.report('正在查找字幕', 'searching');
+                    assert.match(results.cards[0].progressText.textContent, /处理中/);
+                    assert.match(
+                        results.cards[0].entries.rows[job.work.episode.episode - 1].status.textContent,
+                        /正在查找字幕/
+                    );
+                    job.queueCleanup([attachmentFolder], '300');
+                    job.report('已整理', 'complete');
+                }
             }
         );
         await form.onsubmit({ preventDefault() {} });
@@ -1256,8 +1269,8 @@ test(
         await season.batch.onclick();
         assert.match(season.progressText.textContent, /等待云添加 2/);
         await timers.shift()();
-        await firstDone;
-        assert.equal(season.progress.value, 1);
+        assert.equal(season.progress.value, 0);
+        assert.match(season.entries.rows[0].status.textContent, /等待本批云添加结束/);
         assert.deepEqual(removed, []);
         secondReady = true;
         await timers.shift()();
@@ -1332,10 +1345,11 @@ test('search import queue waits for cloud completion and dispatches only success
     assert.equal(timers.length, 0);
 });
 
-test('completed episodes in the same directory are checked concurrently and share one season lookup', async () => {
+test('completed episodes share one lookup and a failed subtitle check holds back the batch', async () => {
     const started = [];
     const prepared = [];
-    const stages = [];
+    const downloaded = [];
+    const failures = new Map();
     let releaseReads;
     const bothReading = new Promise((resolve) => {
         releaseReads = resolve;
@@ -1356,8 +1370,26 @@ test('completed episodes in the same directory are checked concurrently and shar
             async prepareSeason(rows) {
                 prepared.push(Array.from(rows, (row) => row.parsed.episode));
             },
-            async thunderSearch() {
-                return [];
+            async thunderSearch(row) {
+                return [
+                    {
+                        name: `Example.S01E0${row.parsed.episode}.zh-cn.srt`,
+                        ext: 'srt',
+                        language: 'zh-cn',
+                        titleMatched: true,
+                        source: '迅雷',
+                    },
+                ];
+            },
+            async fetchFile(candidate) {
+                downloaded.push(candidate.name);
+                const content = candidate.name.includes('E01')
+                    ? '1\n00:02:01,000 --> 00:02:09,000\n画面上是中文字幕。\n'
+                    : '<html>Not a subtitle</html>';
+                return {
+                    result: { fileName: candidate.name, ext: 'srt' },
+                    bytes: new TextEncoder().encode(content),
+                };
             },
         },
         () => {}
@@ -1383,13 +1415,21 @@ test('completed episodes in the same directory are checked concurrently and shar
                         started.push(file.fileId);
                         if (started.length === 2) releaseReads();
                     }
-                    if (stage === 'attention') stages.push(file.fileId);
+                    if (stage === 'attention') failures.set(file.fileId, message);
                 },
             },
         }))
     );
     assert.deepEqual(prepared, [[1, 2]]);
-    assert.deepEqual(stages.sort(), ['1', '2']);
+    assert.deepEqual([...new Set(downloaded)].sort(), [
+        'Example.S01E01.zh-cn.srt',
+        'Example.S01E02.zh-cn.srt',
+    ]);
+    assert.equal(failures.size, 2);
+    for (const message of failures.values()) {
+        assert.match(message, /整批补齐暂缓.*E02\.mp4.*HTML.*识别并检查/);
+        assert.doesNotMatch(message, /E01\.mp4/);
+    }
 });
 
 test('search import resolves uncertain subtitle coverage before renaming and moving', async () => {
@@ -1487,8 +1527,8 @@ test('search import resolves uncertain subtitle coverage before renaming and mov
         thunderSearch: async () => [candidate],
         fetchFile: async () => ({ result: { fileName: candidate.name, ext: 'srt' }, bytes }),
     };
-    await assert.rejects(
-        finishMovieImport(job, { fileId: '999' }, config, service, () => {}),
+    assert.match(
+        (await finishMovieImport(job, { fileId: '999' }, config, service, () => {})).message,
         /实际文件/
     );
     assert.deepEqual(writes, []);
@@ -1499,8 +1539,8 @@ test('search import resolves uncertain subtitle coverage before renaming and mov
     );
     assert.deepEqual(writes, []);
     files.get('51').push({ fileId: '200', fileName: 'Fixture.2006.1080p.mkv' });
-    await assert.rejects(
-        finishMovieImport(job, { fileId: '101' }, config, service, () => {}),
+    assert.match(
+        (await finishMovieImport(job, { fileId: '101' }, config, service, () => {})).message,
         /目标同名冲突/
     );
     assert.deepEqual(writes, ['subtitle']);
@@ -1580,14 +1620,16 @@ test('a partially completed search import moves only the verified episode and it
     };
     const logs = [];
     const task = { fileId: '43', status: 5, isDir: true };
-    await assert.rejects(
-        finishMovieImport(
-            { ...job, receipt: { file: { ...job.receipt.file, size: null } } },
-            task,
-            {},
-            {},
-            () => {}
-        ),
+    assert.match(
+        (
+            await finishMovieImport(
+                { ...job, receipt: { file: { ...job.receipt.file, size: null } } },
+                task,
+                {},
+                {},
+                () => {}
+            )
+        ).message,
         /缺少所选视频大小/
     );
     assert.deepEqual(created, []);
