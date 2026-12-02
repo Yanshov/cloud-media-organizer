@@ -643,15 +643,20 @@ async function savePanelSubtitle(
     row,
     { name, bytes, verification, language, candidate },
     progress,
-    check
+    check,
+    readDirectory
 ) {
-    const target = await enqueueByKey(subtitleWriteQueues, String(row.node.parentId || '0'), () => {
+    const write = () => {
         check();
         return drive.save(row, name, bytes, progress, check, {
             language,
+            readDirectory,
             beforeWrite: (nodes) => checkSubtitleWriteDirectory(row, name, nodes),
         });
-    });
+    };
+    const target = await (readDirectory
+        ? write()
+        : enqueueByKey(subtitleWriteQueues, String(row.node.parentId || '0'), write));
     row.subtitles.push(target);
     row.siblingNames?.add(name.toLowerCase());
     row.complete = true;
@@ -675,17 +680,21 @@ async function recoverPanelSubtitles(drive, row, report, check) {
 const movieOrganizationQueues = new Map();
 
 /** Loads a completed cloud task and checks its subtitle coverage. */
-async function prepareMovieImport(job, task, config, log, drives) {
+async function prepareMovieImport(job, task, config, log, drives, directories) {
     const { work, report } = job;
     const session = job.session;
     const source = guangyaSource(session);
     const history = mediaFileHistory(session);
     const key = session.token || session;
-    if (!drives.has(key)) drives.set(key, subtitleDrive({ session, source }));
+    if (!drives.has(key)) drives.set(key, subtitleDrive({ session, source, embeddedConcurrency: 3 }));
     const drive = drives.get(key);
     const check = () => {};
     report('正在核对落盘文件', 'checking');
-    const { node, siblings: landedSiblings, sourceFolders } = await readLandedMovieImport(job, task, source);
+    const {
+        node,
+        siblings: landedSiblings,
+        sourceFolders,
+    } = await readLandedMovieImport(job, task, source, directories);
     const { detail, title, year, type, seasonEpisodes } = work;
     const media = {
         node,
@@ -727,54 +736,152 @@ async function prepareMovieImport(job, task, config, log, drives) {
     return { job, row, media, source, drive, sourceFolders, coverage };
 }
 
-/** Organizes files after subtitle coverage has been confirmed. */
-async function finishPreparedMovieImport(prepared, log) {
-    const { job, row, media, source, sourceFolders, coverage } = prepared;
-    const { node } = row;
-    const { report, session } = job;
-    const check = () => {};
-
-    const items = mediaOrganizationItems(
+/** Plans the video and its linked subtitles for one verified import. */
+function movieImportOrganizationItems({ row, media }) {
+    return mediaOrganizationItems(
         media,
         row.subtitles.map((sub) => ({
             ...sub,
             suffix:
                 sub.suffix ??
-                mediaSubtitleSuffix(node.name, sub.name) ??
+                mediaSubtitleSuffix(row.node.name, sub.name) ??
                 (sub.language ? '.' + sub.language : ''),
         }))
     );
+}
+
+/** Shares target checks and submits independent renames and moves together. */
+async function finishPreparedMovieImports(batch, log, reportError) {
+    const [{ job, row, source, items }] = batch;
+    const { session } = job;
+    const check = () => {};
     const { id: rootId } = mediaClassificationRoot();
-    await enqueueByKey(movieOrganizationQueues, job.account ?? session.token, () =>
-        enqueueByKey(subtitleWriteQueues, String(node.parentId || '0'), async () => {
+    const destination = relativeParts(items[0].destination).slice(0, -1).join('/');
+    const targetKey = JSON.stringify([
+        job.account ?? session.token,
+        rootId,
+        destination.normalize('NFKC').toLowerCase(),
+    ]);
+    await enqueueByKey(movieOrganizationQueues, targetKey, () =>
+        enqueueByKey(subtitleWriteQueues, String(row.node.parentId || '0'), async () => {
             const children = cachedDriveChildren(source, new Map(), check);
             const targets = new Set();
-            for (const item of items) {
-                const key = item.destination.normalize('NFKC').toLowerCase();
-                if (targets.has(key) || (await mediaDestinationConflict(item, rootId, children, check)))
-                    throw new Error('目标同名冲突：' + item.destination);
-                targets.add(key);
+            const accepted = [];
+            for (const entry of batch) {
+                try {
+                    const names = new Set();
+                    for (const item of entry.items) {
+                        const key = item.destination.normalize('NFKC').toLowerCase();
+                        if (
+                            names.has(key) ||
+                            targets.has(key) ||
+                            (await mediaDestinationConflict(item, rootId, children, check))
+                        )
+                            throw new Error('目标同名冲突：' + item.destination);
+                        names.add(key);
+                    }
+                    for (const name of names) targets.add(name);
+                    accepted.push(entry);
+                } catch (error) {
+                    if (isFatalDriveError(error)) throw error;
+                    reportError(entry.job, error);
+                }
             }
+            if (!accepted.length) return;
+            const units = accepted.map((entry) => entry.items);
             const writer = mediaOrganizerWriter({ ...session, parent: rootId }, source);
-            report('正在改名和移动到 /' + items[0].destination, 'organizing');
-            await writer.prepare(items, check);
+            for (const entry of accepted)
+                entry.job.report('正在改名和移动到 /' + entry.items[0].destination, 'organizing');
+            await writer.prepare(units.flat(), check);
             await writer.validate();
-            for (const item of items) {
-                const result = item.atDestination ? '已是标准名称与位置' : await writer.execute(item, check);
+            const errors = new Map();
+            const entries = new Map(accepted.map((entry) => [entry.row.node.id, entry]));
+            const record = (item, error, result) => {
+                if (error) {
+                    if (!errors.has(item.videoId)) errors.set(item.videoId, error);
+                    return;
+                }
                 log('自动整理', '/' + item.destination + ' · ' + result);
-                if (item.node === node) {
-                    mediaRecords.remember(media);
+                if (item.node.id === item.videoId) {
+                    mediaRecords.remember(entries.get(item.videoId).media);
                     mediaRecords.save();
+                }
+            };
+            const run = async (unit) => {
+                for (const item of unit) {
+                    try {
+                        record(
+                            item,
+                            null,
+                            item.atDestination ? '已是标准名称与位置' : await writer.execute(item, check)
+                        );
+                    } catch (error) {
+                        record(item, error);
+                        if (isFatalDriveError(error)) throw error;
+                        break;
+                    }
+                }
+            };
+            let wave = [];
+            let fileCount = 0;
+            const executeWave = async () => {
+                if (!wave.length || (await writer.executeMoveBatch(wave, check, record))) return;
+                const parent = writer.renameBatchParent(wave[0]);
+                if (
+                    wave.length > 1 &&
+                    parent != null &&
+                    wave.every((unit) => writer.renameBatchParent(unit) === parent)
+                ) {
+                    if (
+                        await writer.executeRenameBatch(
+                            wave.map(([video]) => video),
+                            parent,
+                            check,
+                            record
+                        )
+                    ) {
+                        const subtitles = wave
+                            .filter(([video]) => !errors.has(video.videoId))
+                            .flatMap(([, ...linked]) => linked);
+                        if (
+                            subtitles.length &&
+                            !(await writer.executeRenameBatch(subtitles, parent, check, record))
+                        )
+                            for (const item of subtitles) await run([item]);
+                        return;
+                    }
+                }
+                for (const unit of wave) await run(unit);
+            };
+            for (const unit of units) {
+                if (fileCount + unit.length > 50) {
+                    await executeWave();
+                    wave = [];
+                    fileCount = 0;
+                }
+                wave.push(unit);
+                fileCount += unit.length;
+            }
+            await executeWave();
+            for (const entry of accepted) {
+                const {
+                    job,
+                    row: { node },
+                    sourceFolders,
+                    coverage,
+                } = entry;
+                const error = errors.get(node.id);
+                if (error) reportError(job, error);
+                else {
+                    job.queueCleanup?.(
+                        sourceFolders.filter((folder) => folder.id !== node.parentId),
+                        node.parentId
+                    );
+                    job.report('已整理 · ' + coverage, 'complete');
                 }
             }
         })
     );
-
-    job.queueCleanup?.(
-        sourceFolders.filter((folder) => folder.id !== node.parentId),
-        node.parentId
-    );
-    report('已整理 · ' + coverage, 'complete');
 }
 
 /** Checks embedded tracks first, then verifies existing sidecars. */
@@ -801,7 +908,7 @@ async function checkMovieImportSubtitles(row, drive, config, report, log, check)
 function createMovieImportProcessor(settings, service, log) {
     const inspect = subtitleRequestPool(0, 4, prepareMovieImport);
     const prepareSeason = subtitleRequestPool(0, 2, (rows, config) => service.prepareSeason?.(rows, config));
-    const fill = subtitleRequestPool(0, 4, async (item, config, pausedDownloads, check) => {
+    const fill = subtitleRequestPool(0, 6, async (item, config, pausedDownloads, check) => {
         const { job, row } = item;
         job.report('正在查找字幕', 'searching');
         await searchSubtitleSources(row, config, service, log, check);
@@ -814,7 +921,7 @@ function createMovieImportProcessor(settings, service, log) {
         });
     });
     const save = subtitleRequestPool(0, 4, savePanelSubtitle);
-    const finish = subtitleRequestPool(0, 4, finishPreparedMovieImport);
+    const finish = subtitleRequestPool(0, 2, finishPreparedMovieImports);
     const drives = new Map();
     const reportError = (job, error) =>
         job.report('自动处理待确认 · ' + error.message + ' · 可用「识别并检查」继续处理', 'attention');
@@ -878,29 +985,48 @@ function createMovieImportProcessor(settings, service, log) {
         for (const [item, reason] of failures)
             item.job.report('字幕仍待补齐 · ' + reason + ' · 可用「识别并检查」继续处理', 'attention');
         await Promise.all(
-            entries.map(async (entry) => {
-                const { item, row } = entry;
-                item.job.report('正在补齐并核验字幕', 'filling');
-                try {
-                    await save(item.drive, row, entry, (phase) => log('自动补齐', phase), check);
-                    item.coverage = '字幕已补齐并核验';
-                } catch (error) {
-                    const label = error.pendingUpload ? '字幕上传待对账' : '字幕补齐失败';
-                    item.job.report(
-                        label + ' · ' + error.message + ' · 可用「识别并检查」继续处理',
-                        'attention'
+            groupBatch(entries, ({ row }) => String(row.node.parentId || '0')).map((batch) =>
+                enqueueByKey(subtitleWriteQueues, String(batch[0].row.node.parentId || '0'), async () => {
+                    let reading;
+                    const readDirectory = (read) =>
+                        (reading ??= read().finally(() => {
+                            reading = undefined;
+                        }));
+                    await Promise.all(
+                        batch.map(async (entry) => {
+                            const { item, row } = entry;
+                            item.job.report('正在补齐并核验字幕', 'filling');
+                            try {
+                                await save(
+                                    item.drive,
+                                    row,
+                                    entry,
+                                    (phase) => log('自动补齐', phase),
+                                    check,
+                                    readDirectory
+                                );
+                                item.coverage = '字幕已补齐并核验';
+                            } catch (error) {
+                                const label = error.pendingUpload ? '字幕上传待对账' : '字幕补齐失败';
+                                item.job.report(
+                                    label + ' · ' + error.message + ' · 可用「识别并检查」继续处理',
+                                    'attention'
+                                );
+                            }
+                        })
                     );
-                }
-            })
+                })
+            )
         );
     };
     return async (entries) => {
         const config = settings();
         const pausedDownloads = new Set();
+        const directories = new Map();
         const checked = await Promise.all(
             entries.map(async ({ job, task }) => {
                 try {
-                    return await inspect(job, task, config, log, drives);
+                    return await inspect(job, task, config, log, drives, directories);
                 } catch (error) {
                     reportError(job, error);
                 }
@@ -912,16 +1038,28 @@ function createMovieImportProcessor(settings, service, log) {
                 subtitleSearchGroups(account, ({ row }) => row).map(async (group) => {
                     const missing = group.filter((item) => !item.coverage);
                     if (missing.length) await supplement(missing, config, pausedDownloads);
+                    const verified = [];
+                    for (const item of group) {
+                        if (!item.coverage) continue;
+                        try {
+                            verified.push({ ...item, items: movieImportOrganizationItems(item) });
+                        } catch (error) {
+                            reportError(item.job, error);
+                        }
+                    }
                     await Promise.all(
-                        group
-                            .filter((item) => item.coverage)
-                            .map(async (item) => {
-                                try {
-                                    await finish(item, log);
-                                } catch (error) {
-                                    reportError(item.job, error);
-                                }
-                            })
+                        groupBatch(verified, ({ row, items }) =>
+                            JSON.stringify([
+                                row.node.parentId,
+                                relativeParts(items[0].destination).slice(0, -1),
+                            ])
+                        ).map(async (batch) => {
+                            try {
+                                await finish(batch, log, reportError);
+                            } catch (error) {
+                                for (const { job } of batch) reportError(job, error);
+                            }
+                        })
                     );
                 })
             )

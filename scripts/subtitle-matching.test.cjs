@@ -16,7 +16,7 @@ function loadMatcher(storage = new Map(), fetchRequest = fetch, binaryRequest, e
     const matcher = vm.runInNewContext(
         '(() => {\n' +
             body +
-            '\nreturn { createMovieImportQueue, createMovieImportProcessor, prepareMovieImport, finishPreparedMovieImport, subtitle3dIssue, subtitleCandidateFilter, subtitleAICandidate, subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, mediaOrganizerWriter, mediaSubtitleLinks, mediaFileHistory, inspectExistingSubtitles, subtitleCoverageState, subtitleCanSupplement, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, searchImportWorks, initMovieSearch, selectMovieRelease, importMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
+            '\nreturn { createMovieImportQueue, createMovieImportProcessor,  subtitle3dIssue, subtitleCandidateFilter, subtitleAICandidate, subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, mediaOrganizerWriter, mediaSubtitleLinks, mediaFileHistory, inspectExistingSubtitles, subtitleCoverageState, subtitleCanSupplement, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, searchImportWorks, initMovieSearch, selectMovieRelease, importMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
         {
             window: { fetch: fetchRequest },
             AbortController,
@@ -1288,6 +1288,7 @@ test(
 
 test('search import queue waits for cloud completion and dispatches only successful task IDs', async () => {
     const timers = [];
+    const delays = [];
     const messages = [];
     const requestedIds = [];
     let pollCount = 0;
@@ -1318,7 +1319,10 @@ test('search import queue waits for cloud completion and dispatches only success
             job.report('done', 'complete');
         },
         () => {},
-        (poll) => timers.push(poll)
+        (poll, delay) => {
+            timers.push(poll);
+            delays.push(delay);
+        }
     );
     const submit = (taskId) =>
         queue({
@@ -1342,6 +1346,7 @@ test('search import queue waits for cloud completion and dispatches only success
     await done;
     assert.deepEqual(messages.slice(-2), ['云添加部分已完成 · 等待检查所选视频', 'done']);
     assert.deepEqual(requestedIds, [['one', 'two', 'three'], ['one'], ['one']]);
+    assert.deepEqual(delays, [1000, 1000, 2000]);
     assert.equal(timers.length, 0);
 });
 
@@ -1430,6 +1435,122 @@ test('completed episodes share one lookup and a failed subtitle check holds back
         assert.match(message, /整批补齐暂缓.*E02\.mp4.*HTML.*识别并检查/);
         assert.doesNotMatch(message, /E01\.mp4/);
     }
+});
+
+test('season import submits subtitle uploads without waiting for each readback and moves the verified files together', async () => {
+    const videos = [1, 2].map((episode) => ({
+        fileId: String(episode),
+        fileName: `Example.S01E0${episode}.1080p.BluRay.mp4`,
+        fileSize: 42,
+    }));
+    const files = new Map([
+        ['', [{ fileId: '50', fileName: '剧集', resType: 2 }]],
+        ['50', [{ fileId: '51', fileName: 'Example.2020', resType: 2 }]],
+        ['51', [{ fileId: '52', fileName: 'Season 01', resType: 2 }]],
+        ['52', []],
+        ['42', [...videos]],
+    ]);
+    const writes = [];
+    let sourceReads = 0;
+    let sourceReadsBeforeSearch;
+    const bytes = new TextEncoder().encode('1\n00:02:01,000 --> 00:02:09,000\n画面上是中文字幕。\n');
+    const { createMovieImportProcessor } = loadMatcher(new Map(), async (url, options) => {
+        const endpoint = new URL(url).pathname.split('/').at(-1);
+        const body = JSON.parse(options.body);
+        if (endpoint === 'get_file_list') {
+            if (body.parentId === '42') sourceReads++;
+            return Response.json({ data: { list: files.get(body.parentId) || [] } });
+        }
+        if (endpoint === 'get_res_center_token') {
+            const id = String(100 + writes.filter((write) => write === 'upload').length);
+            writes.push('upload');
+            files.get('42').push({
+                fileId: id,
+                fileName: body.name,
+                fileSize: body.res.fileSize,
+                md5: body.res.md5,
+            });
+            return Response.json({ code: 156, data: { taskId: id } });
+        }
+        if (endpoint === 'get_info_by_task_id') {
+            writes.push('confirm upload');
+            return Response.json({ data: { fileId: body.taskId } });
+        }
+        if (endpoint === 'rename') {
+            files.get('42').find((file) => file.fileId === body.fileId).fileName = body.newName;
+            return Response.json({});
+        }
+        assert.equal(endpoint, 'move_file');
+        assert.equal(body.parentId, '52');
+        writes.push([...body.fileIds].sort());
+        const moved = new Set(body.fileIds);
+        files.set(
+            '52',
+            files.get('42').filter((file) => moved.has(file.fileId))
+        );
+        files.set(
+            '42',
+            files.get('42').filter((file) => !moved.has(file.fileId))
+        );
+        return Response.json({});
+    });
+    const stages = new Map();
+    const session = { token: 'test-token', getToken: async () => 'test-token' };
+    const process = createMovieImportProcessor(
+        () => ({ language: 'zh-cn', thunder: true }),
+        {
+            async prepareSeason() {
+                sourceReadsBeforeSearch = sourceReads;
+            },
+            async thunderSearch({ parsed }) {
+                return [
+                    {
+                        name: `Example.S01E0${parsed.episode}.zh-cn.srt`,
+                        ext: 'srt',
+                        language: 'zh-cn',
+                        titleMatched: true,
+                        source: '迅雷',
+                    },
+                ];
+            },
+            async fetchFile(candidate) {
+                return { result: { fileName: candidate.name, ext: 'srt' }, bytes };
+            },
+        },
+        () => {}
+    );
+    await process(
+        videos.map((file, index) => ({
+            task: { fileId: file.fileId },
+            job: {
+                folder: { id: '42' },
+                session,
+                work: {
+                    id: 4,
+                    type: 'tv',
+                    title: 'Example',
+                    year: '2020',
+                    detail: {},
+                    episode: { season: 1, episode: index + 1 },
+                },
+                receipt: { file: { name: file.fileName, size: file.fileSize } },
+                report(message, stage) {
+                    stages.set(file.fileId, { message, stage });
+                },
+            },
+        }))
+    );
+    assert.equal(sourceReadsBeforeSearch, 1);
+    assert.deepEqual(writes, [
+        'upload',
+        'upload',
+        'confirm upload',
+        'confirm upload',
+        ['1', '100', '101', '2'],
+    ]);
+    for (const { stage, message } of stages.values()) assert.equal(stage, 'complete', message);
+    assert.equal(files.get('42').length, 0);
+    assert.equal(files.get('52').length, 4);
 });
 
 test('search import resolves uncertain subtitle coverage before renaming and moving', async () => {

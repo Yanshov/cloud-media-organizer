@@ -326,10 +326,12 @@ function createMovieImportQueue(processImport, log, schedule = setTimeout, onIdl
     const ready = new Map();
     let running = false;
     let processing = 0;
+    let pollDelay = 1000;
     const notifyIdle = () => {
         if (!pending.size && !ready.size && !processing) onIdle();
     };
     const poll = async () => {
+        let progressed = false;
         try {
             for (const jobs of groupBatch([...pending.values()], (job) => job.account)) {
                 for (let offset = 0; offset < jobs.length; offset += 50) {
@@ -354,6 +356,7 @@ function createMovieImportQueue(processImport, log, schedule = setTimeout, onIdl
                         const state = nonNegativeInteger(task.status);
                         const terminal = task.fileDeleted || state === 3 || state === 4;
                         if (terminal) {
+                            progressed = true;
                             pending.delete(job.key);
                             job.report(
                                 task.fileDeleted
@@ -381,6 +384,7 @@ function createMovieImportQueue(processImport, log, schedule = setTimeout, onIdl
                             continue;
                         }
                         pending.delete(job.key);
+                        progressed = true;
                         if (job.batch) job.report('已落盘 · 等待本批云添加结束');
                         ready.set(job.key, { job, task });
                     }
@@ -413,8 +417,10 @@ function createMovieImportQueue(processImport, log, schedule = setTimeout, onIdl
                         notifyIdle();
                     });
             }
-            if (pending.size || ready.size) schedule(poll, 10000);
-            else running = false;
+            if (pending.size || ready.size) {
+                pollDelay = progressed ? 1000 : Math.min(pollDelay * 2, 5000);
+                schedule(poll, pollDelay);
+            } else running = false;
             notifyIdle();
         }
     };
@@ -431,6 +437,7 @@ function createMovieImportQueue(processImport, log, schedule = setTimeout, onIdl
                 job.report(message, stage);
             },
         });
+        pollDelay = 1000;
         log('等待云添加完成 · ' + job.receipt.taskId);
         if (!running) {
             running = true;
@@ -440,7 +447,7 @@ function createMovieImportQueue(processImport, log, schedule = setTimeout, onIdl
 }
 
 /** Finds the landed video using the completed task ID and verified import destination. */
-async function readLandedMovieImport(job, task, source) {
+async function readLandedMovieImport(job, task, source, directories = new Map()) {
     const { folder, receipt } = job;
     const id = decimalId(task.fileId);
     if (!id || id === '0') throw new Error('云添加未返回可核对的文件编号');
@@ -448,10 +455,20 @@ async function readLandedMovieImport(job, task, source) {
     if (requiresSize && !(receipt.file.size > 0)) throw new Error('云添加缺少所选视频大小，无法核对落盘文件');
     for (let attempt = 0; attempt < 3; attempt++) {
         if (attempt) await sleep(750);
-        const destination = await source.children(folder);
+        const read = async (entry) => {
+            const key = JSON.stringify([job.account ?? job.session.token, entry.id, attempt]);
+            if (!directories.has(key)) directories.set(key, source.children(entry));
+            try {
+                return await directories.get(key);
+            } catch (error) {
+                directories.delete(key);
+                throw error;
+            }
+        };
+        const destination = await read(folder);
         const item = destination.find((node) => node.id === id);
         if (!item || !!item.directory !== !!task.isDir) continue;
-        const siblings = task.isDir ? await source.children(item) : destination;
+        const siblings = task.isDir ? await read(item) : destination;
         const matches = (task.isDir ? siblings : [item]).filter(
             (node) =>
                 !node.directory &&

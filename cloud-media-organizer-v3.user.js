@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      1.0.56
+// @version      1.0.57
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
     'use strict';
-    const VERSION = '1.0.56';
+    const VERSION = '1.0.57';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const nativeFetch = page.fetch.bind(page);
     const capture = { token: '' };
@@ -3208,15 +3208,20 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             }
             if (!matches.length) {
                 verify();
-                await post(GUANGYA_API.mkdir, {
-                    parentId: parentId === '0' ? '' : parentId,
-                    dirName: name,
-                    failIfNameExist: true,
-                });
-                for (let i = 0; i < 3; i++) {
+                try {
+                    await post(GUANGYA_API.mkdir, {
+                        parentId: parentId === '0' ? '' : parentId,
+                        dirName: name,
+                        failIfNameExist: true,
+                    });
+                } catch (error) {
+                    if (error.stop || isFatalDriveError(error)) throw error;
+                    matches = (await source.children({ id: parentId })).filter((node) => node.name === name);
+                    if (!matches.length) throw error;
+                }
+                for (let i = 0; !matches.length && i < 3; i++) {
                     if (i) await sleep(400);
                     matches = (await source.children({ id: parentId })).filter((node) => node.name === name);
-                    if (matches.length) break;
                 }
             }
             if (
@@ -3275,7 +3280,14 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                     history.link({ node: video }, subtitle, subtitle.language, subtitle.suffix);
             }
         }
-        async function executeRenameBatch(items, parentId, verify, report, progress = () => {}) {
+        async function executeRenameBatch(
+            items,
+            parentId,
+            verify,
+            report,
+            progress = () => {},
+            beforeMove = false
+        ) {
             verify();
             const nameKey = (name) => name.normalize('NFKC').toLowerCase();
             const targets = items.map((item) => ({
@@ -3289,7 +3301,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             let nodes;
             try {
                 const path = relativeParts(items[0].destination).slice(0, -1).join('/');
-                if ((await ensure(path, verify)) !== parentId) return false;
+                if (!beforeMove && (await ensure(path, verify)) !== parentId) return false;
                 nodes = await source.children({ id: parentId });
             } catch (error) {
                 verify();
@@ -3320,8 +3332,12 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                     )
                         throw new Error('预览后原文件发生变化，请重新识别');
                     if ((original.md5 && !current.md5) || (original.size != null && current.size == null)) {
-                        report(item, null, await execute(item, verify));
-                        continue;
+                        if (!beforeMove) {
+                            report(item, null, await execute(item, verify));
+                            continue;
+                        }
+                        if (!matchesMetadata(original, await mediaFileMetadata(current, source)))
+                            throw new Error('预览后原文件发生变化，请重新识别');
                     }
                     if (byName.get(nameKey(name))?.some((node) => node.id !== original.id))
                         throw new Error('目标已有同名项目，未覆盖');
@@ -3386,6 +3402,132 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             for (const { item } of pending)
                 report(item, new Error('请求已提交但结果未确认，请刷新后重新识别；文件 ID：' + item.node.id));
             if (stopped) throw stopped;
+            return true;
+        }
+        async function executeMoveBatch(units, verify, report) {
+            const items = units.flat();
+            const parentId = items[0].node.parentId;
+            const path = relativeParts(items[0].destination).slice(0, -1).join('/');
+            if (
+                units.length < 2 ||
+                bindings.size ||
+                items.length > 50 ||
+                items.some(
+                    (item) =>
+                        item.atDestination ||
+                        videoAnchors.has(String(item.videoId)) ||
+                        item.node.parentId !== parentId ||
+                        relativeParts(item.destination).slice(0, -1).join('/') !== path
+                )
+            )
+                return false;
+            const targetId = await ensure(path, verify);
+            if (targetId === parentId) return false;
+            const nameKey = (name) => name.normalize('NFKC').toLowerCase();
+            const targetName = (item) => relativeParts(item.destination).at(-1);
+            const [originals, destination] = await Promise.all([
+                source.children({ id: parentId }),
+                source.children({ id: targetId }),
+            ]);
+            const byId = new Map(originals.map((node) => [node.id, node]));
+            const occupied = new Set(destination.map((node) => nameKey(node.name)));
+            for (const item of items) {
+                const { node } = item;
+                const current = byId.get(node.id);
+                if (
+                    !current ||
+                    current.directory ||
+                    current.name !== node.name ||
+                    !matchesMetadata(node, current) ||
+                    (node.md5 && !current.md5) ||
+                    (node.size != null && current.size == null) ||
+                    occupied.has(nameKey(targetName(item))) ||
+                    originals.some(
+                        (other) => other.id !== node.id && nameKey(other.name) === nameKey(targetName(item))
+                    )
+                )
+                    return false;
+            }
+            const failed = /* @__PURE__ */ new Set();
+            const rename = async (files) => {
+                const changes = files.filter((item) => item.node.name !== targetName(item));
+                if (!changes.length) return;
+                const submitted = await executeRenameBatch(
+                    changes,
+                    parentId,
+                    verify,
+                    (item, error) => {
+                        if (error) {
+                            failed.add(item.videoId);
+                            report(item, error);
+                        }
+                    },
+                    void 0,
+                    true
+                );
+                if (!submitted) throw new Error('批量改名未能核对来源目录，请重新识别');
+            };
+            for (const [video] of units) rememberSubtitleLinks(video);
+            await rename(units.map(([video]) => video));
+            await rename(
+                units.filter(([video]) => !failed.has(video.videoId)).flatMap(([, ...subtitles]) => subtitles)
+            );
+            let pending = items.filter((item) => !failed.has(item.videoId));
+            if (!pending.length) return true;
+            const latestNames = new Set(
+                (await source.children({ id: targetId })).map((node) => nameKey(node.name))
+            );
+            for (const item of pending) {
+                if (!latestNames.has(nameKey(item.node.name))) continue;
+                failed.add(item.videoId);
+                report(item, new Error('目标已有同名项目，未覆盖'));
+            }
+            pending = pending.filter((item) => !failed.has(item.videoId));
+            if (!pending.length) return true;
+            verify();
+            const response = await post('/userres/v1/file/move_file', {
+                fileIds: pending.map(({ node }) => node.id),
+                parentId: targetId === '0' ? '' : targetId,
+            });
+            const taskId = taskIdOf(response.data);
+            if (taskId) await waitGuangyaDelete(taskId, post, sleep, '批量移动');
+            for (let attempt = 0; pending.length && attempt < 5; attempt++) {
+                if (attempt) await sleep(500);
+                const moved = new Map(
+                    (await source.children({ id: targetId })).map((node) => [node.id, node])
+                );
+                const missing = [];
+                for (const item of pending) {
+                    const { node } = item;
+                    let current = moved.get(node.id);
+                    if (
+                        current &&
+                        ((node.md5 && !current.md5) || (node.size != null && current.size == null))
+                    )
+                        current = await mediaFileMetadata(current, source);
+                    if (
+                        !current ||
+                        current.directory ||
+                        current.name !== node.name ||
+                        !matchesMetadata(node, current)
+                    ) {
+                        missing.push(item);
+                        continue;
+                    }
+                    const before = { ...node };
+                    node.parentId = targetId;
+                    let message = '已整理';
+                    try {
+                        history?.organized(before, node);
+                    } catch (error) {
+                        message += '，原名记录保存失败：' + error.message;
+                    }
+                    report(item, null, message);
+                }
+                pending = missing;
+            }
+            for (const item of pending)
+                report(item, new Error('批量移动结果未确认，请重新识别；文件 ID：' + item.node.id));
             return true;
         }
         async function execute(item, verify = checkPlan) {
@@ -3565,6 +3707,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             executionKeys,
             renameBatchParent,
             executeRenameBatch,
+            executeMoveBatch,
             recycleEmptySeasonSources,
         };
     }
@@ -4460,10 +4603,12 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         const ready2 = /* @__PURE__ */ new Map();
         let running = false;
         let processing = 0;
+        let pollDelay = 1e3;
         const notifyIdle = () => {
             if (!pending.size && !ready2.size && !processing) onIdle();
         };
         const poll = async () => {
+            let progressed = false;
             try {
                 for (const jobs of groupBatch([...pending.values()], (job) => job.account)) {
                     for (let offset = 0; offset < jobs.length; offset += 50) {
@@ -4488,6 +4633,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                             const state = nonNegativeInteger(task.status);
                             const terminal = task.fileDeleted || state === 3 || state === 4;
                             if (terminal) {
+                                progressed = true;
                                 pending.delete(job.key);
                                 job.report(
                                     task.fileDeleted
@@ -4515,6 +4661,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                                 continue;
                             }
                             pending.delete(job.key);
+                            progressed = true;
                             if (job.batch) job.report('已落盘 · 等待本批云添加结束');
                             ready2.set(job.key, { job, task });
                         }
@@ -4547,8 +4694,10 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                             notifyIdle();
                         });
                 }
-                if (pending.size || ready2.size) schedule(poll, 1e4);
-                else running = false;
+                if (pending.size || ready2.size) {
+                    pollDelay = progressed ? 1e3 : Math.min(pollDelay * 2, 5e3);
+                    schedule(poll, pollDelay);
+                } else running = false;
                 notifyIdle();
             }
         };
@@ -4565,6 +4714,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                     job.report(message, stage);
                 },
             });
+            pollDelay = 1e3;
             log('等待云添加完成 · ' + job.receipt.taskId);
             if (!running) {
                 running = true;
@@ -4572,7 +4722,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             }
         };
     }
-    async function readLandedMovieImport(job, task, source) {
+    async function readLandedMovieImport(job, task, source, directories = /* @__PURE__ */ new Map()) {
         const { folder, receipt } = job;
         const id = decimalId(task.fileId);
         if (!id || id === '0') throw new Error('云添加未返回可核对的文件编号');
@@ -4581,10 +4731,20 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             throw new Error('云添加缺少所选视频大小，无法核对落盘文件');
         for (let attempt = 0; attempt < 3; attempt++) {
             if (attempt) await sleep(750);
-            const destination = await source.children(folder);
+            const read = async (entry) => {
+                const key = JSON.stringify([job.account ?? job.session.token, entry.id, attempt]);
+                if (!directories.has(key)) directories.set(key, source.children(entry));
+                try {
+                    return await directories.get(key);
+                } catch (error) {
+                    directories.delete(key);
+                    throw error;
+                }
+            };
+            const destination = await read(folder);
             const item = destination.find((node) => node.id === id);
             if (!item || !!item.directory !== !!task.isDir) continue;
-            const siblings = task.isDir ? await source.children(item) : destination;
+            const siblings = task.isDir ? await read(item) : destination;
             const matches = (task.isDir ? siblings : [item]).filter(
                 (node) =>
                     !node.directory &&
@@ -11666,56 +11826,60 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
         const retryable = (error) =>
             !error.stop &&
             /连接|超时|网络|fetch|network|HTTP\s*(?:401|403|408|429|5\d\d)/i.test(error.message);
-        const inspectEmbeddedTracks = subtitleRequestPool(0, 2, async (node, check) => {
-            check();
-            let url,
-                retries = 0,
-                tracks = [];
-            const chinese = await inspectMkvSubtitleTracks(
-                node.size,
-                async (start, end) => {
-                    for (let attempt = 0; ; attempt++) {
-                        check();
-                        try {
-                            url || (url = await downloadUrl(node));
+        const inspectEmbeddedTracks = subtitleRequestPool(
+            0,
+            context.embeddedConcurrency ?? 2,
+            async (node, check) => {
+                check();
+                let url,
+                    retries = 0,
+                    tracks = [];
+                const chinese = await inspectMkvSubtitleTracks(
+                    node.size,
+                    async (start, end) => {
+                        for (let attempt = 0; ; attempt++) {
                             check();
-                            const bytes = await subtitleBinary(url, {
-                                headers: { Range: `bytes=${start}-${end}` },
-                                range: [start, end, node.size],
-                                limit: end - start + 1,
-                            });
-                            check();
-                            return bytes;
-                        } catch (error) {
-                            check();
-                            if (attempt >= 2 || retries >= 4 || !retryable(error)) throw error;
-                            retries++;
-                            url = void 0;
-                            await wait(1e3 * (attempt + 1));
+                            try {
+                                url || (url = await downloadUrl(node));
+                                check();
+                                const bytes = await subtitleBinary(url, {
+                                    headers: { Range: `bytes=${start}-${end}` },
+                                    range: [start, end, node.size],
+                                    limit: end - start + 1,
+                                });
+                                check();
+                                return bytes;
+                            } catch (error) {
+                                check();
+                                if (attempt >= 2 || retries >= 4 || !retryable(error)) throw error;
+                                retries++;
+                                url = void 0;
+                                await wait(1e3 * (attempt + 1));
+                            }
                         }
+                    },
+                    check,
+                    (found) => {
+                        tracks = found;
                     }
-                },
-                check,
-                (found) => {
-                    tracks = found;
-                }
-            );
-            check();
-            const message = chinese
-                ? '有内嵌中文字幕，跳过补齐'
-                : tracks.length
-                  ? '已读取字幕轨，未识别到中文标记'
-                  : '未发现内嵌字幕轨';
-            return {
-                chinese,
-                tracks,
-                message:
-                    (retries ? `自动重试 ${retries} 次成功 · ` : '') +
-                    message +
-                    ' · ' +
-                    mkvSubtitleTrackSummary(tracks),
-            };
-        });
+                );
+                check();
+                const message = chinese
+                    ? '有内嵌中文字幕，跳过补齐'
+                    : tracks.length
+                      ? '已读取字幕轨，未识别到中文标记'
+                      : '未发现内嵌字幕轨';
+                return {
+                    chinese,
+                    tracks,
+                    message:
+                        (retries ? `自动重试 ${retries} 次成功 · ` : '') +
+                        message +
+                        ' · ' +
+                        mkvSubtitleTrackSummary(tracks),
+                };
+            }
+        );
         const read = async (node, progress = () => {}, check = () => {}, limit = SUBTITLE_LIMIT) => {
             if (node.size > limit) throw new Error('字幕文件超过读取大小上限');
             for (let attempt = 0; attempt < 3; attempt++) {
@@ -11928,7 +12092,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                 bytes,
                 progress = () => {},
                 check = () => {},
-                { beforeWrite, language } = {}
+                { beforeWrite, language, readDirectory = (read2) => read2() } = {}
             ) {
                 check();
                 if (pendingFor(row).length) {
@@ -11946,7 +12110,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                     );
                 }
                 const md5 = subtitleMd5(bytes),
-                    nodes = await list(row, progress, check);
+                    nodes = await readDirectory(() => list(row, progress, check));
                 validateVideo(row, nodes);
                 beforeWrite?.(nodes);
                 const existing = nodes.filter((node) => node.name === name);
@@ -12032,7 +12196,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                         check();
                         let fresh;
                         try {
-                            fresh = await list(row, progress, check);
+                            fresh = await readDirectory(() => list(row, progress, check));
                             listFailures = 0;
                         } catch (error) {
                             check();
@@ -12736,15 +12900,20 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
         row,
         { name, bytes, verification, language, candidate },
         progress,
-        check
+        check,
+        readDirectory
     ) {
-        const target = await enqueueByKey(subtitleWriteQueues, String(row.node.parentId || '0'), () => {
+        const write = () => {
             check();
             return drive.save(row, name, bytes, progress, check, {
                 language,
+                readDirectory,
                 beforeWrite: (nodes) => checkSubtitleWriteDirectory(row, name, nodes),
             });
-        });
+        };
+        const target = await (readDirectory
+            ? write()
+            : enqueueByKey(subtitleWriteQueues, String(row.node.parentId || '0'), write));
         row.subtitles.push(target);
         row.siblingNames?.add(name.toLowerCase());
         row.complete = true;
@@ -12764,13 +12933,13 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
         }
     }
     const movieOrganizationQueues = /* @__PURE__ */ new Map();
-    async function prepareMovieImport(job, task, config, log, drives) {
+    async function prepareMovieImport(job, task, config, log, drives, directories) {
         const { work, report } = job;
         const session = job.session;
         const source = guangyaSource(session);
         const history = mediaFileHistory(session);
         const key = session.token || session;
-        if (!drives.has(key)) drives.set(key, subtitleDrive({ session, source }));
+        if (!drives.has(key)) drives.set(key, subtitleDrive({ session, source, embeddedConcurrency: 3 }));
         const drive = drives.get(key);
         const check = () => {};
         report('正在核对落盘文件', 'checking');
@@ -12778,7 +12947,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             node,
             siblings: landedSiblings,
             sourceFolders,
-        } = await readLandedMovieImport(job, task, source);
+        } = await readLandedMovieImport(job, task, source, directories);
         const { detail, title, year, type, seasonEpisodes } = work;
         const media = {
             node,
@@ -12820,53 +12989,149 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
         const coverage = await checkMovieImportSubtitles(row, drive, config, report, log, check);
         return { job, row, media, source, drive, sourceFolders, coverage };
     }
-    async function finishPreparedMovieImport(prepared, log) {
-        const { job, row, media, source, sourceFolders, coverage } = prepared;
-        const { node } = row;
-        const { report, session } = job;
-        const check = () => {};
-        const items = mediaOrganizationItems(
+    function movieImportOrganizationItems({ row, media }) {
+        return mediaOrganizationItems(
             media,
             row.subtitles.map((sub) => ({
                 ...sub,
                 suffix:
                     sub.suffix ??
-                    mediaSubtitleSuffix(node.name, sub.name) ??
+                    mediaSubtitleSuffix(row.node.name, sub.name) ??
                     (sub.language ? '.' + sub.language : ''),
             }))
         );
+    }
+    async function finishPreparedMovieImports(batch, log, reportError) {
+        const [{ job, row, source, items }] = batch;
+        const { session } = job;
+        const check = () => {};
         const { id: rootId } = mediaClassificationRoot();
-        await enqueueByKey(movieOrganizationQueues, job.account ?? session.token, () =>
-            enqueueByKey(subtitleWriteQueues, String(node.parentId || '0'), async () => {
+        const destination = relativeParts(items[0].destination).slice(0, -1).join('/');
+        const targetKey = JSON.stringify([
+            job.account ?? session.token,
+            rootId,
+            destination.normalize('NFKC').toLowerCase(),
+        ]);
+        await enqueueByKey(movieOrganizationQueues, targetKey, () =>
+            enqueueByKey(subtitleWriteQueues, String(row.node.parentId || '0'), async () => {
                 const children = cachedDriveChildren(source, /* @__PURE__ */ new Map(), check);
                 const targets = /* @__PURE__ */ new Set();
-                for (const item of items) {
-                    const key = item.destination.normalize('NFKC').toLowerCase();
-                    if (targets.has(key) || (await mediaDestinationConflict(item, rootId, children, check)))
-                        throw new Error('目标同名冲突：' + item.destination);
-                    targets.add(key);
+                const accepted = [];
+                for (const entry of batch) {
+                    try {
+                        const names = /* @__PURE__ */ new Set();
+                        for (const item of entry.items) {
+                            const key = item.destination.normalize('NFKC').toLowerCase();
+                            if (
+                                names.has(key) ||
+                                targets.has(key) ||
+                                (await mediaDestinationConflict(item, rootId, children, check))
+                            )
+                                throw new Error('目标同名冲突：' + item.destination);
+                            names.add(key);
+                        }
+                        for (const name of names) targets.add(name);
+                        accepted.push(entry);
+                    } catch (error) {
+                        if (isFatalDriveError(error)) throw error;
+                        reportError(entry.job, error);
+                    }
                 }
+                if (!accepted.length) return;
+                const units = accepted.map((entry) => entry.items);
                 const writer = mediaOrganizerWriter({ ...session, parent: rootId }, source);
-                report('正在改名和移动到 /' + items[0].destination, 'organizing');
-                await writer.prepare(items, check);
+                for (const entry of accepted)
+                    entry.job.report('正在改名和移动到 /' + entry.items[0].destination, 'organizing');
+                await writer.prepare(units.flat(), check);
                 await writer.validate();
-                for (const item of items) {
-                    const result = item.atDestination
-                        ? '已是标准名称与位置'
-                        : await writer.execute(item, check);
+                const errors = /* @__PURE__ */ new Map();
+                const entries = new Map(accepted.map((entry) => [entry.row.node.id, entry]));
+                const record = (item, error, result) => {
+                    if (error) {
+                        if (!errors.has(item.videoId)) errors.set(item.videoId, error);
+                        return;
+                    }
                     log('自动整理', '/' + item.destination + ' · ' + result);
-                    if (item.node === node) {
-                        mediaRecords.remember(media);
+                    if (item.node.id === item.videoId) {
+                        mediaRecords.remember(entries.get(item.videoId).media);
                         mediaRecords.save();
+                    }
+                };
+                const run = async (unit) => {
+                    for (const item of unit) {
+                        try {
+                            record(
+                                item,
+                                null,
+                                item.atDestination ? '已是标准名称与位置' : await writer.execute(item, check)
+                            );
+                        } catch (error) {
+                            record(item, error);
+                            if (isFatalDriveError(error)) throw error;
+                            break;
+                        }
+                    }
+                };
+                let wave = [];
+                let fileCount = 0;
+                const executeWave = async () => {
+                    if (!wave.length || (await writer.executeMoveBatch(wave, check, record))) return;
+                    const parent = writer.renameBatchParent(wave[0]);
+                    if (
+                        wave.length > 1 &&
+                        parent != null &&
+                        wave.every((unit) => writer.renameBatchParent(unit) === parent)
+                    ) {
+                        if (
+                            await writer.executeRenameBatch(
+                                wave.map(([video]) => video),
+                                parent,
+                                check,
+                                record
+                            )
+                        ) {
+                            const subtitles = wave
+                                .filter(([video]) => !errors.has(video.videoId))
+                                .flatMap(([, ...linked]) => linked);
+                            if (
+                                subtitles.length &&
+                                !(await writer.executeRenameBatch(subtitles, parent, check, record))
+                            )
+                                for (const item of subtitles) await run([item]);
+                            return;
+                        }
+                    }
+                    for (const unit of wave) await run(unit);
+                };
+                for (const unit of units) {
+                    if (fileCount + unit.length > 50) {
+                        await executeWave();
+                        wave = [];
+                        fileCount = 0;
+                    }
+                    wave.push(unit);
+                    fileCount += unit.length;
+                }
+                await executeWave();
+                for (const entry of accepted) {
+                    const {
+                        job: job2,
+                        row: { node },
+                        sourceFolders,
+                        coverage,
+                    } = entry;
+                    const error = errors.get(node.id);
+                    if (error) reportError(job2, error);
+                    else {
+                        job2.queueCleanup?.(
+                            sourceFolders.filter((folder) => folder.id !== node.parentId),
+                            node.parentId
+                        );
+                        job2.report('已整理 · ' + coverage, 'complete');
                     }
                 }
             })
         );
-        job.queueCleanup?.(
-            sourceFolders.filter((folder) => folder.id !== node.parentId),
-            node.parentId
-        );
-        report('已整理 · ' + coverage, 'complete');
     }
     async function checkMovieImportSubtitles(row, drive, config, report, log, check) {
         const { node } = row;
@@ -12892,7 +13157,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
         const prepareSeason = subtitleRequestPool(0, 2, (rows, config) =>
             service.prepareSeason?.(rows, config)
         );
-        const fill = subtitleRequestPool(0, 4, async (item, config, pausedDownloads, check) => {
+        const fill = subtitleRequestPool(0, 6, async (item, config, pausedDownloads, check) => {
             const { job, row } = item;
             job.report('正在查找字幕', 'searching');
             await searchSubtitleSources(row, config, service, log, check);
@@ -12905,7 +13170,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             });
         });
         const save = subtitleRequestPool(0, 4, savePanelSubtitle);
-        const finish = subtitleRequestPool(0, 4, finishPreparedMovieImport);
+        const finish = subtitleRequestPool(0, 2, finishPreparedMovieImports);
         const drives = /* @__PURE__ */ new Map();
         const reportError = (job, error) =>
             job.report('自动处理待确认 · ' + error.message + ' · 可用「识别并检查」继续处理', 'attention');
@@ -12969,29 +13234,49 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             for (const [item, reason] of failures)
                 item.job.report('字幕仍待补齐 · ' + reason + ' · 可用「识别并检查」继续处理', 'attention');
             await Promise.all(
-                entries.map(async (entry) => {
-                    const { item, row } = entry;
-                    item.job.report('正在补齐并核验字幕', 'filling');
-                    try {
-                        await save(item.drive, row, entry, (phase) => log('自动补齐', phase), check);
-                        item.coverage = '字幕已补齐并核验';
-                    } catch (error) {
-                        const label = error.pendingUpload ? '字幕上传待对账' : '字幕补齐失败';
-                        item.job.report(
-                            label + ' · ' + error.message + ' · 可用「识别并检查」继续处理',
-                            'attention'
+                groupBatch(entries, ({ row }) => String(row.node.parentId || '0')).map((batch) =>
+                    enqueueByKey(subtitleWriteQueues, String(batch[0].row.node.parentId || '0'), async () => {
+                        let reading;
+                        const readDirectory = (read) =>
+                            reading ??
+                            (reading = read().finally(() => {
+                                reading = void 0;
+                            }));
+                        await Promise.all(
+                            batch.map(async (entry) => {
+                                const { item, row } = entry;
+                                item.job.report('正在补齐并核验字幕', 'filling');
+                                try {
+                                    await save(
+                                        item.drive,
+                                        row,
+                                        entry,
+                                        (phase) => log('自动补齐', phase),
+                                        check,
+                                        readDirectory
+                                    );
+                                    item.coverage = '字幕已补齐并核验';
+                                } catch (error) {
+                                    const label = error.pendingUpload ? '字幕上传待对账' : '字幕补齐失败';
+                                    item.job.report(
+                                        label + ' · ' + error.message + ' · 可用「识别并检查」继续处理',
+                                        'attention'
+                                    );
+                                }
+                            })
                         );
-                    }
-                })
+                    })
+                )
             );
         };
         return async (entries) => {
             const config = settings();
             const pausedDownloads = /* @__PURE__ */ new Set();
+            const directories = /* @__PURE__ */ new Map();
             const checked = await Promise.all(
                 entries.map(async ({ job, task }) => {
                     try {
-                        return await inspect(job, task, config, log, drives);
+                        return await inspect(job, task, config, log, drives, directories);
                     } catch (error) {
                         reportError(job, error);
                     }
@@ -13003,16 +13288,28 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                     subtitleSearchGroups(account, ({ row }) => row).map(async (group) => {
                         const missing = group.filter((item) => !item.coverage);
                         if (missing.length) await supplement(missing, config, pausedDownloads);
+                        const verified = [];
+                        for (const item of group) {
+                            if (!item.coverage) continue;
+                            try {
+                                verified.push({ ...item, items: movieImportOrganizationItems(item) });
+                            } catch (error) {
+                                reportError(item.job, error);
+                            }
+                        }
                         await Promise.all(
-                            group
-                                .filter((item) => item.coverage)
-                                .map(async (item) => {
-                                    try {
-                                        await finish(item, log);
-                                    } catch (error) {
-                                        reportError(item.job, error);
-                                    }
-                                })
+                            groupBatch(verified, ({ row, items: items2 }) =>
+                                JSON.stringify([
+                                    row.node.parentId,
+                                    relativeParts(items2[0].destination).slice(0, -1),
+                                ])
+                            ).map(async (batch) => {
+                                try {
+                                    await finish(batch, log, reportError);
+                                } catch (error) {
+                                    for (const { job } of batch) reportError(job, error);
+                                }
+                            })
                         );
                     })
                 )

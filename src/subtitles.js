@@ -4246,56 +4246,60 @@ function subtitleDrive(context, wait = sleep) {
     const retryable = (error) =>
         !error.stop && /连接|超时|网络|fetch|network|HTTP\s*(?:401|403|408|429|5\d\d)/i.test(error.message);
     // Hold the slot for the complete track inspection, including backoff and URL renewal.
-    const inspectEmbeddedTracks = subtitleRequestPool(0, 2, async (node, check) => {
-        check();
-        let url,
-            retries = 0,
-            tracks = [];
-        const chinese = await inspectMkvSubtitleTracks(
-            node.size,
-            async (start, end) => {
-                for (let attempt = 0; ; attempt++) {
-                    check();
-                    try {
-                        url ||= await downloadUrl(node);
+    const inspectEmbeddedTracks = subtitleRequestPool(
+        0,
+        context.embeddedConcurrency ?? 2,
+        async (node, check) => {
+            check();
+            let url,
+                retries = 0,
+                tracks = [];
+            const chinese = await inspectMkvSubtitleTracks(
+                node.size,
+                async (start, end) => {
+                    for (let attempt = 0; ; attempt++) {
                         check();
-                        const bytes = await subtitleBinary(url, {
-                            headers: { Range: `bytes=${start}-${end}` },
-                            range: [start, end, node.size],
-                            limit: end - start + 1,
-                        });
-                        check();
-                        return bytes;
-                    } catch (error) {
-                        check();
-                        if (attempt >= 2 || retries >= 4 || !retryable(error)) throw error;
-                        retries++;
-                        url = undefined;
-                        await wait(1000 * (attempt + 1));
+                        try {
+                            url ||= await downloadUrl(node);
+                            check();
+                            const bytes = await subtitleBinary(url, {
+                                headers: { Range: `bytes=${start}-${end}` },
+                                range: [start, end, node.size],
+                                limit: end - start + 1,
+                            });
+                            check();
+                            return bytes;
+                        } catch (error) {
+                            check();
+                            if (attempt >= 2 || retries >= 4 || !retryable(error)) throw error;
+                            retries++;
+                            url = undefined;
+                            await wait(1000 * (attempt + 1));
+                        }
                     }
+                },
+                check,
+                (found) => {
+                    tracks = found;
                 }
-            },
-            check,
-            (found) => {
-                tracks = found;
-            }
-        );
-        check();
-        const message = chinese
-            ? '有内嵌中文字幕，跳过补齐'
-            : tracks.length
-              ? '已读取字幕轨，未识别到中文标记'
-              : '未发现内嵌字幕轨';
-        return {
-            chinese,
-            tracks,
-            message:
-                (retries ? `自动重试 ${retries} 次成功 · ` : '') +
-                message +
-                ' · ' +
-                mkvSubtitleTrackSummary(tracks),
-        };
-    });
+            );
+            check();
+            const message = chinese
+                ? '有内嵌中文字幕，跳过补齐'
+                : tracks.length
+                  ? '已读取字幕轨，未识别到中文标记'
+                  : '未发现内嵌字幕轨';
+            return {
+                chinese,
+                tracks,
+                message:
+                    (retries ? `自动重试 ${retries} 次成功 · ` : '') +
+                    message +
+                    ' · ' +
+                    mkvSubtitleTrackSummary(tracks),
+            };
+        }
+    );
     const read = async (node, progress = () => {}, check = () => {}, limit = SUBTITLE_LIMIT) => {
         if (node.size > limit) throw new Error('字幕文件超过读取大小上限');
         for (let attempt = 0; attempt < 3; attempt++) {
@@ -4500,7 +4504,14 @@ function subtitleDrive(context, wait = sleep) {
                 };
             }
         },
-        async save(row, name, bytes, progress = () => {}, check = () => {}, { beforeWrite, language } = {}) {
+        async save(
+            row,
+            name,
+            bytes,
+            progress = () => {},
+            check = () => {},
+            { beforeWrite, language, readDirectory = (read) => read() } = {}
+        ) {
             check();
             if (pendingFor(row).length) {
                 const recovered = await reconcile(row, progress, check);
@@ -4517,7 +4528,7 @@ function subtitleDrive(context, wait = sleep) {
                 );
             }
             const md5 = subtitleMd5(bytes),
-                nodes = await list(row, progress, check);
+                nodes = await readDirectory(() => list(row, progress, check));
             validateVideo(row, nodes);
             beforeWrite?.(nodes);
             const existing = nodes.filter((node) => node.name === name);
@@ -4600,7 +4611,7 @@ function subtitleDrive(context, wait = sleep) {
                     check();
                     let fresh;
                     try {
-                        fresh = await list(row, progress, check);
+                        fresh = await readDirectory(() => list(row, progress, check));
                         listFailures = 0;
                     } catch (error) {
                         check();

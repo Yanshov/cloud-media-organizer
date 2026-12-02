@@ -1549,15 +1549,20 @@ function mediaOrganizerWriter(session, source, readSubtitleLinks) {
         }
         if (!matches.length) {
             verify();
-            await post(GUANGYA_API.mkdir, {
-                parentId: parentId === '0' ? '' : parentId,
-                dirName: name,
-                failIfNameExist: true,
-            });
-            for (let i = 0; i < 3; i++) {
+            try {
+                await post(GUANGYA_API.mkdir, {
+                    parentId: parentId === '0' ? '' : parentId,
+                    dirName: name,
+                    failIfNameExist: true,
+                });
+            } catch (error) {
+                if (error.stop || isFatalDriveError(error)) throw error;
+                matches = (await source.children({ id: parentId })).filter((node) => node.name === name);
+                if (!matches.length) throw error;
+            }
+            for (let i = 0; !matches.length && i < 3; i++) {
                 if (i) await sleep(400);
                 matches = (await source.children({ id: parentId })).filter((node) => node.name === name);
-                if (matches.length) break;
             }
         }
         if (
@@ -1619,7 +1624,14 @@ function mediaOrganizerWriter(session, source, readSubtitleLinks) {
         }
     }
     /** Writes independent names in order and verifies the resulting file IDs with one shared listing. */
-    async function executeRenameBatch(items, parentId, verify, report, progress = () => {}) {
+    async function executeRenameBatch(
+        items,
+        parentId,
+        verify,
+        report,
+        progress = () => {},
+        beforeMove = false
+    ) {
         verify();
         const nameKey = (name) => name.normalize('NFKC').toLowerCase();
         const targets = items.map((item) => ({
@@ -1633,7 +1645,7 @@ function mediaOrganizerWriter(session, source, readSubtitleLinks) {
         let nodes;
         try {
             const path = relativeParts(items[0].destination).slice(0, -1).join('/');
-            if ((await ensure(path, verify)) !== parentId) return false;
+            if (!beforeMove && (await ensure(path, verify)) !== parentId) return false;
             nodes = await source.children({ id: parentId });
         } catch (error) {
             verify();
@@ -1664,8 +1676,12 @@ function mediaOrganizerWriter(session, source, readSubtitleLinks) {
                 )
                     throw new Error('预览后原文件发生变化，请重新识别');
                 if ((original.md5 && !current.md5) || (original.size != null && current.size == null)) {
-                    report(item, null, await execute(item, verify));
-                    continue;
+                    if (!beforeMove) {
+                        report(item, null, await execute(item, verify));
+                        continue;
+                    }
+                    if (!matchesMetadata(original, await mediaFileMetadata(current, source)))
+                        throw new Error('预览后原文件发生变化，请重新识别');
                 }
                 if (byName.get(nameKey(name))?.some((node) => node.id !== original.id))
                     throw new Error('目标已有同名项目，未覆盖');
@@ -1730,6 +1746,128 @@ function mediaOrganizerWriter(session, source, readSubtitleLinks) {
         for (const { item } of pending)
             report(item, new Error('请求已提交但结果未确认，请刷新后重新识别；文件 ID：' + item.node.id));
         if (stopped) throw stopped;
+        return true;
+    }
+    /** Renames in the source directory, then moves complete video groups with one request. */
+    async function executeMoveBatch(units, verify, report) {
+        const items = units.flat();
+        const parentId = items[0].node.parentId;
+        const path = relativeParts(items[0].destination).slice(0, -1).join('/');
+        if (
+            units.length < 2 ||
+            bindings.size ||
+            items.length > 50 ||
+            items.some(
+                (item) =>
+                    item.atDestination ||
+                    videoAnchors.has(String(item.videoId)) ||
+                    item.node.parentId !== parentId ||
+                    relativeParts(item.destination).slice(0, -1).join('/') !== path
+            )
+        )
+            return false;
+        const targetId = await ensure(path, verify);
+        if (targetId === parentId) return false;
+        const nameKey = (name) => name.normalize('NFKC').toLowerCase();
+        const targetName = (item) => relativeParts(item.destination).at(-1);
+        const [originals, destination] = await Promise.all([
+            source.children({ id: parentId }),
+            source.children({ id: targetId }),
+        ]);
+        const byId = new Map(originals.map((node) => [node.id, node]));
+        const occupied = new Set(destination.map((node) => nameKey(node.name)));
+        for (const item of items) {
+            const { node } = item;
+            const current = byId.get(node.id);
+            if (
+                !current ||
+                current.directory ||
+                current.name !== node.name ||
+                !matchesMetadata(node, current) ||
+                (node.md5 && !current.md5) ||
+                (node.size != null && current.size == null) ||
+                occupied.has(nameKey(targetName(item))) ||
+                originals.some(
+                    (other) => other.id !== node.id && nameKey(other.name) === nameKey(targetName(item))
+                )
+            )
+                return false;
+        }
+        const failed = new Set();
+        const rename = async (files) => {
+            const changes = files.filter((item) => item.node.name !== targetName(item));
+            if (!changes.length) return;
+            const submitted = await executeRenameBatch(
+                changes,
+                parentId,
+                verify,
+                (item, error) => {
+                    if (error) {
+                        failed.add(item.videoId);
+                        report(item, error);
+                    }
+                },
+                undefined,
+                true
+            );
+            if (!submitted) throw new Error('批量改名未能核对来源目录，请重新识别');
+        };
+        for (const [video] of units) rememberSubtitleLinks(video);
+        await rename(units.map(([video]) => video));
+        await rename(
+            units.filter(([video]) => !failed.has(video.videoId)).flatMap(([, ...subtitles]) => subtitles)
+        );
+        let pending = items.filter((item) => !failed.has(item.videoId));
+        if (!pending.length) return true;
+        const latestNames = new Set(
+            (await source.children({ id: targetId })).map((node) => nameKey(node.name))
+        );
+        for (const item of pending) {
+            if (!latestNames.has(nameKey(item.node.name))) continue;
+            failed.add(item.videoId);
+            report(item, new Error('目标已有同名项目，未覆盖'));
+        }
+        pending = pending.filter((item) => !failed.has(item.videoId));
+        if (!pending.length) return true;
+        verify();
+        const response = await post('/userres/v1/file/move_file', {
+            fileIds: pending.map(({ node }) => node.id),
+            parentId: targetId === '0' ? '' : targetId,
+        });
+        const taskId = taskIdOf(response.data);
+        if (taskId) await waitGuangyaDelete(taskId, post, sleep, '批量移动');
+        for (let attempt = 0; pending.length && attempt < 5; attempt++) {
+            if (attempt) await sleep(500);
+            const moved = new Map((await source.children({ id: targetId })).map((node) => [node.id, node]));
+            const missing = [];
+            for (const item of pending) {
+                const { node } = item;
+                let current = moved.get(node.id);
+                if (current && ((node.md5 && !current.md5) || (node.size != null && current.size == null)))
+                    current = await mediaFileMetadata(current, source);
+                if (
+                    !current ||
+                    current.directory ||
+                    current.name !== node.name ||
+                    !matchesMetadata(node, current)
+                ) {
+                    missing.push(item);
+                    continue;
+                }
+                const before = { ...node };
+                node.parentId = targetId;
+                let message = '已整理';
+                try {
+                    history?.organized(before, node);
+                } catch (error) {
+                    message += '，原名记录保存失败：' + error.message;
+                }
+                report(item, null, message);
+            }
+            pending = missing;
+        }
+        for (const item of pending)
+            report(item, new Error('批量移动结果未确认，请重新识别；文件 ID：' + item.node.id));
         return true;
     }
     async function execute(item, verify = checkPlan) {
@@ -1907,6 +2045,7 @@ function mediaOrganizerWriter(session, source, readSubtitleLinks) {
         executionKeys,
         renameBatchParent,
         executeRenameBatch,
+        executeMoveBatch,
         recycleEmptySeasonSources,
     };
 }
