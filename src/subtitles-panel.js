@@ -1083,16 +1083,15 @@ function subtitleEpisodeRangeSummary(rows) {
         ? ranges.map(([a, b]) => (a === b ? pad(a) : pad(a) + '—' + pad(b))).join('、') + ' 集'
         : '';
 }
-function mergedSubtitleFillTargets(rows, ready, covered) {
+function mergedSubtitleFillTargets(rows, ready) {
     const groups = groupBatch(
         rows.filter((row) => !row.media?.detail || !row.media.seasonPending),
         (row) => row.groupKey
     );
     return groups.flatMap((group) => {
-        const missing = group.filter((row) => !covered(row));
-        if (!group[0].parsed.tv) return missing.filter(ready);
-        if (group[0].parsed.season == null || !missing.length) return [];
-        const targets = missing.filter(ready);
+        const targets = group.filter(ready);
+        if (!group[0].parsed.tv) return targets;
+        if (group[0].parsed.season == null) return [];
         if (!targets.length) return [];
         const episodes = new Set(targets.map((row) => row.parsed.episode));
         if (
@@ -1298,7 +1297,6 @@ function initSubtitles(flow) {
         searching &&
         checkedScope !== null &&
         !awaitingCheck(row) &&
-        !covered(row) &&
         !row.organized &&
         !row.organizePending &&
         subtitleCanSupplement(row) &&
@@ -1307,7 +1305,7 @@ function initSubtitles(flow) {
         !row.selectedCandidate.opaque &&
         !subtitleCandidateNameIssue(row, row.selectedCandidate);
     const eligibleFill = (rows) => {
-        const available = new Set(mergedSubtitleFillTargets(inventory, readyToFill, covered));
+        const available = new Set(mergedSubtitleFillTargets(inventory, readyToFill));
         return rows.filter((row) => available.has(row));
     };
     /** Reports whether a selected candidate passes the current fill checks. */
@@ -2331,7 +2329,7 @@ function initSubtitles(flow) {
             const { row } = entry;
             if (
                 !inventory.includes(row) ||
-                covered(row) ||
+                (covered(row) && (!draft.online || !entry.hadCoverage)) ||
                 row.writeBlocked ||
                 row.organized ||
                 row.organizePending ||
@@ -2377,6 +2375,7 @@ function initSubtitles(flow) {
                             }
                         );
                         flow.invalidate(action + '字幕使整理预览失效');
+                        if (draft.online) row.selectedCandidate = null;
                         row.error = '';
                         row.searchMessage =
                             '已' + action + '，上传内容一致 · ' + subtitleVerificationMessage(verification);
@@ -2467,7 +2466,7 @@ function initSubtitles(flow) {
         rows = rows.filter((row) => !awaitingCheck(row) && subtitleCanSupplement(row));
         if (!rows.length) {
             status(
-                inventory.length ? '本次检查范围内没有可查找的缺字幕项目。' : '本次检查范围内没有正片视频。'
+                inventory.length ? '本次检查范围内没有可查找字幕的视频。' : '本次检查范围内没有正片视频。'
             );
             return;
         }
@@ -2721,8 +2720,7 @@ function initSubtitles(flow) {
             );
             for (const group of subtitleSearchGroups(rows)) {
                 if (!group[0]?.parsed.tv) continue;
-                const targets = group.filter((row) => !covered(row));
-                const missing = targets.filter(
+                const missing = group.filter(
                     (row) => !row.autoCandidates?.some((candidate) => !candidate.downloadFailed)
                 );
                 if (!missing.length) continue;
@@ -2737,9 +2735,9 @@ function initSubtitles(flow) {
                     '整季候选缺集',
                     group[0].parsed.query +
                         ' · 已确认可用中文字幕 ' +
-                        (targets.length - missing.length) +
+                        (group.length - missing.length) +
                         '/' +
-                        targets.length +
+                        group.length +
                         ' · 未找到可用中文字幕：' +
                         episodes.join('、') +
                         ' · 已保留已确认候选，可先补齐可用集，其余集可导入字幕或继续单独查找'
@@ -3333,6 +3331,7 @@ function initSubtitles(flow) {
                             row,
                             label: payload.candidate.source + ' · ' + payload.name,
                             context: subtitleVerificationContext(row),
+                            hadCoverage: covered(row),
                             state: 'ready',
                         };
                     } catch (error) {

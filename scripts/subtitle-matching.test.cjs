@@ -2508,6 +2508,12 @@ test('a matched Thunder movie candidate with a bare title can reach the fill pre
     assert.equal(row.selectedCandidate, candidate);
     assert.equal(matcher.subtitleCoverageState(row), 'unconfirmed');
     assert.equal(matcher.subtitleCanSupplement(row), true);
+    for (const coverage of [{ complete: true }, { embedded: { chinese: true } }]) {
+        const coveredRow = { ...row, ...coverage };
+        assert.equal(matcher.subtitleCoverageState(coveredRow), 'complete');
+        assert.equal(matcher.subtitleCanSupplement(coveredRow), true);
+        assert.equal(matcher.subtitleCanSupplement({ ...coveredRow, writeBlocked: true }), false);
+    }
     assert.equal(matcher.subtitleCandidateNameIssue(row, candidate), '');
 
     const bytes = new TextEncoder().encode('1\n00:00:01,000 --> 00:00:09,000\n画面上是中文字幕。\n');
