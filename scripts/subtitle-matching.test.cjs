@@ -629,7 +629,7 @@ test('movie search advances manually before and after imports and logs service o
 });
 
 /** Provides the workspace form and result card controls for the import controller. */
-function setupImportForm(matcher, logs) {
+function setupImportForm(matcher, logs, processImport) {
     const input = { value: 'Example' };
     const form = { querySelector: () => input };
     const summary = {};
@@ -673,6 +673,8 @@ function setupImportForm(matcher, logs) {
             nextBatch,
             entries,
             summary: {},
+            progress: {},
+            progressText: {},
             replaceWith(...cards) {
                 const index = results.cards.indexOf(this);
                 if (index !== -1) results.cards.splice(index, 1, ...cards);
@@ -685,6 +687,8 @@ function setupImportForm(matcher, logs) {
                     '.movie-season-meta': this.meta,
                     form: this.episodeForm,
                     '.movie-card-status': this.summary,
+                    '.movie-season-progress': this.progress,
+                    '.movie-season-progress-text': this.progressText,
                     '.movie-episode-results': this.entries,
                 }[selector];
             },
@@ -741,7 +745,8 @@ function setupImportForm(matcher, logs) {
     const section = { querySelector: (selector) => elements[selector] };
     matcher.initMovieSearch(
         { movieSearch: form, movieResults: section, get: () => ({ value: 'test-key' }) },
-        (line) => logs.push(line)
+        (line) => logs.push(line),
+        processImport
     );
     return { input, form, results, summary };
 }
@@ -1121,6 +1126,148 @@ test('seasons display as separate cards and preserve independent resources and i
     assert.equal(requests.filter((path) => path.endsWith('/external_ids')).length, 1);
 });
 
+test(
+    'season import reports per-episode progress and recycles empty import folders after the batch settles',
+    { timeout: 10000 },
+    async () => {
+        const timers = [];
+        const attachmentFolder = { id: '91', parentId: '42', name: 'With attachment', depth: 3 };
+        const attachment = { fileId: '92', fileName: 'poster.jpg' };
+        const folders = new Map([
+            ['42', [{ fileId: attachmentFolder.id, fileName: attachmentFolder.name, resType: 2 }]],
+            [attachmentFolder.id, [attachment]],
+        ]);
+        const removed = [];
+        let created = 0;
+        let submitted = 0;
+        let secondReady = false;
+        let finishFirst;
+        const firstDone = new Promise((resolve) => {
+            finishFirst = resolve;
+        });
+        let finishCleanup;
+        const cleanupDone = new Promise((resolve) => {
+            finishCleanup = resolve;
+        });
+        const filename = (episode) => `Example.S01E0${episode}.mkv`;
+        const matcher = loadMatcher(
+            new Map(),
+            async (url, options) => {
+                const pathname = new URL(url).pathname;
+                if (pathname.endsWith('/v1/user/me')) return Response.json({ sub: 'test-account' });
+                if (pathname.endsWith('/search/multi'))
+                    return Response.json({ results: [{ id: 11, name: 'Example', media_type: 'tv' }] });
+                if (pathname.endsWith('/tv/11'))
+                    return Response.json({
+                        id: 11,
+                        name: 'Example',
+                        seasons: [{ season_number: 1, episode_count: 2 }],
+                    });
+                if (pathname.endsWith('/external_ids')) return Response.json({ imdb_id: 'tt1234567' });
+                if (pathname.endsWith('/season/1'))
+                    return Response.json({ episodes: [{ episode_number: 1 }, { episode_number: 2 }] });
+                const body = JSON.parse(options.body);
+                const items = folders.get(body.parentId) || [];
+                if (pathname.endsWith('/get_file_list')) return Response.json({ data: { list: items } });
+                if (pathname.endsWith('/create_dir')) {
+                    const fileId = String(100 + ++created);
+                    folders.set(body.parentId, [...items, { fileId, fileName: body.dirName, resType: 2 }]);
+                    folders.set(fileId, []);
+                    return Response.json({});
+                }
+                if (pathname.endsWith('/resolve_res')) {
+                    const name = new URLSearchParams(body.url.split('?')[1]).get('dn');
+                    return Response.json({ data: { btResInfo: { fileName: name, fileSize: 42 } } });
+                }
+                if (pathname.endsWith('/create_task'))
+                    return Response.json({ data: { taskId: String(++submitted) } });
+                if (pathname.endsWith('/list_task'))
+                    return Response.json({
+                        data: {
+                            list: body.taskIds.map((taskId) => ({
+                                taskId,
+                                status: taskId === '1' || secondReady ? 2 : 1,
+                                fileId: '900' + taskId,
+                            })),
+                        },
+                    });
+                assert.ok(pathname.endsWith('/delete_file'), pathname);
+                const [id] = body.fileIds;
+                assert.equal(folders.get(id).length, 0);
+                removed.push(id);
+                for (const [parent, nodes] of folders)
+                    folders.set(
+                        parent,
+                        nodes.filter((node) => node.fileId !== id)
+                    );
+                return Response.json({});
+            },
+            ({ url, onload }) => {
+                const episode = Number(/:(\d+)\.json$/.exec(url)[1]);
+                onload({
+                    status: 200,
+                    response: {
+                        streams: [
+                            {
+                                infoHash: 'a'.repeat(40),
+                                behaviorHints: { filename: filename(episode) },
+                                title: '💾 1 GB',
+                            },
+                        ],
+                    },
+                });
+            },
+            {
+                location: { href: 'https://www.guangyapan.com/#/home/all/42-TV' },
+                setTimeout: (callback, delay) =>
+                    callback.name === 'poll' ? timers.push(callback) : setTimeout(callback, delay),
+            }
+        );
+        matcher.capture.token = 'test-token';
+        const logs = [];
+        const { form, results } = setupImportForm(
+            matcher,
+            {
+                push(line) {
+                    logs.push(line);
+                    if (line.includes('E01.mkv · 已整理')) finishFirst();
+                    if (line === '空来源目录已移入回收站 · Example') finishCleanup();
+                },
+            },
+            async (job) => {
+                job.report('正在查找字幕', 'searching');
+                assert.match(results.cards[0].progressText.textContent, /处理中/);
+                assert.match(
+                    results.cards[0].entries.rows[Number(job.receipt.taskId) - 1].status.textContent,
+                    /正在查找字幕/
+                );
+                job.queueCleanup([attachmentFolder], '300');
+                return { message: '已整理', stage: 'complete' };
+            }
+        );
+        await form.onsubmit({ preventDefault() {} });
+        const [season] = results.cards;
+        await season.episodeForm.onsubmit({ preventDefault() {} });
+        await season.batch.onclick();
+        assert.match(season.progressText.textContent, /等待云添加 2/);
+        await timers.shift()();
+        await firstDone;
+        assert.equal(season.progress.value, 1);
+        assert.deepEqual(removed, []);
+        secondReady = true;
+        await timers.shift()();
+        await cleanupDone;
+        assert.equal(season.progress.value, 2);
+        assert.match(season.progressText.textContent, /已整理 2\/2 集/);
+        assert.deepEqual(removed, ['102', '101']);
+        assert.deepEqual(
+            folders.get('42').map((node) => node.fileId),
+            [attachmentFolder.id]
+        );
+        assert.deepEqual(folders.get(attachmentFolder.id), [attachment]);
+    }
+);
+
 test('search import queue waits for cloud completion and dispatches only successful task IDs', async () => {
     const timers = [];
     const messages = [];
@@ -1150,7 +1297,7 @@ test('search import queue waits for cloud completion and dispatches only success
         async (job, task) => {
             assert.equal(job.receipt.taskId, 'one');
             assert.equal(task.fileId, '101');
-            return 'done';
+            return { message: 'done', stage: 'complete' };
         },
         () => {},
         (poll) => timers.push(poll)
@@ -1175,14 +1322,14 @@ test('search import queue waits for cloud completion and dispatches only success
     assert.equal(messages.at(-1), '云添加已结束，等待光鸭返回文件编号');
     await timers.shift()();
     await done;
-    assert.deepEqual(messages.slice(-2), ['云添加部分已完成 · 正在核对所选视频', 'done']);
+    assert.deepEqual(messages.slice(-2), ['云添加部分已完成 · 等待检查所选视频', 'done']);
     assert.deepEqual(requestedIds, [['one', 'two', 'three'], ['one'], ['one']]);
     assert.equal(timers.length, 0);
 });
 
-test('completed search import moves the verified file before filling subtitles in the final directory', async () => {
+test('search import resolves uncertain subtitle coverage before renaming and moving', async () => {
     const mkv = Buffer.from(
-        '1a45dfa38b4282886d6174726f736b6118538067911654ae6b8cae8a83811122b59c83656e67',
+        '1a45dfa38b4282886d6174726f736b6118538067911654ae6b8cae8a83811122b59c83756e64',
         'hex'
     );
     const bytes = new TextEncoder().encode('1\n00:00:01,000 --> 00:00:09,000\n画面上是中文字幕。\n');
@@ -1198,9 +1345,7 @@ test('completed search import moves the verified file before filling subtitles i
         ['42', [video]],
         ['51', []],
     ]);
-    let uploaded = '';
-    let renames = 0;
-    let moves = 0;
+    const writes = [];
     const { finishMovieImport } = loadMatcher(
         new Map(),
         async (url, options) => {
@@ -1210,30 +1355,37 @@ test('completed search import moves the verified file before filling subtitles i
                 return Response.json({ data: { list: files.get(body.parentId) || [] } });
             }
             if (pathname.endsWith('/rename')) {
-                assert.equal(body.fileId, video.fileId);
-                assert.equal(body.newName, 'Fixture.2006.1080p.mkv');
-                video.fileName = body.newName;
-                renames++;
+                writes.push('rename:' + body.fileId);
+                files.get('42').find((item) => item.fileId === body.fileId).fileName = body.newName;
                 return Response.json({});
             }
             if (pathname.endsWith('/move_file')) {
-                assert.deepEqual(body, { fileIds: [video.fileId], parentId: '51' });
-                files.get('42').splice(files.get('42').indexOf(video), 1);
-                files.get('51').push(video);
-                moves++;
+                assert.equal(body.parentId, '51');
+                const id = body.fileIds[0];
+                writes.push('move:' + id);
+                const source = files.get('42');
+                const [moved] = source.splice(
+                    source.findIndex((item) => item.fileId === id),
+                    1
+                );
+                files.get('51').push(moved);
                 return Response.json({});
             }
             if (pathname.endsWith('/get_res_download_url')) {
-                assert.equal(moves, 1);
-                return Response.json({ data: { signedURL: 'https://example.test/video.mkv' } });
+                return Response.json({
+                    data: {
+                        signedURL:
+                            'https://example.test/' + (body.fileId === '101' ? 'video.mkv' : 'subtitle.srt'),
+                    },
+                });
             }
             if (pathname.endsWith('/get_res_center_token')) {
-                assert.equal(body.parentId, '51');
-                assert.equal(body.name, 'Fixture.2006.1080p.zh-cn.srt');
-                uploaded = body.name;
-                files.get('51').push({
+                assert.equal(body.parentId, '42');
+                assert.equal(body.name, 'Fixture.2006.1080p.BluRay.zh-cn.srt');
+                writes.push('subtitle');
+                files.get('42').push({
                     fileId: '102',
-                    fileName: uploaded,
+                    fileName: body.name,
                     fileSize: body.res.fileSize,
                     md5: body.res.md5,
                 });
@@ -1242,12 +1394,14 @@ test('completed search import moves the verified file before filling subtitles i
             assert.ok(pathname.endsWith('/get_info_by_task_id'), pathname);
             return Response.json({ data: { fileId: '102' } });
         },
-        ({ onload }) =>
-            onload({
-                status: 206,
-                response: Uint8Array.from(mkv).buffer,
-                responseHeaders: 'Content-Range: bytes 0-' + (mkv.length - 1) + '/' + mkv.length,
-            })
+        ({ onload, url }) =>
+            url.endsWith('.srt')
+                ? onload({ status: 200, response: bytes.buffer })
+                : onload({
+                      status: 206,
+                      response: Uint8Array.from(mkv).buffer,
+                      responseHeaders: 'Content-Range: bytes 0-' + (mkv.length - 1) + '/' + mkv.length,
+                  })
     );
     const job = {
         folder: { id: '42' },
@@ -1272,23 +1426,27 @@ test('completed search import moves the verified file before filling subtitles i
         finishMovieImport(job, { fileId: '999' }, config, service, () => {}),
         /实际文件/
     );
-    assert.equal(renames, 0);
-    assert.equal(uploaded, '');
+    assert.deepEqual(writes, []);
+    assert.equal(
+        (await finishMovieImport(job, { fileId: '101' }, config, { thunderSearch: async () => [] }, () => {}))
+            .stage,
+        'attention'
+    );
+    assert.deepEqual(writes, []);
     files.get('51').push({ fileId: '200', fileName: 'Fixture.2006.1080p.mkv' });
     await assert.rejects(
         finishMovieImport(job, { fileId: '101' }, config, service, () => {}),
         /目标同名冲突/
     );
-    assert.equal(moves + renames, 0);
+    assert.deepEqual(writes, ['subtitle']);
     files.get('51').pop();
     assert.equal(
-        await finishMovieImport(job, { fileId: '101' }, config, service, () => {}),
-        '已整理 · 字幕已补齐并核验'
+        (await finishMovieImport(job, { fileId: '101' }, config, service, () => {})).stage,
+        'complete'
     );
-    assert.equal(renames, 1);
-    assert.equal(moves, 1);
+    assert.deepEqual(writes, ['subtitle', 'rename:101', 'move:101', 'rename:102', 'move:102']);
     assert.deepEqual(files.get('42'), []);
-    assert.equal(uploaded, 'Fixture.2006.1080p.zh-cn.srt');
+    assert.equal(files.get('51')[1].fileName, 'Fixture.2006.1080p.zh-cn.srt');
 });
 
 test('a partially completed search import moves only the verified episode and its sidecar', async () => {
@@ -1319,8 +1477,8 @@ test('a partially completed search import moves only the verified episode and it
             if (pathname.endsWith('/get_res_download_url')) {
                 assert.equal(body.fileId, sub.fileId);
                 assert.deepEqual(
-                    files.get('53').map(({ fileId }) => fileId),
-                    ['201', '202']
+                    files.get('43').map(({ fileId }) => fileId),
+                    ['201', '202', '203']
                 );
                 return Response.json({ data: { signedURL: 'https://example.test/subtitle.srt' } });
             }
@@ -1366,7 +1524,7 @@ test('a partially completed search import moves only the verified episode and it
     const result = await finishMovieImport(job, task, { language: 'zh-cn' }, {}, (...parts) =>
         logs.push(parts.join(' '))
     );
-    assert.equal(result, '已整理 · 已有可用外置字幕', logs.join('\n'));
+    assert.equal(result.message, '已整理 · 已有可用外置字幕', logs.join('\n'));
     assert.deepEqual(created, ['剧集', 'Series.2020', 'Season 02']);
     assert.deepEqual(files.get('43'), [attachment]);
 });

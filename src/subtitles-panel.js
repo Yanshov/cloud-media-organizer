@@ -569,8 +569,8 @@ async function finishMovieImport(job, task, config, service, log) {
     const history = mediaFileHistory(session);
     const drive = subtitleDrive({ session, source });
     const check = () => {};
-    report('已入库 · 正在核对文件');
-    const { node, siblings: landedSiblings } = await readLandedMovieImport(job, task, source);
+    report('正在核对落盘文件', 'checking');
+    const { node, siblings: landedSiblings, sourceFolders } = await readLandedMovieImport(job, task, source);
     const { detail, title, year, type, seasonEpisodes } = work;
     const media = {
         node,
@@ -582,41 +582,14 @@ async function finishMovieImport(job, task, config, service, log) {
         seasonEpisodes,
         ...work.episode,
     };
-    const linked = mediaSubtitleLinks(landedSiblings, node.parentId, history).linked.get(node.id) || [];
-    const items = mediaOrganizationItems(media, linked);
-    const { id: rootId } = mediaClassificationRoot();
-    await enqueueByKey(movieOrganizationQueues, job.account ?? session.token, async () => {
-        const children = cachedDriveChildren(source, new Map(), check);
-        const targets = new Set();
-        for (const item of items) {
-            const key = item.destination.normalize('NFKC').toLowerCase();
-            if (targets.has(key) || (await mediaDestinationConflict(item, rootId, children, check)))
-                throw new Error('目标同名冲突：' + item.destination);
-            targets.add(key);
-        }
-        const writer = mediaOrganizerWriter({ ...session, parent: rootId }, source);
-        report('已入库 · 正在整理到 /' + items[0].destination);
-        await writer.prepare(items, check);
-        await writer.validate();
-        for (const item of items) {
-            const result = item.atDestination ? '已是标准名称与位置' : await writer.execute(item, check);
-            log('自动整理', '/' + item.destination + ' · ' + result);
-            if (item.node === node) {
-                mediaRecords.remember(media);
-                mediaRecords.save();
-            }
-        }
-    });
-
-    report('已整理 · 正在检查字幕');
-    const siblings = await source.children({ id: node.parentId });
-    const subtitles = mediaSubtitleLinks(siblings, node.parentId, history).linked.get(node.id) || [];
+    const subtitles = mediaSubtitleLinks(landedSiblings, node.parentId, history).linked.get(node.id) || [];
+    report('正在检查内嵌和外置字幕', 'checking');
     const row = {
         node,
         history,
         subtitles,
         siblingNames: new Set(
-            siblings.filter((sib) => sib.id !== node.id).map((sib) => sib.name.toLowerCase())
+            landedSiblings.filter((sib) => sib.id !== node.id).map((sib) => sib.name.toLowerCase())
         ),
         parsed: {
             query: title,
@@ -636,9 +609,56 @@ async function finishMovieImport(job, task, config, service, log) {
             videoReleaseTitle: parseMediaName(node.originalName || node.name).query,
         },
     };
+    const subtitleResult = await completeMovieImportSubtitle(row, drive, config, service, report, log, check);
+    if (!subtitleResult) return { message: '字幕仍待补齐 · 等待手动处理', stage: 'attention' };
+
+    const items = mediaOrganizationItems(
+        media,
+        row.subtitles.map((sub) => ({
+            ...sub,
+            suffix:
+                sub.suffix ??
+                mediaSubtitleSuffix(node.name, sub.name) ??
+                (sub.language ? '.' + sub.language : ''),
+        }))
+    );
+    const { id: rootId } = mediaClassificationRoot();
+    await enqueueByKey(movieOrganizationQueues, job.account ?? session.token, async () => {
+        const children = cachedDriveChildren(source, new Map(), check);
+        const targets = new Set();
+        for (const item of items) {
+            const key = item.destination.normalize('NFKC').toLowerCase();
+            if (targets.has(key) || (await mediaDestinationConflict(item, rootId, children, check)))
+                throw new Error('目标同名冲突：' + item.destination);
+            targets.add(key);
+        }
+        const writer = mediaOrganizerWriter({ ...session, parent: rootId }, source);
+        report('正在改名和移动到 /' + items[0].destination, 'organizing');
+        await writer.prepare(items, check);
+        await writer.validate();
+        for (const item of items) {
+            const result = item.atDestination ? '已是标准名称与位置' : await writer.execute(item, check);
+            log('自动整理', '/' + item.destination + ' · ' + result);
+            if (item.node === node) {
+                mediaRecords.remember(media);
+                mediaRecords.save();
+            }
+        }
+    });
+
+    job.queueCleanup?.(
+        sourceFolders.filter((folder) => folder.id !== node.parentId),
+        node.parentId
+    );
+    return { message: '已整理 · ' + subtitleResult, stage: 'complete' };
+}
+
+/** Checks coverage and writes a verified subtitle before organizing a cloud import. */
+async function completeMovieImportSubtitle(row, drive, config, service, report, log, check) {
+    const { node } = row;
     await recoverPanelSubtitles(drive, row, (phase) => log('自动字幕对账', phase), check);
     await inspectExistingSubtitles(row, drive, config.language, log, check);
-    if (row.complete) return '已整理 · 已有可用外置字幕';
+    if (row.complete) return '已有可用外置字幕';
     row.embedded = await drive.inspectEmbedded(node, check);
     const tracks = row.embedded.tracks || [];
     const embedded =
@@ -648,11 +668,9 @@ async function finishMovieImport(job, task, config, service, log) {
                       track.enabled && /^(?:eng|en)(?:[-_]|$)/i.test(track.languageBCP47 || track.language)
               )
             : row.embedded.chinese;
-    if (embedded) return '已整理 · 已有可用内嵌字幕';
-    if (row.coverageUnconfirmed || row.embedded.unconfirmed) return '已整理 · 字幕情况待确认，请手动复查';
-
-    report('已整理 · 正在查找字幕');
-    if (row.parsed.tv) await service.prepareSeason([row], config, check);
+    if (embedded) return '已有可用内嵌字幕';
+    report('正在查找字幕', 'searching');
+    if (row.parsed.tv) await service.prepareSeason?.([row], config, check);
     await searchSubtitleSources(row, config, service, log, check);
     const tried = new Set();
     for (const resume of [false, true]) {
@@ -669,7 +687,7 @@ async function finishMovieImport(job, task, config, service, log) {
                 log('自动字幕候选失败', candidate.name + ' · ' + error.message);
                 continue;
             }
-            report('已整理 · 正在补齐字幕');
+            report('正在补齐并核验字幕', 'filling');
             const ext = prepared.name.split('.').at(-1).toLowerCase();
             const name = subtitleUploadName(`${mediaStem(node.name)}.${prepared.language}.${ext}`, ext);
             await savePanelSubtitle(
@@ -679,10 +697,10 @@ async function finishMovieImport(job, task, config, service, log) {
                 (phase) => log('自动补齐', phase),
                 check
             );
-            return '已整理 · 字幕已补齐并核验';
+            return '字幕已补齐并核验';
         }
     }
-    return '已整理 · 暂无可自动补齐的字幕，可手动处理';
+    return '';
 }
 
 function subtitleEpisodeRangeSummary(rows) {

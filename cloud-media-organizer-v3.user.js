@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      1.0.53
+// @version      1.0.54
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
     'use strict';
-    const VERSION = '1.0.53';
+    const VERSION = '1.0.54';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const nativeFetch = page.fetch.bind(page);
     const capture = { token: '' };
@@ -730,6 +730,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .movie-card .movie-select-label{align-items:center;gap:5px;white-space:nowrap}
 .movie-card .movie-select-label input{margin:0}
 .movie-card h4{line-height:1.4}.movie-card-meta,.movie-card-status,.movie-card-filename{color:var(--muted);font-size:13px}
+.movie-season-progress{width:100%;height:6px;accent-color:var(--accent)}
+.movie-season-progress-text{font-size:13px;font-weight:600}
 .movie-card-resource{font-weight:600;font-variant-numeric:tabular-nums}.movie-card p,.movie-card-episode{margin:4px 0}
 .movie-card p:empty{display:none}.movie-card p{line-height:1.4}
 .movie-card-filename{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
@@ -971,6 +973,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                         <button type="button" class="movie-season-next" disabled>批量下一候选</button>
                     </form>
                     <p class="movie-card-status" role="status"></p>
+                    <progress class="movie-season-progress" max="1" value="0" aria-label="本季整理进度" hidden></progress>
+                    <p class="movie-season-progress-text" role="status" hidden></p>
                     <div class="movie-episode-results"></div>
                 </article></template>
                 <template id="movieSearchRelease"><div class="movie-release">
@@ -4451,11 +4455,15 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         }
         return matched;
     }
-    function createMovieImportQueue(processImport, log, schedule = setTimeout) {
+    function createMovieImportQueue(processImport, log, schedule = setTimeout, onIdle = () => {}) {
         const pending = /* @__PURE__ */ new Map();
         const directories = /* @__PURE__ */ new Map();
         const limit = subtitleRequestPool(0, 2, processImport);
         let running = false;
+        let processing = 0;
+        const notifyIdle = () => {
+            if (!pending.size && !processing) onIdle();
+        };
         const poll = async () => {
             try {
                 for (const jobs of groupBatch([...pending.values()], (job) => job.account)) {
@@ -4487,7 +4495,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                                         ? '云添加文件已删除'
                                         : state === 4
                                           ? '云添加已取消'
-                                          : '云添加失败，请查看光鸭任务详情'
+                                          : '云添加失败，请查看光鸭任务详情',
+                                    'attention'
                                 );
                                 continue;
                             }
@@ -4507,18 +4516,30 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                                 continue;
                             }
                             pending.delete(job.key);
-                            if (state === 5) job.report('云添加部分已完成 · 正在核对所选视频');
-                            const directory = JSON.stringify([job.account, job.folder.id]);
-                            void enqueueByKey(directories, directory, () => limit(job, task)).then(
-                                job.report,
-                                (error) => job.report('自动处理待确认 · ' + error.message)
+                            job.report(
+                                state === 5
+                                    ? '云添加部分已完成 · 等待检查所选视频'
+                                    : '云添加完成 · 等待检查字幕',
+                                'checking'
                             );
+                            const directory = JSON.stringify([job.account, job.folder.id]);
+                            processing++;
+                            void enqueueByKey(directories, directory, () => limit(job, task))
+                                .then(
+                                    ({ message, stage }) => job.report(message, stage),
+                                    (error) => job.report('自动处理待确认 · ' + error.message, 'attention')
+                                )
+                                .finally(() => {
+                                    processing--;
+                                    notifyIdle();
+                                });
                         }
                     }
                 }
             } finally {
                 if (pending.size) schedule(poll, 1e4);
                 else running = false;
+                notifyIdle();
             }
         };
         return (job) => {
@@ -4528,10 +4549,10 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             pending.set(key, {
                 ...job,
                 key,
-                report(message) {
+                report(message, stage = 'waiting') {
                     if (message === previousMessage) return;
                     previousMessage = message;
-                    job.report(message);
+                    job.report(message, stage);
                 },
             });
             log('等待云添加完成 · ' + job.receipt.taskId);
@@ -4562,7 +4583,11 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                     (!receipt.file.size || node.size === receipt.file.size)
             );
             if (matches.length === 1)
-                return { node: { ...matches[0], parentId: task.isDir ? item.id : folder.id }, siblings };
+                return {
+                    node: { ...matches[0], parentId: task.isDir ? item.id : folder.id },
+                    siblings,
+                    sourceFolders: task.isDir ? [{ ...item, parentId: folder.id, depth: 3 }] : [],
+                };
         }
         throw new Error('云添加已结束，实际文件名、大小或所在目录未能核对');
     }
@@ -4570,7 +4595,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         if (currentGuangyaFolder()?.id !== parentId)
             throw Object.assign(new Error('光鸭目录已变化，请重新点击入库'), { directoryChanged: true });
     }
-    async function ensureMovieImportSeason(context, account, work, season, queues, log) {
+    async function ensureMovieImportSeason(context, account, work, season, queues, ownedFolders, log) {
         const title = mediaClean(work.title);
         const seriesName = work.year ? title + '.' + work.year : title;
         if (!title || seriesName.length >= 256 || !Number.isSafeInteger(season) || season < 0)
@@ -4587,12 +4612,13 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             },
         };
         const source = guangyaSource(checkedSession);
-        const ensureChild = (parent2, name) =>
+        const ensureChild = (parent2, name, depth) =>
             enqueueByKey(queues, JSON.stringify([account, parent2.id, nameKey(name)]), async () => {
                 const read = async () =>
                     (await source.children(parent2)).filter((node) => sameName(node, name));
                 const path = parent2.id === '0' ? name : parent2.path + ' / ' + name;
                 let matches = await read();
+                const created = !matches.length;
                 if (!matches.length) {
                     const response = await requestGuangya(checkedSession, GUANGYA_API.mkdir, {
                         parentId: parent2.id === '0' ? '' : parent2.id,
@@ -4609,6 +4635,13 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 const [match] = matches;
                 if (matches.length !== 1 || !match.directory || match.id === '0' || match.id === parent2.id)
                     throw new Error('无法确认入库目录：' + path);
+                if (created)
+                    ownedFolders.set(JSON.stringify([account, match.id]), {
+                        id: match.id,
+                        name: match.name,
+                        parentId: parent2.id,
+                        depth,
+                    });
                 return { id: match.id, path };
             });
         const { breadcrumbs } = folder;
@@ -4625,8 +4658,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                     .map((node) => node.name)
                     .join(' / '),
             };
-        } else series = await ensureChild(folder, seriesName);
-        const destination = await ensureChild(series, seasonName);
+        } else series = await ensureChild(folder, seriesName, 1);
+        const destination = await ensureChild(series, seasonName, 2);
         log('已确认分季入库目录 · ' + destination.path);
         return destination;
     }
@@ -4731,7 +4764,56 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         const submitted = /* @__PURE__ */ new Map();
         const submitting = /* @__PURE__ */ new Set();
         const directoryQueues = /* @__PURE__ */ new Map();
-        const enqueueImport = processImport && createMovieImportQueue(processImport, log);
+        const ownedFolders = /* @__PURE__ */ new Map();
+        const emptyCandidates = /* @__PURE__ */ new Map();
+        const uncertainFolders = /* @__PURE__ */ new Set();
+        let activeSubmissions = 0;
+        let importsIdle = true;
+        let cleaning;
+        const folderKey = (account, id) => JSON.stringify([account, id]);
+        const cleanImportFolders = () => {
+            if (!importsIdle || activeSubmissions || cleaning || !emptyCandidates.size) return;
+            cleaning = Promise.resolve()
+                .then(async () => {
+                    const candidates = [...emptyCandidates].sort(
+                        ([, a], [, b]) => b.folder.depth - a.folder.depth
+                    );
+                    emptyCandidates.clear();
+                    for (const [key, { folder, session }] of candidates) {
+                        if (uncertainFolders.has(key)) continue;
+                        try {
+                            const source = guangyaSource(session);
+                            const siblings = await source.children({ id: folder.parentId });
+                            if (
+                                !siblings.some(
+                                    (node) =>
+                                        node.directory && node.id === folder.id && node.name === folder.name
+                                )
+                            )
+                                continue;
+                            const remaining = await source.children(folder);
+                            if (remaining.length) {
+                                log('保留来源目录 · ' + folder.name + ' · 仍有 ' + remaining.length + ' 项');
+                                continue;
+                            }
+                            await recycleMedia({ ...folder, directory: true }, session, source);
+                            ownedFolders.delete(key);
+                            log('空来源目录已移入回收站 · ' + folder.name);
+                        } catch (error) {
+                            log('来源目录回收待确认 · ' + folder.name + ' · ' + error.message);
+                        }
+                    }
+                })
+                .finally(() => {
+                    cleaning = void 0;
+                });
+        };
+        const enqueueImport =
+            processImport &&
+            createMovieImportQueue(processImport, log, setTimeout, () => {
+                importsIdle = true;
+                cleanImportFolders();
+            });
         let queryRevision = 0;
         const findRelease = subtitleRequestPool(0, 3, async (work, seen, check) => {
             check();
@@ -4756,6 +4838,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 position = 0,
                 busy = false,
                 episodeHandled = false;
+            let importStage = '';
+            let importRevision = 0;
             if (episode) {
                 heading.hidden = false;
                 heading.textContent = '第 ' + episode.season + ' 季第 ' + episode.episode + ' 集';
@@ -4846,12 +4930,17 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 const { token, session } = context;
                 const candidate = history[position];
                 let reservedKey;
+                let targetFolderKey;
                 let blocked = false;
+                const revision = ++importRevision;
+                activeSubmissions++;
+                importStage = 'submitting';
                 busy = true;
                 updateControls();
                 status.textContent = '光鸭解析中…';
                 status.title = '';
                 try {
+                    if (cleaning) await cleaning;
                     log(
                         '入库开始 · ' +
                             candidate.filename +
@@ -4871,9 +4960,11 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                               work,
                               candidate.episode.season,
                               directoryQueues,
+                              ownedFolders,
                               log
                           )))
                         : context.folder;
+                    targetFolderKey = folderKey(account, folder.id);
                     const key = JSON.stringify([
                         account,
                         folder.id,
@@ -4882,6 +4973,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                     ]);
                     const previous = submitted.get(key);
                     if (previous) {
+                        importStage = previous.stage || (previous.uncertain ? 'attention' : 'submitted');
                         status.textContent = previous.message;
                         log('入库已有提交记录 · ' + status.textContent);
                         blocked = true;
@@ -4889,6 +4981,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                         return previous.uncertain ? 'uncertain' : 'skipped';
                     }
                     if (submitting.has(key)) {
+                        importStage = 'attention';
                         status.textContent = '同一资源正在提交，请稍后查看';
                         return 'skipped';
                     }
@@ -4897,7 +4990,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                     const receipt = await importMovieRelease(candidate, folder, session, requestJson, log);
                     const { taskId } = receipt;
                     const message = (enqueueImport ? '已提交，等待云添加完成 · ' : '已提交 · ') + folder.path;
-                    submitted.set(key, { message });
+                    importStage = enqueueImport ? 'waiting' : 'submitted';
+                    submitted.set(key, { message, stage: importStage });
                     evict(submitted, 100);
                     blocked = true;
                     episodeHandled = true;
@@ -4909,30 +5003,48 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                     } catch (error) {
                         log('未能保存作品识别记录 · ' + error.message);
                     }
+                    if (enqueueImport) importsIdle = false;
                     enqueueImport?.({
                         account,
                         folder,
                         work,
                         receipt,
                         session,
-                        report(message2) {
+                        queueCleanup(folders, destinationId) {
+                            for (const item of folders)
+                                emptyCandidates.set(folderKey(account, item.id), { folder: item, session });
+                            let id = folder.id;
+                            while (id !== destinationId) {
+                                const key2 = folderKey(account, id);
+                                const owned = ownedFolders.get(key2);
+                                if (!owned) break;
+                                emptyCandidates.set(key2, { folder: owned, session });
+                                id = owned.parentId;
+                            }
+                        },
+                        report(message2, stage) {
                             const detail = '任务号 ' + taskId;
                             const current = feedback.get(candidate.hash);
                             if (current)
                                 feedback.set(candidate.hash, { ...current, message: message2, detail });
+                            if (submitted.has(key)) submitted.set(key, { message: message2, stage });
+                            if (revision === importRevision) importStage = stage;
                             if (isCurrent() && !busy && history[position]?.hash === candidate.hash) {
                                 status.textContent = message2;
                                 status.title = detail;
                             }
                             log(candidate.filename + ' · ' + message2 + ' · ' + detail);
+                            updateControls();
                         },
                     });
                     return 'submitted';
                 } catch (error) {
+                    importStage = 'attention';
                     log((error.uncertain ? '入库结果待确认 · ' : '入库失败 · ') + error.message);
                     blocked = !!(error.resourceRejected || error.uncertain);
                     if (error.resourceRejected) log('可点击「下一候选」重新搜索，已排除当前种子');
                     if (error.uncertain && reservedKey) {
+                        uncertainFolders.add(targetFolderKey);
                         episodeHandled = true;
                         submitted.set(reservedKey, { message: error.message, uncertain: true });
                         evict(submitted, 100);
@@ -4949,6 +5061,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                     });
                     busy = false;
                     updateControls();
+                    activeSubmissions--;
+                    cleanImportFolders();
                 }
             };
             importButton.onclick = async () => {
@@ -4967,6 +5081,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 importCandidate,
                 hasCandidate: () => history.length > 0,
                 canBatchImport: () => !episodeHandled && !importButton.disabled,
+                importStage: () => importStage,
             };
         };
         const importContext = () => {
@@ -4980,6 +5095,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             const episodeForm = card.querySelector('form');
             const entries = card.querySelector('.movie-episode-results');
             const status = card.querySelector('.movie-card-status');
+            const progress = card.querySelector('.movie-season-progress');
+            const progressText = card.querySelector('.movie-season-progress-text');
             const season = seasonInfo.season_number;
             const seasonName = season === 0 ? '特别篇' : '第 ' + season + ' 季';
             card.querySelector('h4').textContent = match.title + ' · ' + seasonName;
@@ -5006,6 +5123,24 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 selectAll.checked = selected > 0 && selected === available.length;
                 selectAll.indeterminate = selected > 0 && selected < available.length;
                 nextBatchButton.disabled = busy || !selected;
+                if (progress) {
+                    const stages = seasonRows.map((row) => row.importStage()).filter(Boolean);
+                    const complete = stages.filter((stage) => stage === 'complete').length;
+                    const attention = stages.filter((stage) => stage === 'attention').length;
+                    const waiting = stages.filter((stage) => ['waiting', 'submitted'].includes(stage)).length;
+                    progress.hidden = progressText.hidden = !stages.length;
+                    progress.max = seasonRows.length || 1;
+                    progress.value = complete;
+                    progressText.textContent = [
+                        '已整理 ' + complete + '/' + seasonRows.length + ' 集',
+                        waiting && '等待云添加 ' + waiting,
+                        stages.length > complete + attention + waiting &&
+                            '处理中 ' + (stages.length - complete - attention - waiting),
+                        attention && '待处理 ' + attention,
+                    ]
+                        .filter(Boolean)
+                        .join(' · ');
+                }
             };
             selectAll.onchange = () => {
                 if (selectAll.disabled) return;
@@ -5058,14 +5193,14 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                         3,
                         (row) => row.searchRelease()
                     );
-                    const progress = seasonRows.length
+                    const progress2 = seasonRows.length
                         ? '找到资源 ' +
                           seasonRows.filter((row) => row.hasCandidate()).length +
                           '/' +
                           seasonRows.length +
                           ' 集'
                         : 'TMDB 未列出本季集数';
-                    status.textContent = progress;
+                    status.textContent = progress2;
                 } catch (error) {
                     if (isCurrent()) status.textContent = error.message;
                 } finally {
@@ -5076,6 +5211,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             batchButton.onclick = async () => {
                 if (batchButton.disabled || !isCurrent()) return;
                 const targets = seasonRows.filter((row) => row.canBatchImport());
+                activeSubmissions++;
                 busy = entries.inert = true;
                 updateControls();
                 const counts = {
@@ -5096,7 +5232,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 } catch (error) {
                     failure = error.message;
                 } finally {
-                    const progress = [
+                    const progress2 = [
                         '已提交 ' + counts.submitted + ' 集',
                         counts.failed && '失败 ' + counts.failed + ' 集',
                         counts.uncertain && '待核对 ' + counts.uncertain + ' 集',
@@ -5105,10 +5241,12 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                     ]
                         .filter(Boolean)
                         .join(' · ');
-                    status.textContent = [progress, failure].filter(Boolean).join(' · ');
+                    status.textContent = [progress2, failure].filter(Boolean).join(' · ');
                     log(match.title + ' · 第 ' + season + ' 季 · ' + status.textContent);
                     busy = entries.inert = false;
                     updateControls();
+                    activeSubmissions--;
+                    cleanImportFolders();
                 }
             };
             return card;
@@ -12502,8 +12640,12 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
         const history = mediaFileHistory(session);
         const drive = subtitleDrive({ session, source });
         const check = () => {};
-        report('已入库 · 正在核对文件');
-        const { node, siblings: landedSiblings } = await readLandedMovieImport(job, task, source);
+        report('正在核对落盘文件', 'checking');
+        const {
+            node,
+            siblings: landedSiblings,
+            sourceFolders,
+        } = await readLandedMovieImport(job, task, source);
         const { detail, title, year, type, seasonEpisodes } = work;
         const media = {
             node,
@@ -12515,40 +12657,15 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             seasonEpisodes,
             ...work.episode,
         };
-        const linked = mediaSubtitleLinks(landedSiblings, node.parentId, history).linked.get(node.id) || [];
-        const items = mediaOrganizationItems(media, linked);
-        const { id: rootId } = mediaClassificationRoot();
-        await enqueueByKey(movieOrganizationQueues, job.account ?? session.token, async () => {
-            const children = cachedDriveChildren(source, /* @__PURE__ */ new Map(), check);
-            const targets = /* @__PURE__ */ new Set();
-            for (const item of items) {
-                const key = item.destination.normalize('NFKC').toLowerCase();
-                if (targets.has(key) || (await mediaDestinationConflict(item, rootId, children, check)))
-                    throw new Error('目标同名冲突：' + item.destination);
-                targets.add(key);
-            }
-            const writer = mediaOrganizerWriter({ ...session, parent: rootId }, source);
-            report('已入库 · 正在整理到 /' + items[0].destination);
-            await writer.prepare(items, check);
-            await writer.validate();
-            for (const item of items) {
-                const result = item.atDestination ? '已是标准名称与位置' : await writer.execute(item, check);
-                log('自动整理', '/' + item.destination + ' · ' + result);
-                if (item.node === node) {
-                    mediaRecords.remember(media);
-                    mediaRecords.save();
-                }
-            }
-        });
-        report('已整理 · 正在检查字幕');
-        const siblings = await source.children({ id: node.parentId });
-        const subtitles = mediaSubtitleLinks(siblings, node.parentId, history).linked.get(node.id) || [];
+        const subtitles =
+            mediaSubtitleLinks(landedSiblings, node.parentId, history).linked.get(node.id) || [];
+        report('正在检查内嵌和外置字幕', 'checking');
         const row = {
             node,
             history,
             subtitles,
             siblingNames: new Set(
-                siblings.filter((sib) => sib.id !== node.id).map((sib) => sib.name.toLowerCase())
+                landedSiblings.filter((sib) => sib.id !== node.id).map((sib) => sib.name.toLowerCase())
             ),
             parsed: {
                 query: title,
@@ -12568,9 +12685,60 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                 videoReleaseTitle: parseMediaName(node.originalName || node.name).query,
             },
         };
+        const subtitleResult = await completeMovieImportSubtitle(
+            row,
+            drive,
+            config,
+            service,
+            report,
+            log,
+            check
+        );
+        if (!subtitleResult) return { message: '字幕仍待补齐 · 等待手动处理', stage: 'attention' };
+        const items = mediaOrganizationItems(
+            media,
+            row.subtitles.map((sub) => ({
+                ...sub,
+                suffix:
+                    sub.suffix ??
+                    mediaSubtitleSuffix(node.name, sub.name) ??
+                    (sub.language ? '.' + sub.language : ''),
+            }))
+        );
+        const { id: rootId } = mediaClassificationRoot();
+        await enqueueByKey(movieOrganizationQueues, job.account ?? session.token, async () => {
+            const children = cachedDriveChildren(source, /* @__PURE__ */ new Map(), check);
+            const targets = /* @__PURE__ */ new Set();
+            for (const item of items) {
+                const key = item.destination.normalize('NFKC').toLowerCase();
+                if (targets.has(key) || (await mediaDestinationConflict(item, rootId, children, check)))
+                    throw new Error('目标同名冲突：' + item.destination);
+                targets.add(key);
+            }
+            const writer = mediaOrganizerWriter({ ...session, parent: rootId }, source);
+            report('正在改名和移动到 /' + items[0].destination, 'organizing');
+            await writer.prepare(items, check);
+            await writer.validate();
+            for (const item of items) {
+                const result = item.atDestination ? '已是标准名称与位置' : await writer.execute(item, check);
+                log('自动整理', '/' + item.destination + ' · ' + result);
+                if (item.node === node) {
+                    mediaRecords.remember(media);
+                    mediaRecords.save();
+                }
+            }
+        });
+        job.queueCleanup?.(
+            sourceFolders.filter((folder) => folder.id !== node.parentId),
+            node.parentId
+        );
+        return { message: '已整理 · ' + subtitleResult, stage: 'complete' };
+    }
+    async function completeMovieImportSubtitle(row, drive, config, service, report, log, check) {
+        const { node } = row;
         await recoverPanelSubtitles(drive, row, (phase) => log('自动字幕对账', phase), check);
         await inspectExistingSubtitles(row, drive, config.language, log, check);
-        if (row.complete) return '已整理 · 已有可用外置字幕';
+        if (row.complete) return '已有可用外置字幕';
         row.embedded = await drive.inspectEmbedded(node, check);
         const tracks = row.embedded.tracks || [];
         const embedded =
@@ -12581,10 +12749,9 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                           /^(?:eng|en)(?:[-_]|$)/i.test(track.languageBCP47 || track.language)
                   )
                 : row.embedded.chinese;
-        if (embedded) return '已整理 · 已有可用内嵌字幕';
-        if (row.coverageUnconfirmed || row.embedded.unconfirmed) return '已整理 · 字幕情况待确认，请手动复查';
-        report('已整理 · 正在查找字幕');
-        if (row.parsed.tv) await service.prepareSeason([row], config, check);
+        if (embedded) return '已有可用内嵌字幕';
+        report('正在查找字幕', 'searching');
+        if (row.parsed.tv) await service.prepareSeason?.([row], config, check);
         await searchSubtitleSources(row, config, service, log, check);
         const tried = /* @__PURE__ */ new Set();
         for (const resume of [false, true]) {
@@ -12601,7 +12768,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                     log('自动字幕候选失败', candidate.name + ' · ' + error.message);
                     continue;
                 }
-                report('已整理 · 正在补齐字幕');
+                report('正在补齐并核验字幕', 'filling');
                 const ext = prepared.name.split('.').at(-1).toLowerCase();
                 const name = subtitleUploadName(`${mediaStem(node.name)}.${prepared.language}.${ext}`, ext);
                 await savePanelSubtitle(
@@ -12611,10 +12778,10 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                     (phase) => log('自动补齐', phase),
                     check
                 );
-                return '已整理 · 字幕已补齐并核验';
+                return '字幕已补齐并核验';
             }
         }
-        return '已整理 · 暂无可自动补齐的字幕，可手动处理';
+        return '';
     }
     function subtitleEpisodeRangeSummary(rows) {
         const ranges = [];

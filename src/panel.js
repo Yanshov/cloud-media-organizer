@@ -188,6 +188,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .movie-card .movie-select-label{align-items:center;gap:5px;white-space:nowrap}
 .movie-card .movie-select-label input{margin:0}
 .movie-card h4{line-height:1.4}.movie-card-meta,.movie-card-status,.movie-card-filename{color:var(--muted);font-size:13px}
+.movie-season-progress{width:100%;height:6px;accent-color:var(--accent)}
+.movie-season-progress-text{font-size:13px;font-weight:600}
 .movie-card-resource{font-weight:600;font-variant-numeric:tabular-nums}.movie-card p,.movie-card-episode{margin:4px 0}
 .movie-card p:empty{display:none}.movie-card p{line-height:1.4}
 .movie-card-filename{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
@@ -429,6 +431,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                         <button type="button" class="movie-season-next" disabled>批量下一候选</button>
                     </form>
                     <p class="movie-card-status" role="status"></p>
+                    <progress class="movie-season-progress" max="1" value="0" aria-label="本季整理进度" hidden></progress>
+                    <p class="movie-season-progress-text" role="status" hidden></p>
                     <div class="movie-episode-results"></div>
                 </article></template>
                 <template id="movieSearchRelease"><div class="movie-release">
