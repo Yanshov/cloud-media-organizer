@@ -721,6 +721,7 @@ async function prepareMovieImport(job, task, config, log, drives, directories) {
         match: type + ':' + work.id,
         detail,
         seasonEpisodes,
+        importName: job.importName,
         ...work.episode,
     };
     const subtitles = mediaSubtitleLinks(landedSiblings, node.parentId, history).linked.get(node.id) || [];

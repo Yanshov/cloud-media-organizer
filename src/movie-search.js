@@ -505,7 +505,7 @@ function verifyMovieImportDirectory(parentId) {
 /** Resolves a season directory inside the current import location. */
 async function ensureMovieImportSeason(context, account, work, season, queues, ownedFolders, log) {
     const title = mediaClean(work.title);
-    const seriesName = work.year ? title + '.' + work.year : title;
+    const seriesName = context.importName || (work.year ? title + '.' + work.year : title);
     if (!title || seriesName.length >= 256 || !Number.isSafeInteger(season) || season < 0)
         throw new Error('无法生成有效的剧名或季目录');
     const seasonName = 'Season ' + String(season).padStart(2, '0');
@@ -824,7 +824,14 @@ function initMovieSearch(ui, log, processImport) {
     });
 
     /** Keeps candidate navigation and submission feedback scoped to one movie or episode. */
-    const createReleaseRow = (match, loadWork, isCurrent, episode, onChange = () => {}) => {
+    const createReleaseRow = (
+        match,
+        loadWork,
+        isCurrent,
+        episode,
+        onChange = () => {},
+        getContext = importContext
+    ) => {
         const row = releaseTemplate.content.firstElementChild.cloneNode(true);
         const heading = row.querySelector('h5');
         const resource = row.querySelector('.movie-card-resource');
@@ -1018,6 +1025,7 @@ function initMovieSearch(ui, log, processImport) {
                 const replaced = enqueueImport?.({
                     account,
                     batch: context.batch,
+                    importName: context.importName,
                     episodeKey:
                         candidate.episode &&
                         JSON.stringify([
@@ -1094,7 +1102,7 @@ function initMovieSearch(ui, log, processImport) {
         importButton.onclick = async () => {
             if (!isCurrent() || importButton.disabled) return;
             try {
-                await importCandidate(importContext());
+                await importCandidate(getContext());
             } catch (error) {
                 status.textContent = error.message;
             }
@@ -1112,11 +1120,14 @@ function initMovieSearch(ui, log, processImport) {
     };
 
     /** Pins the destination at the start of a single import or a whole-season batch. */
-    const importContext = () => {
+    const importContext = (name = '') => {
         const folder = currentGuangyaFolder();
         const token = capture.token;
         if (!folder || !token) throw new Error('请先打开光鸭的目标文件夹');
-        return { folder, token, session: createGuangyaSession(token, folder.id) };
+        const importName = name.trim();
+        if (importName.length >= 256 || /[\\\/:*?"<>|\x00-\x1f]|\.$/.test(importName))
+            throw new Error('入库名称过长或包含不允许的字符');
+        return { folder, token, importName, session: createGuangyaSession(token, folder.id) };
     };
 
     /** Keeps each season's search, candidates, and import progress in its own card. */
@@ -1140,6 +1151,8 @@ function initMovieSearch(ui, log, processImport) {
         const batchButton = episodeForm.querySelector('.movie-import-season');
         const selectAll = episodeForm.querySelector('.movie-season-select-all');
         const nextBatchButton = episodeForm.querySelector('.movie-season-next');
+        const importName = episodeForm.querySelector('.movie-season-name');
+        const seasonImportContext = () => importContext(importName.value);
         let seasonRows = [],
             loaded = false,
             busy = false;
@@ -1218,7 +1231,8 @@ function initMovieSearch(ui, log, processImport) {
                             () => ({ ...work, episode }),
                             isCurrent,
                             episode,
-                            updateControls
+                            updateControls,
+                            seasonImportContext
                         );
                     });
                     loaded = true;
@@ -1260,7 +1274,7 @@ function initMovieSearch(ui, log, processImport) {
                 failure = '';
             const batch = { submitting: true };
             try {
-                const context = { ...importContext(), batch };
+                const context = { ...seasonImportContext(), batch };
                 status.textContent = '正在提交 ' + targets.length + ' 集…';
                 await forEachConcurrent(targets, 3, async (target) => {
                     counts[await target.importCandidate(context)]++;

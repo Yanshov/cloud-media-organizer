@@ -197,6 +197,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .movie-card-heading,.movie-card-actions,.movie-card-episode{display:flex;align-items:center;flex-wrap:wrap;gap:6px 9px}
 .movie-card .movie-select-label{align-items:center;gap:5px;white-space:nowrap}
 .movie-card .movie-select-label input{margin:0}
+.movie-season-name{max-width:100%;margin:4px 0 0;padding:5px 9px;font-size:14px}
 .movie-card h4{line-height:1.4}.movie-card-meta,.movie-card-status,.movie-card-filename{color:var(--muted);font-size:13px}
 .movie-season-progress{width:100%;height:6px;accent-color:var(--accent)}
 .movie-season-progress-text{font-size:13px;font-weight:600}
@@ -453,6 +454,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                         <button type="button" class="movie-import-season" disabled>一键入库</button>
                         <label class="movie-select-label"><input class="movie-season-select-all" type="checkbox" disabled>全选失败</label>
                         <button type="button" class="movie-season-next" disabled>批量下一候选</button>
+                        <input class="movie-season-name" type="text" maxlength="255" aria-label="入库名称" placeholder="入库名称（可选）">
                     </form>
                     <p class="movie-card-status" role="status"></p>
                     <progress class="movie-season-progress" max="1" value="0" aria-label="本季整理进度" hidden></progress>

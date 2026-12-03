@@ -589,7 +589,7 @@ function mediaPath(row, categoryRoot = '') {
             ? '电影'
             : row.category;
     if (!['电影', '剧集', '纪录片', '综艺', '动漫'].includes(category)) throw new Error('请选择分类');
-    const stem = title + '.' + year;
+    const stem = row.importName || title + '.' + year;
     const resolution = mediaResolution(row.node.name);
     const folders = [category, stem];
     let filename = stem;

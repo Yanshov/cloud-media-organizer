@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      1.0.70
+// @version      1.0.71
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
     'use strict';
-    const VERSION = '1.0.70';
+    const VERSION = '1.0.71';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const nativeFetch = page.fetch.bind(page);
     const capture = { token: '' };
@@ -739,6 +739,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .movie-card-heading,.movie-card-actions,.movie-card-episode{display:flex;align-items:center;flex-wrap:wrap;gap:6px 9px}
 .movie-card .movie-select-label{align-items:center;gap:5px;white-space:nowrap}
 .movie-card .movie-select-label input{margin:0}
+.movie-season-name{max-width:100%;margin:4px 0 0;padding:5px 9px;font-size:14px}
 .movie-card h4{line-height:1.4}.movie-card-meta,.movie-card-status,.movie-card-filename{color:var(--muted);font-size:13px}
 .movie-season-progress{width:100%;height:6px;accent-color:var(--accent)}
 .movie-season-progress-text{font-size:13px;font-weight:600}
@@ -995,6 +996,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                         <button type="button" class="movie-import-season" disabled>一键入库</button>
                         <label class="movie-select-label"><input class="movie-season-select-all" type="checkbox" disabled>全选失败</label>
                         <button type="button" class="movie-season-next" disabled>批量下一候选</button>
+                        <input class="movie-season-name" type="text" maxlength="255" aria-label="入库名称" placeholder="入库名称（可选）">
                     </form>
                     <p class="movie-card-status" role="status"></p>
                     <progress class="movie-season-progress" max="1" value="0" aria-label="本季整理进度" hidden></progress>
@@ -2279,7 +2281,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 ? '电影'
                 : row.category;
         if (!['电影', '剧集', '纪录片', '综艺', '动漫'].includes(category)) throw new Error('请选择分类');
-        const stem = title + '.' + year;
+        const stem = row.importName || title + '.' + year;
         const resolution = mediaResolution(row.node.name);
         const folders = [category, stem];
         let filename = stem;
@@ -4859,7 +4861,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
     }
     async function ensureMovieImportSeason(context, account, work, season, queues, ownedFolders, log) {
         const title = mediaClean(work.title);
-        const seriesName = work.year ? title + '.' + work.year : title;
+        const seriesName = context.importName || (work.year ? title + '.' + work.year : title);
         if (!title || seriesName.length >= 256 || !Number.isSafeInteger(season) || season < 0)
             throw new Error('无法生成有效的剧名或季目录');
         const seasonName = 'Season ' + String(season).padStart(2, '0');
@@ -5164,7 +5166,14 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             check();
             return selectMovieRelease(streams, seen, work.episode);
         });
-        const createReleaseRow = (match, loadWork, isCurrent, episode, onChange = () => {}) => {
+        const createReleaseRow = (
+            match,
+            loadWork,
+            isCurrent,
+            episode,
+            onChange = () => {},
+            getContext = importContext
+        ) => {
             const row = releaseTemplate.content.firstElementChild.cloneNode(true);
             const heading = row.querySelector('h5');
             const resource = row.querySelector('.movie-card-resource');
@@ -5354,6 +5363,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                     const replaced = enqueueImport?.({
                         account,
                         batch: context.batch,
+                        importName: context.importName,
                         episodeKey:
                             candidate.episode &&
                             JSON.stringify([
@@ -5438,7 +5448,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             importButton.onclick = async () => {
                 if (!isCurrent() || importButton.disabled) return;
                 try {
-                    await importCandidate(importContext());
+                    await importCandidate(getContext());
                 } catch (error) {
                     status.textContent = error.message;
                 }
@@ -5454,11 +5464,14 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 importStage: () => importStage,
             };
         };
-        const importContext = () => {
+        const importContext = (name = '') => {
             const folder = currentGuangyaFolder();
             const token = capture.token;
             if (!folder || !token) throw new Error('请先打开光鸭的目标文件夹');
-            return { folder, token, session: createGuangyaSession(token, folder.id) };
+            const importName = name.trim();
+            if (importName.length >= 256 || /[\\\/:*?"<>|\x00-\x1f]|\.$/.test(importName))
+                throw new Error('入库名称过长或包含不允许的字符');
+            return { folder, token, importName, session: createGuangyaSession(token, folder.id) };
         };
         const createSeason = (match, client, isCurrent, seasonInfo) => {
             const card = seasonTemplate.content.firstElementChild.cloneNode(true);
@@ -5480,6 +5493,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             const batchButton = episodeForm.querySelector('.movie-import-season');
             const selectAll = episodeForm.querySelector('.movie-season-select-all');
             const nextBatchButton = episodeForm.querySelector('.movie-season-next');
+            const importName = episodeForm.querySelector('.movie-season-name');
+            const seasonImportContext = () => importContext(importName.value);
             let seasonRows = [],
                 loaded = false,
                 busy = false;
@@ -5559,7 +5574,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                                 () => ({ ...work, episode }),
                                 isCurrent,
                                 episode,
-                                updateControls
+                                updateControls,
+                                seasonImportContext
                             );
                         });
                         loaded = true;
@@ -5601,7 +5617,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                     failure = '';
                 const batch = { submitting: true };
                 try {
-                    const context = { ...importContext(), batch };
+                    const context = { ...seasonImportContext(), batch };
                     status.textContent = '正在提交 ' + targets.length + ' 集…';
                     await forEachConcurrent(targets, 3, async (target) => {
                         counts[await target.importCandidate(context)]++;
@@ -13245,6 +13261,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             match: type + ':' + work.id,
             detail,
             seasonEpisodes,
+            importName: job.importName,
             ...work.episode,
         };
         const subtitles =

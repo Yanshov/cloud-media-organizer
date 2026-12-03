@@ -702,11 +702,13 @@ function setupImportForm(matcher, logs, processImport) {
         const batch = { disabled: true };
         const selectAll = { disabled: true, checked: false };
         const nextBatch = { disabled: true };
+        const importName = { value: '' };
         const episodeControls = {
             '[name=season]': season,
             '.movie-import-season': batch,
             '.movie-season-select-all': selectAll,
             '.movie-season-next': nextBatch,
+            '.movie-season-name': importName,
             button: {},
         };
         const entries = {
@@ -726,6 +728,7 @@ function setupImportForm(matcher, logs, processImport) {
             batch,
             selectAll,
             nextBatch,
+            importName,
             entries,
             summary: {},
             progress: {},
@@ -834,7 +837,6 @@ test('season search and batch import use only verified members of a nested seaso
     const submitted = [];
     const catalog = [];
     const folders = stubImportFolders();
-    let rejectFolder = true;
     let wrongIndex = true;
     const matcher = loadMatcher(
         storage,
@@ -861,10 +863,12 @@ test('season search and batch import use only verified members of a nested seaso
             if (pathname === '/v1/user/me') return Response.json({ sub: 'test-account' });
             if (pathname === '/userres/v1/file/get_file_list')
                 return folders.read(JSON.parse(options.body).parentId);
-            if (pathname === '/userres/v1/file/create_dir')
-                return rejectFolder
+            if (pathname === '/userres/v1/file/create_dir') {
+                const body = JSON.parse(options.body);
+                return body.dirName === 'Example.2012'
                     ? Response.json({ code: 166, message: '名称不可用' })
-                    : folders.mkdir(JSON.parse(options.body));
+                    : folders.mkdir(body);
+            }
             if (pathname === '/cloudcollection/v1/resolve_res')
                 return Response.json({
                     data: {
@@ -971,7 +975,11 @@ test('season search and batch import use only verified members of a nested seaso
     assert.equal(nextBatch.disabled, false);
     selectAll.checked = false;
     selectAll.onchange();
-    rejectFolder = false;
+    series.importName.value = 'Invalid/Name';
+    await batch.onclick();
+    assert.match(summary.textContent, /不允许的字符/);
+    assert.equal(folders.created.length, 0);
+    series.importName.value = ' Example Custom ';
     await batch.onclick();
     assert.match(first.status.textContent, /未能唯一确认/);
     assert.match(logs.join('\n'), /Torrentio 编号 0.*光鸭同名 1 项（编号 8）.*匹配 0 项/);
@@ -991,10 +999,10 @@ test('season search and batch import use only verified members of a nested seaso
     wrongIndex = false;
     await search();
     assert.equal(entries.rows[0], first);
-    await batch.onclick();
+    await first.button.onclick();
     assert.equal(submitted.length, 2);
     assert.deepEqual(folders.created, [
-        { id: '100', parentId: '42', dirName: 'Example.2012' },
+        { id: '100', parentId: '42', dirName: 'Example Custom' },
         { id: '101', parentId: '100', dirName: 'Season 01' },
     ]);
     assert.deepEqual(
@@ -1864,6 +1872,11 @@ test('a partially completed search import moves only the verified episode and it
                 );
                 return Response.json({ data: { signedURL: 'https://example.test/subtitle.srt' } });
             }
+            if (pathname.endsWith('/rename')) {
+                const file = files.get('43').find(({ fileId }) => fileId === body.fileId);
+                file.fileName = body.newName;
+                return Response.json({});
+            }
             assert.ok(pathname.endsWith('/move_file'), pathname);
             assert.equal(body.parentId, '53');
             const source = files.get('43');
@@ -1879,6 +1892,7 @@ test('a partially completed search import moves only the verified episode and it
     );
     const job = {
         folder: { id: '42' },
+        importName: 'Custom Series',
         work: {
             id: 4,
             type: 'tv',
@@ -1911,7 +1925,14 @@ test('a partially completed search import moves only the verified episode and it
     );
     assert.equal(result.message, '已整理 · 已有可用外置字幕', logs.join('\n'));
     assert.deepEqual(subtitleReads, ['201', '202']);
-    assert.deepEqual(created, ['剧集', 'Series.2020', 'Season 02']);
+    assert.deepEqual(created, ['剧集', 'Custom Series', 'Season 02']);
+    assert.deepEqual(
+        files
+            .get('53')
+            .map(({ fileName }) => fileName)
+            .sort(),
+        ['Custom Series.S02E03.1080p.mkv', 'Custom Series.S02E03.1080p.zh-cn.srt']
+    );
     assert.deepEqual(files.get('43'), [attachment]);
 });
 
