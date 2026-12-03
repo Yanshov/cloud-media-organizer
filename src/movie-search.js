@@ -722,31 +722,6 @@ function initMovieSearch(ui, log, processImport) {
     const section = ui.movieResults;
     const summary = section.querySelector('#movieSearchSummary');
     const results = section.querySelector('#movieSearchResults');
-    results.onwheel = (event) => {
-        const { deltaX, deltaY, deltaMode, target } = event;
-        if (
-            event.ctrlKey ||
-            event.shiftKey ||
-            deltaX ||
-            !deltaY ||
-            results.scrollWidth <= results.clientWidth
-        )
-            return;
-        const canScrollVertically = (element) =>
-            element &&
-            (deltaY < 0
-                ? element.scrollTop > 0
-                : element.scrollTop + element.clientHeight + 1 < element.scrollHeight);
-        if (
-            !target.closest('.movie-card-heading') &&
-            (canScrollVertically(target.closest('.movie-season .movie-episode-results')) ||
-                canScrollVertically(target.closest('.movie-card')))
-        )
-            return;
-        const step = deltaMode === 1 ? 16 : deltaMode === 2 ? results.clientWidth : 1;
-        event.preventDefault();
-        results.scrollLeft += deltaY * step;
-    };
     const template = section.querySelector('#movieSearchCard');
     const seasonTemplate = section.querySelector('#movieSearchSeason');
     const releaseTemplate = section.querySelector('#movieSearchRelease');
@@ -1358,7 +1333,7 @@ function initMovieSearch(ui, log, processImport) {
 
     const clear = () => {
         results.replaceChildren();
-        results.scrollLeft = 0;
+        results.scrollTop = 0;
         summary.textContent = '';
         return ++queryRevision;
     };

@@ -195,11 +195,10 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .movie-import-task-status{font-weight:600}
 #movieResults{display:flex;flex-direction:column;min-height:0;flex:1;padding:0 12px 12px}
 #movieSearchSummary{margin:0 0 6px;color:var(--muted);font-size:14px}
-#movieSearchResults{display:flex;flex:1;min-height:0;gap:8px;padding-bottom:4px;overflow-x:auto;overflow-y:hidden;overscroll-behavior:contain}
-:is(#movieSearchResults,.movie-card,.movie-season .movie-episode-results,#movieImportTaskList,.tool-statusbar,.tool-surface,#subtitleLog,#log){scrollbar-color:var(--edge) transparent}
+#movieSearchResults{display:flex;flex:1;flex-direction:column;min-height:0;gap:8px;overflow:auto;overscroll-behavior:contain}
+:is(#movieSearchResults,#movieImportTaskList,.tool-statusbar,.tool-surface,#subtitleLog,#log){scrollbar-color:var(--edge) transparent}
 #movieSearchResults:empty{display:none}
-.movie-card{display:flex;flex:0 0 min(270px,calc(100% - 24px));flex-direction:column;min-width:0;padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--panel);overflow-y:auto}
-.movie-card>:not(.movie-episode-results){flex-shrink:0}
+.movie-card{flex:none;min-width:0;padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--panel)}
 .movie-card-heading,.movie-card-actions,.movie-card-episode{display:flex;align-items:center;flex-wrap:wrap;gap:6px 9px}
 .movie-card .movie-select-label{align-items:center;gap:5px;margin:0;white-space:nowrap}
 .movie-card .movie-select-label input{margin:0}
@@ -211,9 +210,10 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .movie-card p:empty{display:none}.movie-card p{line-height:1.4}
 .movie-card-filename{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .movie-episode-results{display:grid;gap:8px}
-.movie-season .movie-episode-results:not(:empty){min-height:56px;overflow-y:auto;overscroll-behavior-y:contain}
 .movie-episode-results:not(:empty){margin-top:8px}
 .movie-episode-results>.movie-release{border-top:1px solid var(--border);padding-top:8px;min-width:0}
+.movie-release{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px}
+.movie-release-info{flex:1 1 160px;min-width:0}
 .movie-release h5{margin:0;font-size:14px}
 .movie-card button{padding:5px 9px;font-size:14px}
 .movie-card-import{background:var(--button);color:var(--button-text)}
@@ -468,9 +468,11 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                     <div class="movie-episode-results"></div>
                 </article></template>
                 <template id="movieSearchRelease"><div class="movie-release">
-                    <h5 hidden></h5>
-                    <p class="movie-card-resource"></p><p class="movie-card-filename"></p>
-                    <p class="movie-card-status" role="status"></p>
+                    <div class="movie-release-info">
+                        <h5 hidden></h5>
+                        <p class="movie-card-resource"></p><p class="movie-card-filename"></p>
+                        <p class="movie-card-status" role="status"></p>
+                    </div>
                     <div class="movie-card-actions">
                         <label class="movie-select-label" hidden><input class="movie-release-selection" type="checkbox" disabled>选择</label>
                         <button class="movie-card-import" type="button" title="保存到光鸭当前打开的目录" disabled>入库</button>
