@@ -7,6 +7,8 @@
   "movie-search.js",
   "media-panel.js",
   "subtitles.js",
+  "subtitle-processing.js",
+  "movie-import.js",
   "subtitles-panel.js",
   "bootstrap.js"
 ]
