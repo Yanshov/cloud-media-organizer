@@ -96,8 +96,7 @@ function initMediaOrganizer(flow) {
         session = null,
         source = null,
         client = null,
-        targetSession = null,
-        targetPath = '';
+        targetSession = null;
     let history = null,
         previewRevision = '';
     let readSubtitleLinks;
@@ -1403,9 +1402,6 @@ function initMediaOrganizer(flow) {
             const selected = context.selected;
             if (!selected.length) throw new Error('请先在 ' + provider + ' 勾选文件或文件夹');
             const parentPath = context.path;
-            const root = mediaClassificationRoot();
-            targetPath = root.path;
-            targetSession = { ...session, parent: root.id };
             history = mediaFileHistory(session);
             const collected = await collectMediaSelection(
                 selected,
@@ -1618,6 +1614,8 @@ function initMediaOrganizer(flow) {
             try {
                 if (!rows.length) throw new Error('请先识别选中的视频');
                 await flow.requireScope();
+                const { id: rootId, path: targetPath } = await mediaClassificationRoot(source, checkStopped);
+                targetSession = { ...session, parent: rootId };
                 const items = [],
                     paths = new Map(),
                     conflicts = new Set(),
@@ -1875,6 +1873,8 @@ function initMediaOrganizer(flow) {
             try {
                 if (!writer) throw new Error('执行计划已失效，请重新生成预览');
                 checkStopped();
+                const root = await mediaClassificationRoot(source, checkStopped);
+                if (root.id !== targetSession.parent) throw new Error('影视分类根目录已变化，请重新生成预览');
                 await writer.validate(log);
             } catch (error) {
                 progress('无法执行：' + error.message);

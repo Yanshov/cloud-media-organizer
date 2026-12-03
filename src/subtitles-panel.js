@@ -772,7 +772,7 @@ async function finishPreparedMovieImports(batch, log, reportError) {
     const [{ job, row, source, items }] = batch;
     const { session } = job;
     const check = () => {};
-    const { id: rootId } = mediaClassificationRoot();
+    const { id: rootId, path: rootPath } = await mediaClassificationRoot(source, check);
     const destination = relativeParts(items[0].destination).slice(0, -1).join('/');
     const targetKey = JSON.stringify([
         job.account ?? session.token,
@@ -808,7 +808,10 @@ async function finishPreparedMovieImports(batch, log, reportError) {
             const units = accepted.map((entry) => entry.items);
             const writer = mediaOrganizerWriter({ ...session, parent: rootId }, source);
             for (const entry of accepted)
-                entry.job.report('正在改名和移动到 /' + entry.items[0].destination, 'organizing');
+                entry.job.report(
+                    '正在改名和移动到 /' + [rootPath, entry.items[0].destination].filter(Boolean).join('/'),
+                    'organizing'
+                );
             await writer.prepare(units.flat(), check);
             await writer.validate();
             const errors = new Map();
@@ -818,7 +821,10 @@ async function finishPreparedMovieImports(batch, log, reportError) {
                     if (!errors.has(item.videoId)) errors.set(item.videoId, error);
                     return;
                 }
-                log('自动整理', '/' + item.destination + ' · ' + result);
+                log(
+                    '自动整理',
+                    '/' + [rootPath, item.destination].filter(Boolean).join('/') + ' · ' + result
+                );
                 if (item.node.id === item.videoId) {
                     mediaRecords.remember(entries.get(item.videoId).media);
                     mediaRecords.save();

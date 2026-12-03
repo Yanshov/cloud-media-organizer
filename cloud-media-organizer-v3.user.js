@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      1.0.61
+// @version      1.0.62
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
     'use strict';
-    const VERSION = '1.0.61';
+    const VERSION = '1.0.62';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const nativeFetch = page.fetch.bind(page);
     const capture = { token: '' };
@@ -3748,8 +3748,16 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             recycleEmptySeasonSources,
         };
     }
-    function mediaClassificationRoot() {
-        return { id: '0', path: '' };
+    async function mediaClassificationRoot(source, check) {
+        check();
+        const nodes = await source.children({ id: '0' });
+        check();
+        const matches = nodes.filter((node) => node.name === '影视');
+        if (!matches.length) return { id: '0', path: '' };
+        const [folder] = matches;
+        if (matches.length !== 1 || !folder.directory || !folder.id || folder.id === '0')
+            throw new Error('网盘根目录的「影视」无法唯一确认为文件夹，请检查同名项目');
+        return { id: folder.id, path: folder.name };
     }
     function mediaAIEndpoint(config, resource = 'chat/completions') {
         if (!config.base || (resource === 'chat/completions' && !config.model))
@@ -5728,8 +5736,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             session = null,
             source = null,
             client = null,
-            targetSession = null,
-            targetPath = '';
+            targetSession = null;
         let history = null,
             previewRevision = '';
         let readSubtitleLinks;
@@ -7055,9 +7062,6 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 const selected = context.selected;
                 if (!selected.length) throw new Error('请先在 ' + provider + ' 勾选文件或文件夹');
                 const parentPath = context.path;
-                const root = mediaClassificationRoot();
-                targetPath = root.path;
-                targetSession = { ...session, parent: root.id };
                 history = mediaFileHistory(session);
                 const collected = await collectMediaSelection(
                     selected,
@@ -7271,6 +7275,11 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 try {
                     if (!rows.length) throw new Error('请先识别选中的视频');
                     await flow.requireScope();
+                    const { id: rootId, path: targetPath } = await mediaClassificationRoot(
+                        source,
+                        checkStopped
+                    );
+                    targetSession = { ...session, parent: rootId };
                     const items = [],
                         paths = /* @__PURE__ */ new Map(),
                         conflicts = /* @__PURE__ */ new Set(),
@@ -7543,6 +7552,9 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                 try {
                     if (!writer) throw new Error('执行计划已失效，请重新生成预览');
                     checkStopped();
+                    const root = await mediaClassificationRoot(source, checkStopped);
+                    if (root.id !== targetSession.parent)
+                        throw new Error('影视分类根目录已变化，请重新生成预览');
                     await writer.validate(log);
                 } catch (error) {
                     progress('无法执行：' + error.message);
@@ -13187,7 +13199,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
         const [{ job, row, source, items }] = batch;
         const { session } = job;
         const check = () => {};
-        const { id: rootId } = mediaClassificationRoot();
+        const { id: rootId, path: rootPath } = await mediaClassificationRoot(source, check);
         const destination = relativeParts(items[0].destination).slice(0, -1).join('/');
         const targetKey = JSON.stringify([
             job.account ?? session.token,
@@ -13223,7 +13235,11 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                 const units = accepted.map((entry) => entry.items);
                 const writer = mediaOrganizerWriter({ ...session, parent: rootId }, source);
                 for (const entry of accepted)
-                    entry.job.report('正在改名和移动到 /' + entry.items[0].destination, 'organizing');
+                    entry.job.report(
+                        '正在改名和移动到 /' +
+                            [rootPath, entry.items[0].destination].filter(Boolean).join('/'),
+                        'organizing'
+                    );
                 await writer.prepare(units.flat(), check);
                 await writer.validate();
                 const errors = /* @__PURE__ */ new Map();
@@ -13233,7 +13249,10 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                         if (!errors.has(item.videoId)) errors.set(item.videoId, error);
                         return;
                     }
-                    log('自动整理', '/' + item.destination + ' · ' + result);
+                    log(
+                        '自动整理',
+                        '/' + [rootPath, item.destination].filter(Boolean).join('/') + ' · ' + result
+                    );
                     if (item.node.id === item.videoId) {
                         mediaRecords.remember(entries.get(item.videoId).media);
                         mediaRecords.save();

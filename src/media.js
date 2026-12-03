@@ -2061,8 +2061,17 @@ function mediaOrganizerWriter(session, source, readSubtitleLinks) {
     };
 }
 
-function mediaClassificationRoot() {
-    return { id: '0', path: '' };
+/** Uses the account's top-level 影视 directory when it exists. */
+async function mediaClassificationRoot(source, check) {
+    check();
+    const nodes = await source.children({ id: '0' });
+    check();
+    const matches = nodes.filter((node) => node.name === '影视');
+    if (!matches.length) return { id: '0', path: '' };
+    const [folder] = matches;
+    if (matches.length !== 1 || !folder.directory || !folder.id || folder.id === '0')
+        throw new Error('网盘根目录的「影视」无法唯一确认为文件夹，请检查同名项目');
+    return { id: folder.id, path: folder.name };
 }
 function mediaAIEndpoint(config, resource = 'chat/completions') {
     if (!config.base || (resource === 'chat/completions' && !config.model))

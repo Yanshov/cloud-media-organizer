@@ -1498,14 +1498,21 @@ test('completed episodes share one lookup and a failed subtitle check holds back
     }
 });
 
-test('season import submits subtitle uploads without waiting for each readback and moves the verified files together', async () => {
+test('season import overlaps subtitle uploads and moves the verified files together under 影视', async () => {
     const videos = [1, 2].map((episode) => ({
         fileId: String(episode),
         fileName: `Example.S01E0${episode}.1080p.BluRay.mp4`,
         fileSize: 42,
     }));
     const files = new Map([
-        ['', [{ fileId: '50', fileName: '剧集', resType: 2 }]],
+        [
+            '',
+            [
+                { fileId: '49', fileName: '影视', resType: 2 },
+                { fileId: '53', fileName: '剧集', resType: 2 },
+            ],
+        ],
+        ['49', [{ fileId: '50', fileName: '剧集', resType: 2 }]],
         ['50', [{ fileId: '51', fileName: 'Example.2020', resType: 2 }]],
         ['51', [{ fileId: '52', fileName: 'Season 01', resType: 2 }]],
         ['52', []],
