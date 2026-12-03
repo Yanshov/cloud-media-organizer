@@ -147,6 +147,17 @@ function mediaMapSeasonPackageEpisode(range, seasons, absoluteEpisode) {
     return null;
 }
 
+/** Checks whether one confirmed season covers the explicit episode ranges of the source files. */
+function mediaCoversSelectedSeason(candidate, group) {
+    const episodes = new Set(candidate.seasonEpisodes?.map((episode) => episode.episode_number));
+    return group.every((row) => {
+        if (row.explicitSeason !== candidate.season || row.explicitEpisode == null) return false;
+        for (let number = row.explicitEpisode; number <= (row.endEpisode ?? row.explicitEpisode); number++)
+            if (!episodes.has(number)) return false;
+        return true;
+    });
+}
+
 /** Compares same-title TV candidates using the episode numbers present in the selected files. */
 async function narrowMediaCandidatesByEpisodes(candidates, group, loadDetail, verify, log) {
     const numbered = group

@@ -504,6 +504,7 @@ async function prepareSeasonSubtitleWrites(entries, source, read, check, log) {
     );
     return prepared;
 }
+/** Returns subtitle evidence that can help resolve the video's work. */
 function subtitleOrganizeHints(row) {
     const sub = row.complete
             ? row.verifiedSubtitle
@@ -550,7 +551,7 @@ function subtitleOrganizeHints(row) {
         )
     )
         return null;
-    return {
+    const evidence = {
         queries,
         year,
         type: tv ? 'tv' : media?.type || 'movie',
@@ -559,6 +560,22 @@ function subtitleOrganizeHints(row) {
         episode: hint.episode ?? parsed.episode,
         endEpisode: hint.endEpisode ?? parsed.endEpisode,
     };
+    // An identically named sidecar adds no evidence to an unresolved season match.
+    if (
+        tv &&
+        media &&
+        mediaNeedsAI(media) &&
+        !evidence.id &&
+        !media.episodeInferred &&
+        evidence.type === mediaCandidatePreference(media).type &&
+        queries.every((query) => titleKey(query) === titleKey(media.query)) &&
+        (media.explicitYear || media.sourceYear || year || '') === (media.sourceYear || '') &&
+        (media.explicitSeason ?? evidence.season ?? media.season) === media.season &&
+        (media.explicitEpisode ?? evidence.episode ?? media.episode) === media.episode &&
+        (media.endEpisode ?? evidence.endEpisode ?? null) === (media.endEpisode ?? null)
+    )
+        return null;
+    return evidence;
 }
 /** Selects and verifies a subtitle, trying deferred sources if needed. */
 async function downloadPanelSubtitle(

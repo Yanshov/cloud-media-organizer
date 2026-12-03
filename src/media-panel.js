@@ -1187,8 +1187,48 @@ function initMediaOrganizer(flow) {
     const identityAIQueue = new Map();
     async function resolveUnmatched(group, verify) {
         const failed = group.filter(mediaNeedsAI);
-        if (failed.length && aiSettings().enabled)
-            await enqueueByKey(identityAIQueue, 'ai', () => matchGroup(failed, '', true, null, verify));
+        if (failed.length && aiSettings().enabled) {
+            const season = group[0].explicitSeason;
+            const sameSeason =
+                failed.length === group.length &&
+                group.length > 1 &&
+                season > 0 &&
+                group.every(
+                    (row) => row.explicitSeason === season && row.explicitEpisode > 0 && !row.standalone
+                );
+            const candidates = sameSeason ? failed.map((row) => ({ ...row })) : failed;
+            await enqueueByKey(identityAIQueue, 'ai', () => matchGroup(candidates, '', true, null, verify));
+            if (sameSeason) {
+                const completed = candidates.filter(readyRow);
+                const matches = new Set(completed.map((row) => row.match));
+                const [confirmed] = completed;
+                if (matches.size !== 1 || confirmed.type !== 'tv') return;
+                if (!mediaCoversSelectedSeason(confirmed, group)) {
+                    log('同季自动匹配暂缓：' + group[0].query + ' · 候选作品无法覆盖同组全部季集');
+                    return;
+                }
+                for (const [index, row] of candidates.entries()) {
+                    verify();
+                    await choose(row, confirmed.match);
+                    row.query = confirmed.query;
+                    row.group = confirmed.group;
+                    row.aiType = 'tv';
+                    row.aiAssisted = confirmed.aiAssisted;
+                    row.sourceYear = row.explicitYear || group[index].sourceYear;
+                    row.season = season;
+                    row.episode = row.explicitEpisode;
+                    row.matchFailure = '';
+                    await validateEpisode(row);
+                }
+                if (!candidates.every(readyRow)) {
+                    log('同季自动匹配暂缓：' + group[0].query + ' · 候选作品无法覆盖同组全部季集');
+                    return;
+                }
+                verify();
+                for (const [index, row] of group.entries()) Object.assign(row, candidates[index]);
+                return;
+            }
+        }
         const identities = new Map();
         for (const row of group) {
             if (!readyRow(row) || row.type !== 'tv' || row.standalone) continue;
@@ -1285,7 +1325,27 @@ function initMediaOrganizer(flow) {
             }
         }
         if (matches.size !== 1) return;
-        Object.assign(row, matches.values().next().value);
+        const [confirmed] = matches.values();
+        if (row.explicitSeason > 0 && row.explicitEpisode > 0) {
+            const siblings = rows.filter(
+                (item) =>
+                    item.group === row.group &&
+                    item.node.parentId === row.node.parentId &&
+                    item.explicitSeason === row.explicitSeason &&
+                    item.explicitEpisode > 0 &&
+                    !item.standalone &&
+                    item.include !== false
+            );
+            if (
+                siblings.length > 1 &&
+                (!mediaCoversSelectedSeason(confirmed, siblings) ||
+                    siblings.some((item) => readyRow(item) && item.match !== confirmed.match))
+            ) {
+                log('字幕线索暂缓：' + row.node.name + ' · 候选作品与同组剧集不一致');
+                return;
+            }
+        }
+        Object.assign(row, confirmed);
         await flow.acceptSubtitleWork(row, verify);
         log('已用字幕线索确认作品：' + row.node.name + ' → ' + row.title + '（' + row.year + '）');
     }

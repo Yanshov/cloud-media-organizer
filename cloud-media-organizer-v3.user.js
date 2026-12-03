@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      1.0.60
+// @version      1.0.61
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
     'use strict';
-    const VERSION = '1.0.60';
+    const VERSION = '1.0.61';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const nativeFetch = page.fetch.bind(page);
     const capture = { token: '' };
@@ -1838,6 +1838,19 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             offset -= season.episode_count;
         }
         return null;
+    }
+    function mediaCoversSelectedSeason(candidate, group) {
+        const episodes = new Set(candidate.seasonEpisodes?.map((episode) => episode.episode_number));
+        return group.every((row) => {
+            if (row.explicitSeason !== candidate.season || row.explicitEpisode == null) return false;
+            for (
+                let number = row.explicitEpisode;
+                number <= (row.endEpisode ?? row.explicitEpisode);
+                number++
+            )
+                if (!episodes.has(number)) return false;
+            return true;
+        });
     }
     async function narrowMediaCandidatesByEpisodes(candidates, group, loadDetail, verify, log) {
         const numbered = group
@@ -6824,8 +6837,50 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         const identityAIQueue = /* @__PURE__ */ new Map();
         async function resolveUnmatched(group, verify) {
             const failed = group.filter(mediaNeedsAI);
-            if (failed.length && aiSettings().enabled)
-                await enqueueByKey(identityAIQueue, 'ai', () => matchGroup(failed, '', true, null, verify));
+            if (failed.length && aiSettings().enabled) {
+                const season = group[0].explicitSeason;
+                const sameSeason =
+                    failed.length === group.length &&
+                    group.length > 1 &&
+                    season > 0 &&
+                    group.every(
+                        (row) => row.explicitSeason === season && row.explicitEpisode > 0 && !row.standalone
+                    );
+                const candidates = sameSeason ? failed.map((row) => ({ ...row })) : failed;
+                await enqueueByKey(identityAIQueue, 'ai', () =>
+                    matchGroup(candidates, '', true, null, verify)
+                );
+                if (sameSeason) {
+                    const completed = candidates.filter(readyRow);
+                    const matches = new Set(completed.map((row) => row.match));
+                    const [confirmed2] = completed;
+                    if (matches.size !== 1 || confirmed2.type !== 'tv') return;
+                    if (!mediaCoversSelectedSeason(confirmed2, group)) {
+                        log('同季自动匹配暂缓：' + group[0].query + ' · 候选作品无法覆盖同组全部季集');
+                        return;
+                    }
+                    for (const [index, row] of candidates.entries()) {
+                        verify();
+                        await choose(row, confirmed2.match);
+                        row.query = confirmed2.query;
+                        row.group = confirmed2.group;
+                        row.aiType = 'tv';
+                        row.aiAssisted = confirmed2.aiAssisted;
+                        row.sourceYear = row.explicitYear || group[index].sourceYear;
+                        row.season = season;
+                        row.episode = row.explicitEpisode;
+                        row.matchFailure = '';
+                        await validateEpisode(row);
+                    }
+                    if (!candidates.every(readyRow)) {
+                        log('同季自动匹配暂缓：' + group[0].query + ' · 候选作品无法覆盖同组全部季集');
+                        return;
+                    }
+                    verify();
+                    for (const [index, row] of group.entries()) Object.assign(row, candidates[index]);
+                    return;
+                }
+            }
             const identities = /* @__PURE__ */ new Map();
             for (const row of group) {
                 if (!readyRow(row) || row.type !== 'tv' || row.standalone) continue;
@@ -6922,7 +6977,27 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 }
             }
             if (matches.size !== 1) return;
-            Object.assign(row, matches.values().next().value);
+            const [confirmed] = matches.values();
+            if (row.explicitSeason > 0 && row.explicitEpisode > 0) {
+                const siblings = rows.filter(
+                    (item) =>
+                        item.group === row.group &&
+                        item.node.parentId === row.node.parentId &&
+                        item.explicitSeason === row.explicitSeason &&
+                        item.explicitEpisode > 0 &&
+                        !item.standalone &&
+                        item.include !== false
+                );
+                if (
+                    siblings.length > 1 &&
+                    (!mediaCoversSelectedSeason(confirmed, siblings) ||
+                        siblings.some((item) => readyRow(item) && item.match !== confirmed.match))
+                ) {
+                    log('字幕线索暂缓：' + row.node.name + ' · 候选作品与同组剧集不一致');
+                    return;
+                }
+            }
+            Object.assign(row, confirmed);
             await flow.acceptSubtitleWork(row, verify);
             log('已用字幕线索确认作品：' + row.node.name + ' → ' + row.title + '（' + row.year + '）');
         }
@@ -12892,7 +12967,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             )
         )
             return null;
-        return {
+        const evidence = {
             queries,
             year,
             type: tv ? 'tv' : media?.type || 'movie',
@@ -12901,6 +12976,21 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             episode: hint.episode ?? parsed.episode,
             endEpisode: hint.endEpisode ?? parsed.endEpisode,
         };
+        if (
+            tv &&
+            media &&
+            mediaNeedsAI(media) &&
+            !evidence.id &&
+            !media.episodeInferred &&
+            evidence.type === mediaCandidatePreference(media).type &&
+            queries.every((query) => titleKey(query) === titleKey(media.query)) &&
+            (media.explicitYear || media.sourceYear || year || '') === (media.sourceYear || '') &&
+            (media.explicitSeason ?? evidence.season ?? media.season) === media.season &&
+            (media.explicitEpisode ?? evidence.episode ?? media.episode) === media.episode &&
+            (media.endEpisode ?? evidence.endEpisode ?? null) === (media.endEpisode ?? null)
+        )
+            return null;
+        return evidence;
     }
     async function downloadPanelSubtitle(
         row,

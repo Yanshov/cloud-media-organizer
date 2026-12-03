@@ -16,7 +16,7 @@ function loadMatcher(storage = new Map(), fetchRequest = fetch, binaryRequest, e
     const matcher = vm.runInNewContext(
         '(() => {\n' +
             body +
-            '\nreturn { createMovieImportQueue, createMovieImportProcessor,  subtitle3dIssue, subtitleCandidateFilter, subtitleAICandidate, subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, mediaOrganizerWriter, mediaSubtitleLinks, mediaFileHistory, inspectExistingSubtitles, subtitleCoverageState, subtitleCanSupplement, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, searchImportWorks, initMovieSearch, selectMovieRelease, importMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
+            '\nreturn { createMovieImportQueue, createMovieImportProcessor,  subtitle3dIssue, subtitleCandidateFilter, subtitleAICandidate, subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaCoversSelectedSeason, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, mediaOrganizerWriter, mediaSubtitleLinks, mediaFileHistory, inspectExistingSubtitles, subtitleCoverageState, subtitleCanSupplement, subtitleOrganizeHints, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, searchImportWorks, initMovieSearch, selectMovieRelease, importMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
         {
             window: { fetch: fetchRequest },
             AbortController,
@@ -2491,6 +2491,43 @@ test('local import and online candidates prepare the same subtitle and reject in
     const invalid = { ...entry, bytes: new TextEncoder().encode('<html>Not a subtitle</html>') };
     assert.equal((await plan(invalid))[0].state, 'invalid');
     await assert.rejects(prepare(row, invalid), /返回了 HTML 页面/);
+});
+
+test('a season match must cover every selected episode before the work can be confirmed', () => {
+    const { mediaCoversSelectedSeason } = loadMatcher();
+    const group = Array.from({ length: 8 }, (_, index) => ({
+        explicitSeason: 5,
+        explicitEpisode: index + 1,
+    }));
+    const season = (count) => ({
+        season: 5,
+        seasonEpisodes: Array.from({ length: count }, (_, index) => ({ episode_number: index + 1 })),
+    });
+    assert.equal(mediaCoversSelectedSeason(season(6), group.slice(3, 5)), true);
+    assert.equal(mediaCoversSelectedSeason(season(6), group), false);
+    assert.equal(mediaCoversSelectedSeason(season(8), group), true);
+    assert.equal(mediaCoversSelectedSeason({ ...season(8), season: 4 }, group), false);
+    assert.equal(mediaCoversSelectedSeason(season(8), [{ ...group[6], endEpisode: 9 }]), false);
+});
+
+test('an unresolved TV work is rechecked only when its sidecar adds evidence', () => {
+    const { parseMediaName, subtitleOrganizeHints } = loadMatcher();
+    const node = { name: 'Hunted - S05E01.mp4' };
+    const parsed = parseMediaName(node.name, ['Hunted.S05.2020.DUTCH.AVROTROS.NPO.WEB-DL.1080p.H264']);
+    const media = {
+        ...parsed,
+        explicitSeason: parsed.season,
+        explicitEpisode: parsed.episode,
+        sourceYear: parsed.year,
+        matchFailure: 'ambiguous',
+    };
+    const sub = { id: '1', name: 'Hunted - S05E01.srt' };
+    const row = { node, parsed, media, complete: true, subtitles: [sub], verifiedSubtitle: sub };
+    assert.equal(subtitleOrganizeHints(row), null);
+
+    sub.name = '潜行追踪.S05E01.srt';
+    row.verifiedSubtitleCandidate = { titleMatched: true };
+    assert.ok(subtitleOrganizeHints(row).queries.includes('潜行追踪'));
 });
 
 test('a matched Thunder movie candidate with a bare title can reach the fill preview', async () => {
