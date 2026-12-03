@@ -366,7 +366,7 @@ function createMovieImportQueue(processImport, log, schedule = setTimeout, onIdl
                                     : state === 4
                                       ? '云添加已取消'
                                       : '云添加失败，请查看光鸭任务详情',
-                                'attention'
+                                state === 3 && !task.fileDeleted ? 'failed' : 'attention'
                             );
                             continue;
                         }
@@ -704,7 +704,9 @@ function createMovieImportTaskList(form, panel) {
             } else {
                 tasks.set(row, stage);
             }
-            const finished = [...tasks].filter(([, state]) => state === 'attention' || state === 'submitted');
+            const finished = [...tasks].filter(([, state]) =>
+                ['failed', 'attention', 'submitted'].includes(state)
+            );
             const active = tasks.size - finished.length;
             for (const [oldRow] of finished.slice(0, Math.max(0, finished.length - 200))) {
                 tasks.delete(oldRow);
@@ -713,7 +715,10 @@ function createMovieImportTaskList(form, panel) {
             const stages = [...tasks.values()];
             button.textContent = active ? `入库任务 (${active})` : '入库任务';
             summary.textContent = tasks.size
-                ? '进行中 ' + active + ' · 待处理 ' + stages.filter((state) => state === 'attention').length
+                ? '进行中 ' +
+                  active +
+                  ' · 待处理 ' +
+                  stages.filter((state) => state === 'attention' || state === 'failed').length
                 : '本页暂无入库任务';
         };
     };
@@ -1053,7 +1058,10 @@ function initMovieSearch(ui, log, processImport) {
                 if (replaced) uncertainFolders.add(targetFolderKey);
                 return 'submitted';
             } catch (error) {
-                importStage = 'attention';
+                importStage =
+                    reservedKey && !error.uncertain && !error.directoryChanged && !isFatalDriveError(error)
+                        ? 'failed'
+                        : 'attention';
                 log((error.uncertain ? '入库结果待确认 · ' : '入库失败 · ') + error.message);
                 blocked = !!(error.resourceRejected || error.uncertain);
                 if (error.resourceRejected) log('可点击「下一候选」重新搜索，已排除当前种子');
@@ -1065,7 +1073,7 @@ function initMovieSearch(ui, log, processImport) {
                 }
                 status.textContent = error.message;
                 updateTask ??= addTask({ work, candidate });
-                updateTask((error.uncertain ? '入库待核对 · ' : '入库失败 · ') + error.message, 'attention');
+                updateTask((error.uncertain ? '入库待核对 · ' : '入库失败 · ') + error.message, importStage);
                 if (error.accountChanged || error.directoryChanged) throw error;
                 return error.uncertain ? 'uncertain' : 'failed';
             } finally {
@@ -1092,7 +1100,7 @@ function initMovieSearch(ui, log, processImport) {
             advanceCandidate: () => searchRelease(true, true),
             importCandidate,
             hasCandidate: () => history.length > 0,
-            canBatchImport: () => !episodeHandled && !importButton.disabled,
+            canBatchImport: () => (!episodeHandled || importStage === 'failed') && !importButton.disabled,
             importStage: () => importStage,
         };
     };
@@ -1130,19 +1138,22 @@ function initMovieSearch(ui, log, processImport) {
             loaded = false,
             busy = false;
         const selectableRows = () => seasonRows.filter(({ selection }) => !selection.disabled);
+        const failedRows = () => selectableRows().filter((row) => row.importStage() === 'failed');
         const updateControls = () => {
             searchButton.disabled = busy;
             batchButton.disabled = busy || !seasonRows.some((row) => row.canBatchImport());
-            const available = selectableRows();
-            const selected = available.filter(({ selection }) => selection.checked).length;
-            selectAll.disabled = busy || !available.length;
-            selectAll.checked = selected > 0 && selected === available.length;
-            selectAll.indeterminate = selected > 0 && selected < available.length;
-            nextBatchButton.disabled = busy || !selected;
+            const failed = failedRows();
+            const selectedFailures = failed.filter(({ selection }) => selection.checked).length;
+            selectAll.disabled = busy || !failed.length;
+            selectAll.checked = selectedFailures > 0 && selectedFailures === failed.length;
+            selectAll.indeterminate = selectedFailures > 0 && selectedFailures < failed.length;
+            nextBatchButton.disabled = busy || !selectableRows().some(({ selection }) => selection.checked);
             if (progress) {
                 const stages = seasonRows.map((row) => row.importStage()).filter(Boolean);
                 const complete = stages.filter((stage) => stage === 'complete').length;
-                const attention = stages.filter((stage) => stage === 'attention').length;
+                const attention = stages.filter(
+                    (stage) => stage === 'attention' || stage === 'failed'
+                ).length;
                 const waiting = stages.filter((stage) => ['waiting', 'submitted'].includes(stage)).length;
                 progress.hidden = progressText.hidden = !stages.length;
                 progress.max = seasonRows.length || 1;
@@ -1160,7 +1171,10 @@ function initMovieSearch(ui, log, processImport) {
         };
         selectAll.onchange = () => {
             if (selectAll.disabled) return;
-            for (const { selection } of selectableRows()) selection.checked = selectAll.checked;
+            for (const row of selectableRows()) {
+                if (row.importStage() === 'failed') row.selection.checked = selectAll.checked;
+                else if (selectAll.checked) row.selection.checked = false;
+            }
             updateControls();
         };
         nextBatchButton.onclick = async () => {

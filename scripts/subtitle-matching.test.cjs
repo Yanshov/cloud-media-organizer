@@ -954,12 +954,23 @@ test('season search and batch import use only verified members of a nested seaso
     assert.match(first.resource.textContent, /MKV .*1 GB/);
     assert.match(second.resource.textContent, /MP4 .*2 GB/);
     assert.match(summary.textContent, /2\/2/);
+    assert.equal(selectAll.disabled, true);
     await batch.onclick();
     assert.match(first.status.textContent, /未能唯一确认/);
     assert.match(logs.join('\n'), /Torrentio 编号 0.*光鸭同名 1 项（编号 8）.*匹配 0 项/);
     assert.match(summary.textContent, /已提交 1 集.*失败 1 集/);
     assert.equal(submitted.length, 1);
     assert.deepEqual(submitted[0].fileIndexes, [5]);
+    assert.equal(selectAll.disabled, false);
+    second.selection.checked = true;
+    selectAll.checked = true;
+    selectAll.onchange();
+    assert.equal(first.selection.checked, true);
+    assert.equal(second.selection.checked, false);
+    selectAll.checked = false;
+    selectAll.onchange();
+    assert.equal(first.selection.checked, false);
+    assert.equal(nextBatch.disabled, true);
     wrongIndex = false;
     await search();
     assert.equal(entries.rows[0], first);
@@ -990,25 +1001,24 @@ test('season search and batch import use only verified members of a nested seaso
 
     first.selection.checked = true;
     first.selection.onchange();
-    assert.equal(selectAll.indeterminate, true);
+    assert.equal(selectAll.disabled, true);
     await nextBatch.onclick();
     assert.match(summary.textContent, /已切换 1\/1 集/);
     assert.equal(first.filename.textContent, 'Example.S01E01.720p.mkv');
     assert.equal(second.filename.textContent, filename(2));
     assert.equal(catalog.filter((path) => path.startsWith('/stream/series/')).length, 3);
 
-    selectAll.checked = true;
-    selectAll.onchange();
-    assert.equal(first.selection.checked && second.selection.checked, true);
-    assert.equal(selectAll.indeterminate, false);
+    second.selection.checked = true;
+    second.selection.onchange();
     await nextBatch.onclick();
     assert.match(summary.textContent, /已切换 1\/2 集/);
     assert.equal(first.filename.textContent, 'Example.S01E01.720p.mkv');
     assert.equal(second.filename.textContent, 'Example.S01E02.720p.mp4');
     assert.equal(catalog.filter((path) => path.startsWith('/stream/series/')).length, 5);
     assert.equal(submitted.length, 2);
-    selectAll.checked = false;
-    selectAll.onchange();
+    first.selection.checked = false;
+    second.selection.checked = false;
+    second.selection.onchange();
     assert.equal(nextBatch.disabled, true);
 });
 

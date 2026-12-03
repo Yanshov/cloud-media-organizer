@@ -2,7 +2,7 @@
 
 在电脑浏览器的光鸭网盘网页里整理影视文件、补齐字幕。
 
-**当前版本 v1.0.64** · [安装脚本](https://raw.githubusercontent.com/Yanshov/cloud-media-organizer/main/cloud-media-organizer-v3.user.js) · [GitHub 发布页](https://github.com/Yanshov/cloud-media-organizer/releases)
+**当前版本 v1.0.65** · [安装脚本](https://raw.githubusercontent.com/Yanshov/cloud-media-organizer/main/cloud-media-organizer-v3.user.js) · [GitHub 发布页](https://github.com/Yanshov/cloud-media-organizer/releases)
 
 | 功能 | 光鸭网盘 |
 | --- | --- |
@@ -20,6 +20,7 @@
 ## 使用
 
 - **查看入库任务**。点击搜索框旁的「入库任务」，查看处理进度、任务号及失败原因。任务整理完成后自动从列表移除。重新搜索或收起列表后，已提交的任务继续处理。
+- **批量更换失败资源**。在剧集搜索结果的季卡片上，勾选「全选失败」，再点「批量下一候选」。
 - **更换卡住的候选**。同一页面中，对同一作品的同一集点「下一候选」并入库到原来的季目录。新任务提交成功后接替仍在等待的旧任务，整季跟进新任务。可在光鸭「云添加」中取消旧任务。
 
 - **搜索影视入库**。在「影视整理」右侧输入片名或剧名，也可附加年份。电影卡片自动查找资源。剧集可以在季卡片上点击「查找整季」，再对有资源的集数执行「一键入库」。剧集按「剧名.首播年份 / Season 01」存放。每集可单独切换候选或入库。候选排除杜比视界，优先显示体积最大的合格 MKV，其次是体积最大的合格 MP4。

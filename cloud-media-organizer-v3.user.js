@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      1.0.64
+// @version      1.0.65
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
     'use strict';
-    const VERSION = '1.0.64';
+    const VERSION = '1.0.65';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const nativeFetch = page.fetch.bind(page);
     const capture = { token: '' };
@@ -992,7 +992,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                     <form class="movie-card-episode" aria-label="查找本季资源">
                         <button type="submit">查找整季</button>
                         <button type="button" class="movie-import-season" disabled>一键入库</button>
-                        <label class="movie-select-label"><input class="movie-season-select-all" type="checkbox" disabled>全选</label>
+                        <label class="movie-select-label"><input class="movie-season-select-all" type="checkbox" disabled>全选失败</label>
                         <button type="button" class="movie-season-next" disabled>批量下一候选</button>
                     </form>
                     <p class="movie-card-status" role="status"></p>
@@ -4690,7 +4690,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                                         : state === 4
                                           ? '云添加已取消'
                                           : '云添加失败，请查看光鸭任务详情',
-                                    'attention'
+                                    state === 3 && !task.fileDeleted ? 'failed' : 'attention'
                                 );
                                 continue;
                             }
@@ -5018,8 +5018,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 } else {
                     tasks.set(row, stage);
                 }
-                const finished = [...tasks].filter(
-                    ([, state]) => state === 'attention' || state === 'submitted'
+                const finished = [...tasks].filter(([, state]) =>
+                    ['failed', 'attention', 'submitted'].includes(state)
                 );
                 const active = tasks.size - finished.length;
                 for (const [oldRow] of finished.slice(0, Math.max(0, finished.length - 200))) {
@@ -5032,7 +5032,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                     ? '进行中 ' +
                       active +
                       ' · 待处理 ' +
-                      stages.filter((state) => state === 'attention').length
+                      stages.filter((state) => state === 'attention' || state === 'failed').length
                     : '本页暂无入库任务';
             };
         };
@@ -5360,7 +5360,13 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                     if (replaced) uncertainFolders.add(targetFolderKey);
                     return 'submitted';
                 } catch (error) {
-                    importStage = 'attention';
+                    importStage =
+                        reservedKey &&
+                        !error.uncertain &&
+                        !error.directoryChanged &&
+                        !isFatalDriveError(error)
+                            ? 'failed'
+                            : 'attention';
                     log((error.uncertain ? '入库结果待确认 · ' : '入库失败 · ') + error.message);
                     blocked = !!(error.resourceRejected || error.uncertain);
                     if (error.resourceRejected) log('可点击「下一候选」重新搜索，已排除当前种子');
@@ -5374,7 +5380,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                     updateTask ?? (updateTask = addTask({ work, candidate }));
                     updateTask(
                         (error.uncertain ? '入库待核对 · ' : '入库失败 · ') + error.message,
-                        'attention'
+                        importStage
                     );
                     if (error.accountChanged || error.directoryChanged) throw error;
                     return error.uncertain ? 'uncertain' : 'failed';
@@ -5406,7 +5412,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 advanceCandidate: () => searchRelease(true, true),
                 importCandidate,
                 hasCandidate: () => history.length > 0,
-                canBatchImport: () => !episodeHandled && !importButton.disabled,
+                canBatchImport: () => (!episodeHandled || importStage === 'failed') && !importButton.disabled,
                 importStage: () => importStage,
             };
         };
@@ -5440,19 +5446,23 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 loaded = false,
                 busy = false;
             const selectableRows = () => seasonRows.filter(({ selection }) => !selection.disabled);
+            const failedRows = () => selectableRows().filter((row) => row.importStage() === 'failed');
             const updateControls = () => {
                 searchButton.disabled = busy;
                 batchButton.disabled = busy || !seasonRows.some((row) => row.canBatchImport());
-                const available = selectableRows();
-                const selected = available.filter(({ selection }) => selection.checked).length;
-                selectAll.disabled = busy || !available.length;
-                selectAll.checked = selected > 0 && selected === available.length;
-                selectAll.indeterminate = selected > 0 && selected < available.length;
-                nextBatchButton.disabled = busy || !selected;
+                const failed = failedRows();
+                const selectedFailures = failed.filter(({ selection }) => selection.checked).length;
+                selectAll.disabled = busy || !failed.length;
+                selectAll.checked = selectedFailures > 0 && selectedFailures === failed.length;
+                selectAll.indeterminate = selectedFailures > 0 && selectedFailures < failed.length;
+                nextBatchButton.disabled =
+                    busy || !selectableRows().some(({ selection }) => selection.checked);
                 if (progress) {
                     const stages = seasonRows.map((row) => row.importStage()).filter(Boolean);
                     const complete = stages.filter((stage) => stage === 'complete').length;
-                    const attention = stages.filter((stage) => stage === 'attention').length;
+                    const attention = stages.filter(
+                        (stage) => stage === 'attention' || stage === 'failed'
+                    ).length;
                     const waiting = stages.filter((stage) => ['waiting', 'submitted'].includes(stage)).length;
                     progress.hidden = progressText.hidden = !stages.length;
                     progress.max = seasonRows.length || 1;
@@ -5470,7 +5480,10 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             };
             selectAll.onchange = () => {
                 if (selectAll.disabled) return;
-                for (const { selection } of selectableRows()) selection.checked = selectAll.checked;
+                for (const row of selectableRows()) {
+                    if (row.importStage() === 'failed') row.selection.checked = selectAll.checked;
+                    else if (selectAll.checked) row.selection.checked = false;
+                }
                 updateControls();
             };
             nextBatchButton.onclick = async () => {
