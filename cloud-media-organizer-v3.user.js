@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      1.0.73
+// @version      1.0.74
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
     'use strict';
-    const VERSION = '1.0.73';
+    const VERSION = '1.0.74';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const nativeFetch = page.fetch.bind(page);
     const capture = { token: '' };
@@ -728,22 +728,22 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .workspace-movie-search{display:flex;align-items:center;gap:6px;flex:1;min-width:0;font-size:14px;cursor:default}
 .workspace-movie-search input{width:clamp(100px,22cqw,260px);flex:0 1 auto;margin:0;padding:5px 9px;user-select:text}
 .workspace-movie-search button{padding:5px 9px;white-space:nowrap;flex:none}
-#movieImportTasks{display:flex;flex-direction:column;min-height:0;flex:1}
 .movie-import-task h4,.movie-import-task p{margin:0}
 #movieImportTaskSummary,.movie-import-task-name,.movie-import-task-id{color:var(--muted);font-size:13px}
-#movieImportTaskSummary{margin:3px 12px 8px}
-#movieImportTaskList{list-style:none;margin:0;padding:0;overflow:auto;overscroll-behavior:contain}
-.movie-import-task{display:grid;gap:3px;padding:8px 12px;border-top:1px solid var(--border);overflow-wrap:anywhere;font-size:14px}
+#movieImportTaskSummary{margin:0 12px 0 auto}
+#movieImportTaskList{list-style:none;padding:0}
+.movie-import-task{display:grid;gap:3px;padding:8px 12px;overflow-wrap:anywhere;font-size:14px}
+.movie-import-task+.movie-import-task{border-top:1px solid var(--border)}
 .movie-import-task-status{font-weight:600}
 #movieResults{display:flex;flex-direction:column;min-height:0;flex:1;padding:0 12px 12px}
 #movieSearchSummary{margin:0 0 6px;color:var(--muted);font-size:14px}
-#movieSearchResults{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:8px;overflow:auto;overscroll-behavior:contain}
-#movieSearchResults.movie-search-masonry{grid-auto-rows:4px;row-gap:0;scrollbar-gutter:stable}
-:is(#movieSearchResults,#movieImportTaskList,.tool-statusbar,.tool-surface,#subtitleLog,#log){scrollbar-color:var(--edge) transparent}
+#movieSearchResults{display:flex;flex:1;min-height:0;gap:8px;padding-bottom:4px;overflow-x:auto;overflow-y:hidden;overscroll-behavior:contain}
+:is(#movieSearchResults,.movie-card,.movie-season .movie-episode-results,#movieImportTaskList,.tool-statusbar,.tool-surface,#subtitleLog,#log){scrollbar-color:var(--edge) transparent}
 #movieSearchResults:empty{display:none}
-.movie-card{min-width:0;padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--panel)}
+.movie-card{display:flex;flex:0 0 min(270px,calc(100% - 24px));flex-direction:column;min-width:0;padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--panel);overflow-y:auto}
+.movie-card>:not(.movie-episode-results){flex-shrink:0}
 .movie-card-heading,.movie-card-actions,.movie-card-episode{display:flex;align-items:center;flex-wrap:wrap;gap:6px 9px}
-.movie-card .movie-select-label{align-items:center;gap:5px;white-space:nowrap}
+.movie-card .movie-select-label{align-items:center;gap:5px;margin:0;white-space:nowrap}
 .movie-card .movie-select-label input{margin:0}
 .movie-season-name{max-width:100%;margin:4px 0 0;padding:5px 9px;font-size:14px}
 .movie-card h4{line-height:1.4}.movie-card-meta,.movie-card-status,.movie-card-filename{color:var(--muted);font-size:13px}
@@ -753,6 +753,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .movie-card p:empty{display:none}.movie-card p{line-height:1.4}
 .movie-card-filename{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .movie-episode-results{display:grid;gap:8px}
+.movie-season .movie-episode-results:not(:empty){min-height:56px;overflow-y:auto;overscroll-behavior-y:contain}
 .movie-episode-results:not(:empty){margin-top:8px}
 .movie-episode-results>.movie-release{border-top:1px solid var(--border);padding-top:8px;min-width:0}
 .movie-release h5{margin:0;font-size:14px}
@@ -872,7 +873,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .workspace-log-header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap}
 .workspace-log-header .panel-actions{margin:0 12px 0 auto;gap:6px}
 .workspace-log-header button{padding:4px 8px;font-size:14px}
-#subtitleLog{flex:1;min-height:0;width:calc(100% - 24px);margin:0 12px 12px;resize:none;overflow:auto;overscroll-behavior:contain}
+:is(#subtitleLog,#movieImportTaskList){flex:1;min-height:0;width:calc(100% - 24px);margin:0 12px 12px;overflow:auto;overscroll-behavior:contain;border:1px solid var(--border);border-radius:7px;background:var(--field)}
+#subtitleLog{resize:none}
 @container(max-height:660px){
     #subtitlePane .tool-commandbar{margin-block:8px}
     #subtitlePane .tool-list-heading{margin-bottom:6px}
@@ -1019,10 +1021,11 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 </div></template>
             </section>
           </section>
-          <section class="workspace-card workspace-task-card" aria-labelledby="movieImportTasksTitle">
-            <h3 id="movieImportTasksTitle" class="workspace-card-title">入库任务</h3>
-            <div id="movieImportTasks">
-                <p id="movieImportTaskSummary" role="status">本页暂无入库任务</p>
+          <section id="movieImportTasks" class="workspace-card workspace-task-card" aria-labelledby="movieImportTasksTitle">
+            <div class="workspace-log-header">
+                <h3 id="movieImportTasksTitle" class="workspace-card-title">入库任务</h3>
+                <p id="movieImportTaskSummary" role="status" hidden></p>
+            </div>
                 <ul id="movieImportTaskList" tabindex="0" aria-label="入库任务列表"></ul>
                 <template id="movieImportTaskRow"><li class="movie-import-task">
                     <h4></h4>
@@ -1030,7 +1033,6 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                     <p class="movie-import-task-status"></p>
                     <p class="movie-import-task-id" hidden></p>
                 </li></template>
-            </div>
           </section>
             <section id="subtitlePane" class="tool-pane" aria-labelledby="workspaceTitle" tabindex="0"></section>
             <section id="workspaceSettings" class="tool-pane" aria-labelledby="settingsTitle" hidden>
@@ -5075,32 +5077,15 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                     oldRow.remove();
                 }
                 const stages = [...tasks.values()];
+                summary.hidden = !tasks.size;
                 summary.textContent = tasks.size
                     ? '进行中 ' +
                       active +
                       ' · 待处理 ' +
                       stages.filter((state) => state === 'attention' || state === 'failed').length
-                    : '本页暂无入库任务';
+                    : '';
             };
         };
-    }
-    function layoutMovieSearchCards(results) {
-        if (typeof ResizeObserver !== 'function' || typeof MutationObserver !== 'function') return;
-        results.classList.add('movie-search-masonry');
-        const resize = new ResizeObserver((entries) => {
-            for (const { target, borderBoxSize } of entries) {
-                const height = borderBoxSize?.[0]?.blockSize ?? target.offsetHeight;
-                if (!height) continue;
-                const span = 'span ' + Math.ceil((height + 8) / 4);
-                if (target.style.gridRowEnd !== span) target.style.gridRowEnd = span;
-            }
-        });
-        new MutationObserver((records) => {
-            for (const { addedNodes, removedNodes } of records) {
-                for (const node of removedNodes) if (node.nodeType === 1) resize.unobserve(node);
-                for (const node of addedNodes) if (node.nodeType === 1) resize.observe(node);
-            }
-        }).observe(results, { childList: true });
     }
     function initMovieSearch(ui, log, processImport) {
         const form = ui.movieSearch;
@@ -5108,7 +5093,31 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         const section = ui.movieResults;
         const summary = section.querySelector('#movieSearchSummary');
         const results = section.querySelector('#movieSearchResults');
-        layoutMovieSearchCards(results);
+        results.onwheel = (event) => {
+            const { deltaX, deltaY, deltaMode, target } = event;
+            if (
+                event.ctrlKey ||
+                event.shiftKey ||
+                deltaX ||
+                !deltaY ||
+                results.scrollWidth <= results.clientWidth
+            )
+                return;
+            const canScrollVertically = (element) =>
+                element &&
+                (deltaY < 0
+                    ? element.scrollTop > 0
+                    : element.scrollTop + element.clientHeight + 1 < element.scrollHeight);
+            if (
+                !target.closest('.movie-card-heading') &&
+                (canScrollVertically(target.closest('.movie-season .movie-episode-results')) ||
+                    canScrollVertically(target.closest('.movie-card')))
+            )
+                return;
+            const step = deltaMode === 1 ? 16 : deltaMode === 2 ? results.clientWidth : 1;
+            event.preventDefault();
+            results.scrollLeft += deltaY * step;
+        };
         const template = section.querySelector('#movieSearchCard');
         const seasonTemplate = section.querySelector('#movieSearchSeason');
         const releaseTemplate = section.querySelector('#movieSearchRelease');
@@ -5714,6 +5723,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         };
         const clear = () => {
             results.replaceChildren();
+            results.scrollLeft = 0;
             summary.textContent = '';
             return ++queryRevision;
         };

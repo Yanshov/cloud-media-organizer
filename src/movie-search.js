@@ -704,35 +704,15 @@ function createMovieImportTaskList(panel) {
                 oldRow.remove();
             }
             const stages = [...tasks.values()];
+            summary.hidden = !tasks.size;
             summary.textContent = tasks.size
                 ? '进行中 ' +
                   active +
                   ' · 待处理 ' +
                   stages.filter((state) => state === 'attention' || state === 'failed').length
-                : '本页暂无入库任务';
+                : '';
         };
     };
-}
-
-/** Fits each result card to its content height so cards can stack in either column. */
-function layoutMovieSearchCards(results) {
-    if (typeof ResizeObserver !== 'function' || typeof MutationObserver !== 'function') return;
-    results.classList.add('movie-search-masonry');
-    const resize = new ResizeObserver((entries) => {
-        for (const { target, borderBoxSize } of entries) {
-            const height = borderBoxSize?.[0]?.blockSize ?? target.offsetHeight;
-            if (!height) continue;
-            // Each grid row is 4 px. Reserve another 8 px below the card.
-            const span = 'span ' + Math.ceil((height + 8) / 4);
-            if (target.style.gridRowEnd !== span) target.style.gridRowEnd = span;
-        }
-    });
-    new MutationObserver((records) => {
-        for (const { addedNodes, removedNodes } of records) {
-            for (const node of removedNodes) if (node.nodeType === 1) resize.unobserve(node);
-            for (const node of addedNodes) if (node.nodeType === 1) resize.observe(node);
-        }
-    }).observe(results, { childList: true });
 }
 
 /** Connects title search and independent resource cards to the workspace. */
@@ -742,7 +722,31 @@ function initMovieSearch(ui, log, processImport) {
     const section = ui.movieResults;
     const summary = section.querySelector('#movieSearchSummary');
     const results = section.querySelector('#movieSearchResults');
-    layoutMovieSearchCards(results);
+    results.onwheel = (event) => {
+        const { deltaX, deltaY, deltaMode, target } = event;
+        if (
+            event.ctrlKey ||
+            event.shiftKey ||
+            deltaX ||
+            !deltaY ||
+            results.scrollWidth <= results.clientWidth
+        )
+            return;
+        const canScrollVertically = (element) =>
+            element &&
+            (deltaY < 0
+                ? element.scrollTop > 0
+                : element.scrollTop + element.clientHeight + 1 < element.scrollHeight);
+        if (
+            !target.closest('.movie-card-heading') &&
+            (canScrollVertically(target.closest('.movie-season .movie-episode-results')) ||
+                canScrollVertically(target.closest('.movie-card')))
+        )
+            return;
+        const step = deltaMode === 1 ? 16 : deltaMode === 2 ? results.clientWidth : 1;
+        event.preventDefault();
+        results.scrollLeft += deltaY * step;
+    };
     const template = section.querySelector('#movieSearchCard');
     const seasonTemplate = section.querySelector('#movieSearchSeason');
     const releaseTemplate = section.querySelector('#movieSearchRelease');
@@ -1354,6 +1358,7 @@ function initMovieSearch(ui, log, processImport) {
 
     const clear = () => {
         results.replaceChildren();
+        results.scrollLeft = 0;
         summary.textContent = '';
         return ++queryRevision;
     };

@@ -1348,7 +1348,8 @@ test(
         await cleanupDone;
         assert.equal(season.progress.value, 2);
         assert.match(season.progressText.textContent, /已整理 2\/2 集/);
-        assert.equal(taskSummary.textContent, '本页暂无入库任务');
+        assert.equal(taskSummary.textContent, '');
+        assert.equal(taskSummary.hidden, true);
         assert.deepEqual(taskRows, []);
         assert.deepEqual(removed, ['102', '101']);
         assert.deepEqual(
