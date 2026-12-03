@@ -16,7 +16,7 @@ function loadMatcher(storage = new Map(), fetchRequest = fetch, binaryRequest, e
     const matcher = vm.runInNewContext(
         '(() => {\n' +
             body +
-            '\nreturn { createMovieImportQueue, createMovieImportProcessor,  subtitle3dIssue, subtitleCandidateFilter, subtitleAICandidate, subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaCoversSelectedSeason, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, mediaOrganizerWriter, mediaSubtitleLinks, mediaFileHistory, inspectExistingSubtitles, subtitleCoverageState, subtitleCanSupplement, subtitleOrganizeHints, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, searchImportWorks, initMovieSearch, selectMovieRelease, importMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
+            '\nreturn { createMovieImportQueue, createMovieImportProcessor,  subtitle3dIssue, subtitleCandidateFilter, subtitleAICandidate, subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaCoversSelectedSeason, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, mediaOrganizerWriter, mediaSubtitleLinks, mediaFileHistory, mediaRecords, inspectExistingSubtitles, subtitleCoverageState, subtitleCanSupplement, subtitleOrganizeHints, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, searchImportWorks, initMovieSearch, selectMovieRelease, importMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
         {
             window: { fetch: fetchRequest },
             AbortController,
@@ -2472,6 +2472,45 @@ test('Code Geass R2 Japanese archive members match the second season only', () =
     const preview = '[アニメ BD] コードギアス 反逆のルルーシュR2 Vol.08 映像特典 「第16話 次回予告」.SC.ass';
     assert.equal(importMember(row, preview, '特典(预告翻译)/' + preview).row, undefined);
     assert.equal(onlineChoices(matcher, row, preview).length, 0);
+});
+
+test('directory scans reuse import matching for differently named R2 sidecars', () => {
+    const { mediaRecords, mediaSubtitleLinks } = loadMatcher();
+    const video = { id: '1', parentId: '42', name: 'S02E14 - Geass Hunt.mkv', size: 1000 };
+    const subtitle = {
+        id: 'sub',
+        name: '[アニメ BD] コードギアス 反逆のルルーシュR2 第14話 「ギアス 狩り」 (1920x1080 x264 AAC).SC.ass',
+    };
+    const preview = {
+        id: 'preview',
+        name: '[アニメ BD] コードギアス 反逆のルルーシュR2 Vol.06 映像特典 「第14話 次回予告」.SC.ass',
+    };
+    const remember = (node, season) =>
+        mediaRecords.remember({
+            node,
+            type: 'tv',
+            match: 'tv:31724',
+            title: '反叛的鲁路修',
+            year: '2006',
+            season,
+            episode: 14,
+            detail: { seasons: [1, 2].map((season_number) => ({ season_number, episode_count: 25 })) },
+        });
+    const scan = (...videos) => mediaSubtitleLinks([...videos, subtitle, preview], '42');
+    assert.equal(scan(video).linked.size, 0);
+    remember({ ...video, md5: 'a'.repeat(32) }, 2);
+    const firstSeason = { ...video, id: '2', name: 'S01E14.mkv' };
+    remember(firstSeason, 1);
+    const read = scan(firstSeason, video);
+    assert.equal(read.linked.size, 1);
+    assert.equal(read.linked.get(video.id)?.[0].id, subtitle.id);
+    assert.equal(read.linked.get(video.id)?.[0].suffix, '.zh-cn');
+    assert.equal(read.unmatched.length, 1);
+    const duplicate = { ...video, id: '3', name: 'Another S02E14.mkv' };
+    remember(duplicate, 2);
+    assert.equal(scan(video, duplicate).linked.size, 0);
+    assert.equal(scan({ ...video, size: video.size + 1 }).linked.size, 0);
+    assert.equal(scan({ ...video, md5: 'b'.repeat(32) }).linked.size, 0);
 });
 
 test('the verified Sakamoto release number maps to the special in all three paths', () => {

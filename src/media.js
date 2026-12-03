@@ -867,6 +867,14 @@ function mediaSubtitleLinks(siblings, parentId, history) {
         records = history?.load();
     const videosById = new Map(videos.map((video) => [String(video.id), video]));
     const episodeVideos = new Map();
+    const recognizedEpisodes =
+        parentId == null
+            ? []
+            : videos.flatMap((video) => {
+                  if (mediaSkipBonusVideo(video)) return [];
+                  const target = mediaRecords.subtitleTarget({ ...video, parentId });
+                  return target ? [{ video, target, resolution: mediaResolution(video.name) }] : [];
+              });
     for (const sub of siblings.filter((node) => !node.directory && MEDIA_SUB.test(node.name))) {
         const subParent = parentId ?? sub.parentId;
         const saved = history?.get(sub, subParent, records);
@@ -917,13 +925,23 @@ function mediaSubtitleLinks(siblings, parentId, history) {
                         candidates.push(video);
                 }
         }
+        let matchedLanguage;
+        if (!candidates.length && recognizedEpisodes.length && !subtitle3dIssue(sub.name)) {
+            const resolution = mediaResolution(sub.name);
+            for (const entry of recognizedEpisodes) {
+                if (resolution && entry.resolution && resolution !== entry.resolution) continue;
+                if (subtitleArchiveEpisodeMatch(sub.name, entry.target).matched) candidates.push(entry.video);
+            }
+            matchedLanguage = subtitleFileInfo(sub.name).language;
+        }
         if (candidates.length !== 1 || (saved?.videoId && String(candidates[0].id) !== saved.videoId)) {
             unmatched.push(sub);
             continue;
         }
         const video = candidates[0];
         const inferred = mediaSubtitleSuffix(video.name, sub.name);
-        const languageSuffix = saved?.language ? '.' + saved.language : '';
+        const language = saved?.language || (matchedLanguage === 'und' ? undefined : matchedLanguage);
+        const languageSuffix = language ? '.' + language : '';
         // An older .synced subtitle may have been saved with a different video basename.
         const legacySuffix =
             saved && /\.synced$/i.test(mediaStem(sub.name))
@@ -931,7 +949,7 @@ function mediaSubtitleLinks(siblings, parentId, history) {
                 : '';
         const suffix = inferred || episode?.suffix || saved?.suffix || legacySuffix || languageSuffix;
         if (!linked.has(String(video.id))) linked.set(String(video.id), []);
-        linked.get(String(video.id)).push({ ...sub, parentId: subParent, suffix, language: saved?.language });
+        linked.get(String(video.id)).push({ ...sub, parentId: subParent, suffix, language });
     }
     return { linked, unmatched };
 }
@@ -2467,6 +2485,7 @@ async function identifyMediaAIFiles(group, ai) {
 const mediaRecords = (() => {
     const storageKey = 'cross-drive-media-records-v2';
     const entries = new Map(GM_getValue(storageKey, []));
+    const workSeasons = new Map();
     const fingerprint = (node) =>
         JSON.stringify([
             location.hostname,
@@ -2514,9 +2533,11 @@ const mediaRecords = (() => {
             runtimeSeconds: Number(runtime) > 0 ? Number(runtime) * 60 : undefined,
             aiAssisted: row.aiAssisted,
         });
+        if (row.type === 'tv' && row.detail.seasons) workSeasons.set(row.match, row.detail.seasons);
     };
     const save = () => {
         evict(entries, 3000);
+        evict(workSeasons, 3000);
         GM_setValue(storageKey, [...entries]);
     };
     const explain = (node) => {
@@ -2533,7 +2554,23 @@ const mediaRecords = (() => {
             '变化；保留身份校验，另查作品资料'
         );
     };
-    return { get, remember, explain, save };
+    /** Supplies the verified episode identity to the directory subtitle matcher. */
+    const subtitleTarget = (node) => {
+        const saved = entries.get(identity(node));
+        if (!saved) return null;
+        // A directory listing may omit the MD5 acquired during preview.
+        const md5 = node.md5 || (Number(node.size) > 0 ? JSON.parse(saved.fingerprint)[5] : '');
+        const record = get({ ...node, md5 });
+        if (record?.type !== 'tv' || record.season == null || record.episode == null) return null;
+        return {
+            ...record,
+            tv: true,
+            tmdbId: record.match.split(':')[1],
+            seasons: workSeasons.get(record.match),
+            workResolved: true,
+        };
+    };
+    return { get, remember, explain, save, subtitleTarget };
 })();
 function mediaCandidatePreference(row) {
     if (row.type && row.match)

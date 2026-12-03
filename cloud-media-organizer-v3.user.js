@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      1.0.68
+// @version      1.0.69
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
     'use strict';
-    const VERSION = '1.0.68';
+    const VERSION = '1.0.69';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const nativeFetch = page.fetch.bind(page);
     const capture = { token: '' };
@@ -2548,6 +2548,14 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             records = history?.load();
         const videosById = new Map(videos.map((video) => [String(video.id), video]));
         const episodeVideos = /* @__PURE__ */ new Map();
+        const recognizedEpisodes =
+            parentId == null
+                ? []
+                : videos.flatMap((video) => {
+                      if (mediaSkipBonusVideo(video)) return [];
+                      const target = mediaRecords.subtitleTarget({ ...video, parentId });
+                      return target ? [{ video, target, resolution: mediaResolution(video.name) }] : [];
+                  });
         for (const sub of siblings.filter((node) => !node.directory && MEDIA_SUB.test(node.name))) {
             const subParent = parentId ?? sub.parentId;
             const saved = history?.get(sub, subParent, records);
@@ -2600,22 +2608,31 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                             candidates.push(video2);
                     }
             }
+            let matchedLanguage;
+            if (!candidates.length && recognizedEpisodes.length && !subtitle3dIssue(sub.name)) {
+                const resolution = mediaResolution(sub.name);
+                for (const entry of recognizedEpisodes) {
+                    if (resolution && entry.resolution && resolution !== entry.resolution) continue;
+                    if (subtitleArchiveEpisodeMatch(sub.name, entry.target).matched)
+                        candidates.push(entry.video);
+                }
+                matchedLanguage = subtitleFileInfo(sub.name).language;
+            }
             if (candidates.length !== 1 || (saved?.videoId && String(candidates[0].id) !== saved.videoId)) {
                 unmatched.push(sub);
                 continue;
             }
             const video = candidates[0];
             const inferred = mediaSubtitleSuffix(video.name, sub.name);
-            const languageSuffix = saved?.language ? '.' + saved.language : '';
+            const language = saved?.language || (matchedLanguage === 'und' ? void 0 : matchedLanguage);
+            const languageSuffix = language ? '.' + language : '';
             const legacySuffix =
                 saved && /\.synced$/i.test(mediaStem(sub.name))
                     ? (saved.language === 'und' ? '' : languageSuffix) + '.synced'
                     : '';
             const suffix = inferred || episode?.suffix || saved?.suffix || legacySuffix || languageSuffix;
             if (!linked.has(String(video.id))) linked.set(String(video.id), []);
-            linked
-                .get(String(video.id))
-                .push({ ...sub, parentId: subParent, suffix, language: saved?.language });
+            linked.get(String(video.id)).push({ ...sub, parentId: subParent, suffix, language });
         }
         return { linked, unmatched };
     }
@@ -4152,6 +4169,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
     const mediaRecords = (() => {
         const storageKey = 'cross-drive-media-records-v2';
         const entries = new Map(GM_getValue(storageKey, []));
+        const workSeasons = /* @__PURE__ */ new Map();
         const fingerprint = (node) =>
             JSON.stringify([
                 location.hostname,
@@ -4199,9 +4217,11 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 runtimeSeconds: Number(runtime) > 0 ? Number(runtime) * 60 : void 0,
                 aiAssisted: row.aiAssisted,
             });
+            if (row.type === 'tv' && row.detail.seasons) workSeasons.set(row.match, row.detail.seasons);
         };
         const save = () => {
             evict(entries, 3e3);
+            evict(workSeasons, 3e3);
             GM_setValue(storageKey, [...entries]);
         };
         const explain = (node) => {
@@ -4218,7 +4238,21 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 '变化；保留身份校验，另查作品资料'
             );
         };
-        return { get, remember, explain, save };
+        const subtitleTarget = (node) => {
+            const saved = entries.get(identity(node));
+            if (!saved) return null;
+            const md5 = node.md5 || (Number(node.size) > 0 ? JSON.parse(saved.fingerprint)[5] : '');
+            const record = get({ ...node, md5 });
+            if (record?.type !== 'tv' || record.season == null || record.episode == null) return null;
+            return {
+                ...record,
+                tv: true,
+                tmdbId: record.match.split(':')[1],
+                seasons: workSeasons.get(record.match),
+                workResolved: true,
+            };
+        };
+        return { get, remember, explain, save, subtitleTarget };
     })();
     function mediaCandidatePreference(row) {
         if (row.type && row.match)
