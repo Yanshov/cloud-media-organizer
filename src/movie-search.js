@@ -1102,11 +1102,20 @@ function initMovieSearch(ui, log, processImport) {
         const card = seasonTemplate.content.firstElementChild.cloneNode(true);
         const episodeForm = card.querySelector('form');
         const entries = card.querySelector('.movie-episode-results');
+        const toggleEpisodes = card.querySelector('.movie-season-toggle');
         const status = card.querySelector('.movie-card-status');
         const progress = card.querySelector('.movie-season-progress');
         const progressText = card.querySelector('.movie-season-progress-text');
         const season = seasonInfo.season_number;
         const seasonName = season === 0 ? '特别篇' : '第 ' + season + ' 季';
+        entries.id = 'movie-episodes-' + match.id + '-' + season;
+        toggleEpisodes.setAttribute('aria-controls', entries.id);
+        const showEpisodes = (open) => {
+            entries.hidden = !open;
+            toggleEpisodes.textContent = open ? '收起' : '展开';
+            toggleEpisodes.setAttribute('aria-expanded', String(open));
+        };
+        toggleEpisodes.onclick = () => showEpisodes(entries.hidden);
         card.querySelector('h4').textContent = match.title + ' · ' + seasonName;
         card.querySelector('.movie-card-meta').textContent = [
             seasonInfo.episode_count != null ? seasonInfo.episode_count + ' 集' : '',
@@ -1183,6 +1192,7 @@ function initMovieSearch(ui, log, processImport) {
         episodeForm.onsubmit = async (event) => {
             event.preventDefault();
             if (busy || !isCurrent()) return;
+            if (seasonRows.length) showEpisodes(true);
             busy = true;
             updateControls();
             status.textContent = '正在查找第 ' + season + ' 季…';
@@ -1204,6 +1214,8 @@ function initMovieSearch(ui, log, processImport) {
                     });
                     loaded = true;
                     entries.replaceChildren(...seasonRows.map(({ row }) => row));
+                    toggleEpisodes.hidden = !seasonRows.length;
+                    if (seasonRows.length) showEpisodes(true);
                 }
                 await forEachConcurrent(
                     seasonRows.filter((row) => !row.hasCandidate()),

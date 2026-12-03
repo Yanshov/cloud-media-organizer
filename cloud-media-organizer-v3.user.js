@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      1.0.77
+// @version      1.0.78
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
     'use strict';
-    const VERSION = '1.0.77';
+    const VERSION = '1.0.78';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const nativeFetch = page.fetch.bind(page);
     const capture = { token: '' };
@@ -741,14 +741,17 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 :is(#movieSearchResults,#movieImportTaskList,.tool-statusbar,.tool-surface,#subtitleLog,#log){scrollbar-color:var(--edge) transparent}
 #movieSearchResults:empty{display:none}
 .movie-card{flex:none;min-width:0;padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--panel)}
-.movie-card-heading,.movie-card-actions,.movie-card-episode{display:flex;align-items:center;flex-wrap:wrap;gap:6px 9px}
+.movie-card-heading,.movie-card-actions,.movie-season-actions{display:flex;align-items:center;flex-wrap:wrap;gap:6px 9px}
 .movie-card .movie-select-label{align-items:center;gap:5px;margin:0;white-space:nowrap}
 .movie-card .movie-select-label input{margin:0}
-.movie-season-name{max-width:100%;margin:4px 0 0;padding:5px 9px;font-size:14px}
+.movie-card-episode{display:grid;gap:12px;margin:4px 0 12px}
+.movie-season-name{margin:0;padding:5px 9px;font-size:14px}
+.movie-season-toggle{margin-left:auto}
 .movie-card h4{line-height:1.4}.movie-card-meta,.movie-card-status,.movie-card-filename{color:var(--muted);font-size:13px}
 .movie-season-progress{width:100%;height:6px;accent-color:var(--accent)}
 .movie-season-progress-text{font-size:13px;font-weight:600}
-.movie-card-resource{font-weight:600;font-variant-numeric:tabular-nums}.movie-card p,.movie-card-episode{margin:4px 0}
+.movie-card-resource{font-weight:600;font-variant-numeric:tabular-nums}.movie-card p{margin:4px 0}
+.movie-season>.movie-card-status{margin-top:0}
 .movie-card p:empty{display:none}.movie-card p{line-height:1.4}
 .movie-card-filename{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .movie-episode-results{display:grid;gap:8px}
@@ -996,18 +999,20 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                     <div class="movie-episode-results"></div>
                 </article></template>
                 <template id="movieSearchSeason"><article class="movie-card movie-season">
-                    <div class="movie-card-heading"><h4></h4><span class="movie-card-meta"></span></div>
+                    <div class="movie-card-heading"><h4></h4><span class="movie-card-meta"></span><button class="movie-season-toggle" type="button" aria-expanded="false" hidden>收起</button></div>
                     <form class="movie-card-episode" aria-label="查找本季资源">
-                        <button type="submit">查找整季</button>
-                        <button type="button" class="movie-import-season" disabled>一键入库</button>
-                        <label class="movie-select-label"><input class="movie-season-select-all" type="checkbox" disabled>全选失败</label>
-                        <button type="button" class="movie-season-next" disabled>批量下一候选</button>
+                        <div class="movie-season-actions">
+                            <button type="submit">查找整季</button>
+                            <button type="button" class="movie-import-season" disabled>一键入库</button>
+                            <label class="movie-select-label"><input class="movie-season-select-all" type="checkbox" disabled>全选失败</label>
+                            <button type="button" class="movie-season-next" disabled>批量下一候选</button>
+                        </div>
                         <input class="movie-season-name" type="text" maxlength="255" aria-label="入库名称" placeholder="入库名称（可选）">
                     </form>
                     <p class="movie-card-status" role="status"></p>
                     <progress class="movie-season-progress" max="1" value="0" aria-label="本季整理进度" hidden></progress>
                     <p class="movie-season-progress-text" role="status" hidden></p>
-                    <div class="movie-episode-results"></div>
+                    <div class="movie-episode-results" hidden></div>
                 </article></template>
                 <template id="movieSearchRelease"><div class="movie-release">
                     <div class="movie-release-info">
@@ -5505,11 +5510,20 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             const card = seasonTemplate.content.firstElementChild.cloneNode(true);
             const episodeForm = card.querySelector('form');
             const entries = card.querySelector('.movie-episode-results');
+            const toggleEpisodes = card.querySelector('.movie-season-toggle');
             const status = card.querySelector('.movie-card-status');
             const progress = card.querySelector('.movie-season-progress');
             const progressText = card.querySelector('.movie-season-progress-text');
             const season = seasonInfo.season_number;
             const seasonName = season === 0 ? '特别篇' : '第 ' + season + ' 季';
+            entries.id = 'movie-episodes-' + match.id + '-' + season;
+            toggleEpisodes.setAttribute('aria-controls', entries.id);
+            const showEpisodes = (open) => {
+                entries.hidden = !open;
+                toggleEpisodes.textContent = open ? '收起' : '展开';
+                toggleEpisodes.setAttribute('aria-expanded', String(open));
+            };
+            toggleEpisodes.onclick = () => showEpisodes(entries.hidden);
             card.querySelector('h4').textContent = match.title + ' · ' + seasonName;
             card.querySelector('.movie-card-meta').textContent = [
                 seasonInfo.episode_count != null ? seasonInfo.episode_count + ' 集' : '',
@@ -5587,6 +5601,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             episodeForm.onsubmit = async (event) => {
                 event.preventDefault();
                 if (busy || !isCurrent()) return;
+                if (seasonRows.length) showEpisodes(true);
                 busy = true;
                 updateControls();
                 status.textContent = '正在查找第 ' + season + ' 季…';
@@ -5608,6 +5623,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                         });
                         loaded = true;
                         entries.replaceChildren(...seasonRows.map(({ row }) => row));
+                        toggleEpisodes.hidden = !seasonRows.length;
+                        if (seasonRows.length) showEpisodes(true);
                     }
                     await forEachConcurrent(
                         seasonRows.filter((row) => !row.hasCandidate()),

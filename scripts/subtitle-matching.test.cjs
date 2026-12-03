@@ -696,6 +696,12 @@ function setupImportForm(matcher, logs, processImport) {
         const selectAll = { disabled: true, checked: false };
         const nextBatch = { disabled: true };
         const importName = { value: '' };
+        const toggleEpisodes = {
+            hidden: true,
+            setAttribute(name, value) {
+                this[name] = value;
+            },
+        };
         const episodeControls = {
             '[name=season]': season,
             '.movie-import-season': batch,
@@ -722,6 +728,7 @@ function setupImportForm(matcher, logs, processImport) {
             selectAll,
             nextBatch,
             importName,
+            toggleEpisodes,
             entries,
             summary: {},
             progress: {},
@@ -740,6 +747,7 @@ function setupImportForm(matcher, logs, processImport) {
                     '.movie-card-status': this.summary,
                     '.movie-season-progress': this.progress,
                     '.movie-season-progress-text': this.progressText,
+                    '.movie-season-toggle': this.toggleEpisodes,
                     '.movie-episode-results': this.entries,
                 }[selector];
             },
@@ -1172,6 +1180,7 @@ test('seasons display as separate cards and preserve independent resources and i
     assert.equal(first.heading.textContent, 'Example · 第 1 季');
     assert.equal(second.heading.textContent, 'Example · 第 2 季');
     assert.equal(second.meta.textContent, '1 集 · 2022');
+    assert.equal(first.toggleEpisodes.hidden, true);
     assert.equal(catalog.length, 0);
     assert.ok(!requests.some((path) => path.includes('/season/') || path.endsWith('/external_ids')));
     const search = (season) => season.episodeForm.onsubmit({ preventDefault() {} });
@@ -1183,6 +1192,20 @@ test('seasons display as separate cards and preserve independent resources and i
     assert.match(second.summary.textContent, /1\/1/);
     assert.equal(first.filename.textContent, filename(1));
     assert.equal(second.filename.textContent, filename(2));
+    assert.equal(first.toggleEpisodes.hidden, false);
+    const firstEpisode = first.entries.rows[0];
+    const requestsBeforeToggle = requests.length;
+    first.toggleEpisodes.onclick();
+    assert.equal(first.entries.hidden, true);
+    assert.equal(first.toggleEpisodes.textContent, '展开');
+    assert.equal(first.toggleEpisodes['aria-expanded'], 'false');
+    assert.equal(second.entries.hidden, false);
+    first.toggleEpisodes.onclick();
+    assert.equal(first.entries.hidden, false);
+    assert.equal(first.toggleEpisodes.textContent, '收起');
+    assert.equal(first.toggleEpisodes['aria-expanded'], 'true');
+    assert.equal(first.entries.rows[0], firstEpisode);
+    assert.equal(requests.length, requestsBeforeToggle);
     await first.batch.onclick();
     assert.equal(submissions.length, 1);
     assert.equal(submissions[0].newName, filename(1));
