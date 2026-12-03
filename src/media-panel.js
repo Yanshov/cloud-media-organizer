@@ -1685,7 +1685,7 @@ function initMediaOrganizer(flow) {
                     '同组字幕依次读取'
                 );
                 for (const item of planned.flat()) {
-                    const pathKey = item.destination.normalize('NFKC').toLowerCase();
+                    const pathKey = mediaDestinationKey(item.destination);
                     const previous = paths.get(pathKey);
                     if (previous && previous.node.id !== item.node.id) {
                         conflicts.add(previous.videoId);
@@ -1929,16 +1929,12 @@ function initMediaOrganizer(flow) {
                                 meter('重命名文件', completed + failed + skipped, items.length);
                                 return;
                             }
-                            try {
-                                report(item, null, await writer.execute(item, verify));
-                            } catch (error) {
-                                report(item, error);
-                                if (isFatalDriveError(error)) throw error;
-                            }
+                            await writer.executeAndReport(item, verify, report);
                         };
                         /** Submits a group of independent renames and reports submission separately from verification. */
-                        const renameFiles = async (files, parent, label) => {
+                        const renameFiles = async (files, parent, type) => {
                             if (files.length > 1) {
+                                const label = type === 'video' ? '视频' : '字幕';
                                 const update = (index, count) =>
                                     progress(
                                         index < count
@@ -1946,9 +1942,10 @@ function initMediaOrganizer(flow) {
                                             : `正在核对${label}改名结果 · 本批已提交 ${count} 项`
                                     );
                                 if (await writer.executeRenameBatch(files, parent, verify, report, update))
-                                    return;
+                                    return true;
                             }
                             for (const item of files) await runOne(item);
+                            return true;
                         };
                         for (let index = 0; index < group.length;) {
                             const unit = group[index];
@@ -1959,18 +1956,12 @@ function initMediaOrganizer(flow) {
                             }
                             const wave = group.slice(index, end);
                             if (parent != null && wave.length > 1) {
-                                await renameFiles(
-                                    wave.map(([video]) => video),
-                                    parent,
-                                    '视频'
+                                await executeMediaRenameWave(
+                                    wave,
+                                    (files, type) => renameFiles(files, parent, type),
+                                    (id) => failedVideos.has(id),
+                                    runOne
                                 );
-                                const subtitles = [];
-                                for (const [, ...linked] of wave)
-                                    for (const item of linked) {
-                                        if (failedVideos.has(item.videoId)) await runOne(item);
-                                        else subtitles.push(item);
-                                    }
-                                await renameFiles(subtitles, parent, '字幕');
                             } else {
                                 for (const item of unit) await runOne(item);
                             }

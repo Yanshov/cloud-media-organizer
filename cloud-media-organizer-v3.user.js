@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      2.0.3
+// @version      2.0.4
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
     'use strict';
-    const VERSION = '2.0.3';
+    const VERSION = '2.0.4';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const nativeFetch = page.fetch.bind(page);
     const capture = { token: '' };
@@ -2399,15 +2399,18 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             })),
         ];
     }
+    function mediaDestinationKey(name) {
+        return name.normalize('NFKC').toLowerCase();
+    }
     async function mediaDestinationConflict(item, rootId, children, check) {
         let parentId = rootId;
         let exactFolders = true;
         const parts = relativeParts(item.destination);
         for (const [index, name] of parts.entries()) {
             check();
-            const nameKey = name.normalize('NFKC').toLowerCase();
+            const key = mediaDestinationKey(name);
             const matches = (await children(parentId)).filter(
-                (node) => node.name.normalize('NFKC').toLowerCase() === nameKey
+                (node) => mediaDestinationKey(node.name) === key
             );
             if (!matches.length) break;
             const [match] = matches;
@@ -2988,6 +2991,23 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             throw error;
         }
     }
+    async function executeMediaRenameWave(units, renameFiles, videoFailed, skipSubtitle) {
+        if (
+            !(await renameFiles(
+                units.map(([video]) => video),
+                'video'
+            ))
+        )
+            return false;
+        const subtitles = [];
+        for (const [, ...linked] of units)
+            for (const item of linked) {
+                if (videoFailed(item.videoId)) await skipSubtitle?.(item);
+                else subtitles.push(item);
+            }
+        if (subtitles.length) await renameFiles(subtitles, 'subtitle');
+        return true;
+    }
     function mediaOrganizerWriter(session, source, readSubtitleLinks) {
         const request = mediaGuangyaPost(session, 0);
         const directories = /* @__PURE__ */ new Map([['', session.parent]]),
@@ -3438,7 +3458,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             beforeMove = false
         ) {
             verify();
-            const nameKey = (name) => name.normalize('NFKC').toLowerCase();
+            const nameKey = mediaDestinationKey;
             const targets = items.map((item) => ({
                 item,
                 name: relativeParts(item.destination).at(-1),
@@ -3572,7 +3592,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 return false;
             const targetId = await ensure(path, verify);
             if (targetId === parentId) return false;
-            const nameKey = (name) => name.normalize('NFKC').toLowerCase();
+            const nameKey = mediaDestinationKey;
             const targetName = (item) => relativeParts(item.destination).at(-1);
             const [originals, destination] = await Promise.all([
                 source.children({ id: parentId }),
@@ -3849,10 +3869,21 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             }
             return count;
         }
+        async function executeAndReport(item, verify, report) {
+            try {
+                report(item, null, item.atDestination ? '已是标准名称与位置' : await execute(item, verify));
+            } catch (error) {
+                report(item, error);
+                if (isFatalDriveError(error)) throw error;
+                return false;
+            }
+            return true;
+        }
         return {
             prepare,
             validate,
             execute,
+            executeAndReport,
             executionKeys,
             renameBatchParent,
             executeRenameBatch,
@@ -7642,7 +7673,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                         '同组字幕依次读取'
                     );
                     for (const item of planned.flat()) {
-                        const pathKey = item.destination.normalize('NFKC').toLowerCase();
+                        const pathKey = mediaDestinationKey(item.destination);
                         const previous = paths.get(pathKey);
                         if (previous && previous.node.id !== item.node.id) {
                             conflicts.add(previous.videoId);
@@ -7902,15 +7933,11 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                                     meter('重命名文件', completed + failed + skipped, items.length);
                                     return;
                                 }
-                                try {
-                                    report(item, null, await writer.execute(item, verify));
-                                } catch (error) {
-                                    report(item, error);
-                                    if (isFatalDriveError(error)) throw error;
-                                }
+                                await writer.executeAndReport(item, verify, report);
                             };
-                            const renameFiles = async (files, parent, label) => {
+                            const renameFiles = async (files, parent, type) => {
                                 if (files.length > 1) {
+                                    const label = type === 'video' ? '视频' : '字幕';
                                     const update = (index, count) =>
                                         progress(
                                             index < count
@@ -7920,9 +7947,10 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                                     if (
                                         await writer.executeRenameBatch(files, parent, verify, report, update)
                                     )
-                                        return;
+                                        return true;
                                 }
                                 for (const item of files) await runOne(item);
+                                return true;
                             };
                             for (let index = 0; index < group.length;) {
                                 const unit = group[index];
@@ -7933,18 +7961,12 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                                 }
                                 const wave = group.slice(index, end);
                                 if (parent != null && wave.length > 1) {
-                                    await renameFiles(
-                                        wave.map(([video]) => video),
-                                        parent,
-                                        '视频'
+                                    await executeMediaRenameWave(
+                                        wave,
+                                        (files, type) => renameFiles(files, parent, type),
+                                        (id) => failedVideos.has(id),
+                                        runOne
                                     );
-                                    const subtitles = [];
-                                    for (const [, ...linked] of wave)
-                                        for (const item of linked) {
-                                            if (failedVideos.has(item.videoId)) await runOne(item);
-                                            else subtitles.push(item);
-                                        }
-                                    await renameFiles(subtitles, parent, '字幕');
                                 } else {
                                     for (const item of unit) await runOne(item);
                                 }
@@ -13039,7 +13061,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
         const targetKey = JSON.stringify([
             job.account ?? session.token,
             rootId,
-            destination.normalize('NFKC').toLowerCase(),
+            mediaDestinationKey(destination),
         ]);
         await enqueueByKey(movieOrganizationQueues, targetKey, () =>
             enqueueByKey(subtitleWriteQueues, String(row.node.parentId || '0'), async () => {
@@ -13051,7 +13073,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                         const names = /* @__PURE__ */ new Set();
                         let recycled = false;
                         for (const item of entry.items) {
-                            const key = item.destination.normalize('NFKC').toLowerCase();
+                            const key = mediaDestinationKey(item.destination);
                             if (names.has(key) || targets.has(key))
                                 throw new Error('目标同名冲突：' + item.destination);
                             const conflict = await mediaDestinationConflict(item, rootId, children, check);
@@ -13103,19 +13125,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                     }
                 };
                 const run = async (unit) => {
-                    for (const item of unit) {
-                        try {
-                            record(
-                                item,
-                                null,
-                                item.atDestination ? '已是标准名称与位置' : await writer.execute(item, check)
-                            );
-                        } catch (error) {
-                            record(item, error);
-                            if (isFatalDriveError(error)) throw error;
-                            break;
-                        }
-                    }
+                    for (const item of unit) if (!(await writer.executeAndReport(item, check, record))) break;
                 };
                 let wave = [];
                 let fileCount = 0;
@@ -13127,24 +13137,22 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                         parent != null &&
                         wave.every((unit) => writer.renameBatchParent(unit) === parent)
                     ) {
-                        if (
-                            await writer.executeRenameBatch(
-                                wave.map(([video]) => video),
-                                parent,
-                                check,
-                                record
-                            )
-                        ) {
-                            const subtitles = wave
-                                .filter(([video]) => !errors.has(video.videoId))
-                                .flatMap(([, ...linked]) => linked);
-                            if (
-                                subtitles.length &&
-                                !(await writer.executeRenameBatch(subtitles, parent, check, record))
-                            )
-                                for (const item of subtitles) await run([item]);
-                            return;
-                        }
+                        const handled = await executeMediaRenameWave(
+                            wave,
+                            async (files, type) => {
+                                const submitted = await writer.executeRenameBatch(
+                                    files,
+                                    parent,
+                                    check,
+                                    record
+                                );
+                                if (!submitted && type === 'subtitle')
+                                    for (const item of files) await run([item]);
+                                return submitted;
+                            },
+                            (id) => errors.has(id)
+                        );
+                        if (handled) return;
                     }
                     for (const unit of wave) await run(unit);
                 };

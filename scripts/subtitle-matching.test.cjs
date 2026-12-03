@@ -16,7 +16,7 @@ function loadMatcher(storage = new Map(), fetchRequest = fetch, binaryRequest, e
     const matcher = vm.runInNewContext(
         '(() => {\n' +
             body +
-            '\nreturn { createMovieImportQueue, createMovieImportProcessor,  subtitle3dIssue, subtitleCandidateFilter, subtitleAICandidate, subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaCoversSelectedSeason, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, mediaOrganizerWriter, mediaSubtitleLinks, mediaFileHistory, mediaRecords, inspectExistingSubtitles, subtitleCoverageState, subtitleCanSupplement, subtitleOrganizeHints, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, searchImportWorks, initMovieSearch, selectMovieRelease, importMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
+            '\nreturn { createMovieImportQueue, createMovieImportProcessor,  subtitle3dIssue, subtitleCandidateFilter, subtitleAICandidate, subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaCoversSelectedSeason, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, mediaOrganizerWriter, executeMediaRenameWave, mediaSubtitleLinks, mediaFileHistory, mediaRecords, inspectExistingSubtitles, subtitleCoverageState, subtitleCanSupplement, subtitleOrganizeHints, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, searchImportWorks, initMovieSearch, selectMovieRelease, importMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
         {
             window: { fetch: fetchRequest },
             AbortController,
@@ -2383,6 +2383,49 @@ test('confirmed in-place video renames share one directory readback per batch', 
     assert.equal(files[7].name, 'Old7.mkv');
 });
 
+test('batch renames only advance subtitles for videos that were renamed successfully', async () => {
+    const { executeMediaRenameWave } = loadMatcher();
+    const unit = (id) => [
+        { videoId: id, name: id + '.mkv' },
+        { videoId: id, name: id + '.srt' },
+    ];
+    const units = ['first', 'second'].map(unit);
+    const failed = new Set();
+    const attempts = [];
+    const skipped = [];
+    assert.equal(
+        await executeMediaRenameWave(
+            units,
+            async (files, type) => {
+                attempts.push([type, Array.from(files, ({ name }) => name)]);
+                if (type === 'video') failed.add('first');
+                return true;
+            },
+            (id) => failed.has(id),
+            ({ name }) => skipped.push(name)
+        ),
+        true
+    );
+    assert.deepEqual(attempts, [
+        ['video', ['first.mkv', 'second.mkv']],
+        ['subtitle', ['second.srt']],
+    ]);
+    assert.deepEqual(skipped, ['first.srt']);
+    const phases = [];
+    assert.equal(
+        await executeMediaRenameWave(
+            units,
+            async (_files, type) => {
+                phases.push(type);
+                return false;
+            },
+            () => false
+        ),
+        false
+    );
+    assert.deepEqual(phases, ['video']);
+});
+
 test('linked subtitles remain associated when episodes are renamed in the same directory', async () => {
     const files = ['Old1.mkv', 'Old1.zh-CN.ass', 'Old2.mkv', 'Old2.zh-CN.ass'].map((name, index) => ({
         id: String(index + 1),
@@ -2402,15 +2445,13 @@ test('linked subtitles remain associated when episodes are renamed in the same d
             },
         ];
     });
-    const { mediaOrganizerWriter, mediaFileHistory, mediaSubtitleLinks } = loadMatcher(
-        new Map(),
-        async (url, { body }) => {
+    const { mediaOrganizerWriter, executeMediaRenameWave, mediaFileHistory, mediaSubtitleLinks } =
+        loadMatcher(new Map(), async (url, { body }) => {
             assert.ok(url.endsWith('/rename'));
             const { fileId, newName } = JSON.parse(body);
             files.find((file) => file.id === fileId).name = newName;
             return Response.json({ code: 0 });
-        }
-    );
+        });
     let reads = 0;
     const session = { parent: '42', token: 'mock-token', getToken: async () => 'mock-token' };
     const writer = mediaOrganizerWriter(session, {
@@ -2424,16 +2465,20 @@ test('linked subtitles remain associated when episodes are renamed in the same d
     assert.ok(units.every((unit) => writer.renameBatchParent(unit) === '42'));
     assert.equal(writer.renameBatchParent([units[0][1]]), undefined);
     const before = reads;
-    for (const index of [0, 1])
-        assert.equal(
-            await writer.executeRenameBatch(
-                units.map((unit) => unit[index]),
-                '42',
-                () => {},
-                (_item, error) => assert.ifError(error)
-            ),
-            true
-        );
+    assert.equal(
+        await executeMediaRenameWave(
+            units,
+            (batch) =>
+                writer.executeRenameBatch(
+                    batch,
+                    '42',
+                    () => {},
+                    (_item, error) => assert.ifError(error)
+                ),
+            () => false
+        ),
+        true
+    );
     assert.equal(reads - before, 4);
     assert.deepEqual(
         files.map(({ name }) => name),

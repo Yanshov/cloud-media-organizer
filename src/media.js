@@ -634,6 +634,10 @@ function mediaOrganizationItems(row, subtitles) {
     ];
 }
 
+function mediaDestinationKey(name) {
+    return name.normalize('NFKC').toLowerCase();
+}
+
 /** Detects destination conflicts and marks a file that is already in its final location. */
 async function mediaDestinationConflict(item, rootId, children, check) {
     let parentId = rootId;
@@ -641,10 +645,8 @@ async function mediaDestinationConflict(item, rootId, children, check) {
     const parts = relativeParts(item.destination);
     for (const [index, name] of parts.entries()) {
         check();
-        const nameKey = name.normalize('NFKC').toLowerCase();
-        const matches = (await children(parentId)).filter(
-            (node) => node.name.normalize('NFKC').toLowerCase() === nameKey
-        );
+        const key = mediaDestinationKey(name);
+        const matches = (await children(parentId)).filter((node) => mediaDestinationKey(node.name) === key);
         if (!matches.length) break;
         const [match] = matches;
         if (index === parts.length - 1) {
@@ -1215,6 +1217,25 @@ async function recycleMedia(item, session, source) {
         throw error;
     }
 }
+/** Processes video renames first, then submits subtitles for videos that passed. */
+async function executeMediaRenameWave(units, renameFiles, videoFailed, skipSubtitle) {
+    if (
+        !(await renameFiles(
+            units.map(([video]) => video),
+            'video'
+        ))
+    )
+        return false;
+    const subtitles = [];
+    for (const [, ...linked] of units)
+        for (const item of linked) {
+            if (videoFailed(item.videoId)) await skipSubtitle?.(item);
+            else subtitles.push(item);
+        }
+    if (subtitles.length) await renameFiles(subtitles, 'subtitle');
+    return true;
+}
+
 /** Prepares organization plans, rechecks their scope, and performs confirmed writes. */
 function mediaOrganizerWriter(session, source, readSubtitleLinks) {
     const request = mediaGuangyaPost(session, 0);
@@ -1671,7 +1692,7 @@ function mediaOrganizerWriter(session, source, readSubtitleLinks) {
         beforeMove = false
     ) {
         verify();
-        const nameKey = (name) => name.normalize('NFKC').toLowerCase();
+        const nameKey = mediaDestinationKey;
         const targets = items.map((item) => ({
             item,
             name: relativeParts(item.destination).at(-1),
@@ -1806,7 +1827,7 @@ function mediaOrganizerWriter(session, source, readSubtitleLinks) {
             return false;
         const targetId = await ensure(path, verify);
         if (targetId === parentId) return false;
-        const nameKey = (name) => name.normalize('NFKC').toLowerCase();
+        const nameKey = mediaDestinationKey;
         const targetName = (item) => relativeParts(item.destination).at(-1);
         const [originals, destination] = await Promise.all([
             source.children({ id: parentId }),
@@ -2076,10 +2097,22 @@ function mediaOrganizerWriter(session, source, readSubtitleLinks) {
         }
         return count;
     }
+    async function executeAndReport(item, verify, report) {
+        try {
+            report(item, null, item.atDestination ? '已是标准名称与位置' : await execute(item, verify));
+        } catch (error) {
+            report(item, error);
+            if (isFatalDriveError(error)) throw error;
+            return false;
+        }
+        return true;
+    }
+
     return {
         prepare,
         validate,
         execute,
+        executeAndReport,
         executionKeys,
         renameBatchParent,
         executeRenameBatch,

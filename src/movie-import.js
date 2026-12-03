@@ -144,7 +144,7 @@ async function finishPreparedMovieImports(batch, log, reportError) {
     const targetKey = JSON.stringify([
         job.account ?? session.token,
         rootId,
-        destination.normalize('NFKC').toLowerCase(),
+        mediaDestinationKey(destination),
     ]);
     await enqueueByKey(movieOrganizationQueues, targetKey, () =>
         enqueueByKey(subtitleWriteQueues, String(row.node.parentId || '0'), async () => {
@@ -156,7 +156,7 @@ async function finishPreparedMovieImports(batch, log, reportError) {
                     const names = new Set();
                     let recycled = false;
                     for (const item of entry.items) {
-                        const key = item.destination.normalize('NFKC').toLowerCase();
+                        const key = mediaDestinationKey(item.destination);
                         if (names.has(key) || targets.has(key))
                             throw new Error('目标同名冲突：' + item.destination);
                         const conflict = await mediaDestinationConflict(item, rootId, children, check);
@@ -207,19 +207,7 @@ async function finishPreparedMovieImports(batch, log, reportError) {
                 }
             };
             const run = async (unit) => {
-                for (const item of unit) {
-                    try {
-                        record(
-                            item,
-                            null,
-                            item.atDestination ? '已是标准名称与位置' : await writer.execute(item, check)
-                        );
-                    } catch (error) {
-                        record(item, error);
-                        if (isFatalDriveError(error)) throw error;
-                        break;
-                    }
-                }
+                for (const item of unit) if (!(await writer.executeAndReport(item, check, record))) break;
             };
             let wave = [];
             let fileCount = 0;
@@ -231,24 +219,17 @@ async function finishPreparedMovieImports(batch, log, reportError) {
                     parent != null &&
                     wave.every((unit) => writer.renameBatchParent(unit) === parent)
                 ) {
-                    if (
-                        await writer.executeRenameBatch(
-                            wave.map(([video]) => video),
-                            parent,
-                            check,
-                            record
-                        )
-                    ) {
-                        const subtitles = wave
-                            .filter(([video]) => !errors.has(video.videoId))
-                            .flatMap(([, ...linked]) => linked);
-                        if (
-                            subtitles.length &&
-                            !(await writer.executeRenameBatch(subtitles, parent, check, record))
-                        )
-                            for (const item of subtitles) await run([item]);
-                        return;
-                    }
+                    const handled = await executeMediaRenameWave(
+                        wave,
+                        async (files, type) => {
+                            const submitted = await writer.executeRenameBatch(files, parent, check, record);
+                            if (!submitted && type === 'subtitle')
+                                for (const item of files) await run([item]);
+                            return submitted;
+                        },
+                        (id) => errors.has(id)
+                    );
+                    if (handled) return;
                 }
                 for (const unit of wave) await run(unit);
             };
