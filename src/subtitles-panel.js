@@ -1182,7 +1182,7 @@ function initSubtitles(flow) {
             <p>清理字幕搜索、压缩包、TMDB 查询缓存和当前账号的字幕正文核验缓存。不会清除密钥、整理记录或上传恢复记录。</p>
             <div class="panel-actions"><button id="clearAppCache" type="button">清理缓存</button><span id="cacheClearState" role="status" aria-live="polite"></span></div>
             </section>
-            <section id="subtitleDiagnostics" class="workspace-card workspace-log-card" aria-labelledby="subtitleDiagnosticsTitle">
+            <section id="subtitleDiagnostics" class="workspace-card workspace-utility" aria-labelledby="subtitleDiagnosticsTitle" tabindex="-1" hidden>
                 <div class="workspace-log-header"><h3 id="subtitleDiagnosticsTitle" class="workspace-card-title">日志</h3><div class="panel-actions"><button id="copySubtitleLog">复制日志</button><button id="clearSubtitleLog">清空日志</button></div></div>
                 <textarea id="subtitleLog" readonly spellcheck="false" aria-label="字幕运行日志"></textarea>
             </section>

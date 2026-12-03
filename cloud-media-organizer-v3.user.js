@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      1.0.74
+// @version      1.0.75
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
     'use strict';
-    const VERSION = '1.0.74';
+    const VERSION = '1.0.75';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const nativeFetch = page.fetch.bind(page);
     const capture = { token: '' };
@@ -692,7 +692,7 @@ SOFTWARE.
         const footer = create('footer', 'tool-statusbar');
         footer.append(status, utilities);
         const surface = create('div', 'tool-surface');
-        const organizer = create('section', 'workspace-card workspace-organizer');
+        const organizer = create('section', 'workspace-card');
         organizer.append(create('h3', 'workspace-card-title', '字幕与整理'), surface, footer);
         layout.append(main);
         surface.append(commands, layout);
@@ -763,16 +763,15 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 #settingsWorkspace{display:flex;align-items:center;gap:6px;padding:5px 10px;font-size:15px;white-space:nowrap}
 #settingsWorkspace svg{width:16px;height:16px;flex:none}
 #settingsWorkspace[aria-expanded=true]{background:var(--tint)}
+.workspace-utility-toggle{padding:5px 10px;font-size:15px;white-space:nowrap}
+.workspace-utility-toggle[aria-expanded=true]{background:var(--tint)}
 #pinWorkspace,#closeWorkspace{display:grid;place-items:center;width:32px;height:32px;padding:0;background:transparent;border-color:transparent;color:var(--muted)}#pinWorkspace svg,#closeWorkspace svg{width:16px;height:16px}#pinWorkspace[aria-pressed=true]{color:var(--accent);background:var(--tint)}
 .workspace-body{flex:1;min-width:0;min-height:0;display:flex}
 .tool-pane{display:grid;grid-template-columns:minmax(0,1fr);width:100%;min-width:0;min-height:0}
-#subtitlePane{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:repeat(2,minmax(0,1fr));gap:10px;padding:10px;background:var(--panel)}
+#subtitlePane{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:minmax(0,1fr);gap:10px;padding:10px;background:var(--panel)}
 .workspace-card{display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;border:1px solid var(--border);border-radius:8px;background:var(--surface)}
 .workspace-card-title{margin:0;padding:9px 12px;font-size:16px;line-height:1.4}
-.workspace-search-card{grid-area:1/1}
-.workspace-task-card{grid-area:1/2}
-.workspace-organizer{grid-area:2/1}
-.workspace-log-card{grid-area:2/2}
+.workspace-utility{position:absolute;z-index:3;top:58px;right:10px;width:min(560px,calc(100% - 20px));height:min(360px,calc(100% - 68px));box-shadow:0 12px 30px #0003}
 .workspace-search-card .workspace-movie-search{flex:none;padding:0 12px 8px}
 .workspace-search-card .workspace-movie-search input{flex:1;width:auto}
 .tool-surface{display:flex;flex:1;flex-direction:column;min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain;padding:0 12px;background:var(--surface)}
@@ -974,6 +973,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         <header class="workspace-header">
             <h2 id="workspaceTitle">影视整理</h2>
             <div class="workspace-window-actions">
+                <button class="workspace-utility-toggle" type="button" aria-controls="movieImportTasks" aria-expanded="false">入库任务</button>
+                <button class="workspace-utility-toggle" type="button" aria-controls="subtitleDiagnostics" aria-expanded="false">日志</button>
                 <button id="settingsWorkspace" type="button" aria-controls="workspaceSettings" aria-expanded="false">设置</button>
                 <button id="pinWorkspace" type="button" aria-pressed="false" title="锁定窗口位置">固定位置</button>
                 <button id="closeWorkspace" type="button" aria-label="关闭面板" title="关闭"></button>
@@ -1021,7 +1022,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 </div></template>
             </section>
           </section>
-          <section id="movieImportTasks" class="workspace-card workspace-task-card" aria-labelledby="movieImportTasksTitle">
+          <section id="movieImportTasks" class="workspace-card workspace-utility" aria-labelledby="movieImportTasksTitle" tabindex="-1" hidden>
             <div class="workspace-log-header">
                 <h3 id="movieImportTasksTitle" class="workspace-card-title">入库任务</h3>
                 <p id="movieImportTaskSummary" role="status" hidden></p>
@@ -1190,7 +1191,16 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 if (!overlay.hidden) place(position);
             });
             renderPin();
+            let openUtility = null;
+            const closeUtility = () => {
+                if (!openUtility) return;
+                const { button, panel } = openUtility;
+                panel.hidden = true;
+                button.setAttribute('aria-expanded', 'false');
+                openUtility = null;
+            };
             const showTools = () => {
+                closeUtility();
                 settings.hidden = true;
                 pane.hidden = false;
                 movieSearch.hidden = false;
@@ -1198,6 +1208,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 onActivate?.();
             };
             const close = () => {
+                closeUtility();
                 overlay.hidden = true;
                 toggle.setAttribute('aria-expanded', 'false');
                 const target = returnFocus?.isConnected && returnFocus !== host ? returnFocus : toggle;
@@ -1220,12 +1231,17 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 if (!overlay.hidden && event.key === 'Escape') {
                     event.preventDefault();
                     event.stopPropagation();
-                    close();
+                    if (openUtility) {
+                        const { button } = openUtility;
+                        closeUtility();
+                        button.focus();
+                    } else close();
                 }
             });
             document.body.appendChild(host);
             bindPanelTheme(host, root);
             const openSettings = (name) => {
+                closeUtility();
                 pane.hidden = true;
                 settings.hidden = false;
                 movieSearch.hidden = true;
@@ -1271,8 +1287,24 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             const movieImportTasks = root.querySelector('#movieImportTasks');
             const searchCard = root.querySelector('.workspace-search-card');
             const diagnostics = pane.querySelector('#subtitleDiagnostics');
-            pane.prepend(searchCard, root.querySelector('.workspace-task-card'));
-            if (diagnostics) pane.append(diagnostics);
+            pane.prepend(searchCard);
+            if (diagnostics) dialog.append(diagnostics);
+            for (const button of root.querySelectorAll('.workspace-utility-toggle')) {
+                const panel = root.getElementById(button.getAttribute('aria-controls'));
+                if (!panel) {
+                    button.hidden = true;
+                    continue;
+                }
+                button.onclick = () => {
+                    const opening = panel.hidden;
+                    closeUtility();
+                    if (!opening) return;
+                    panel.hidden = false;
+                    button.setAttribute('aria-expanded', 'true');
+                    openUtility = { button, panel };
+                    panel.focus({ preventScroll: true });
+                };
+            }
             const elements = /* @__PURE__ */ new Map();
             const settingsSections = [];
             const ui = {
@@ -1284,6 +1316,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                         elements.set(
                             name,
                             pane.querySelector('#' + name) ||
+                                diagnostics?.querySelector('#' + name) ||
                                 settingsSections
                                     .map((section) => section.querySelector('#' + name))
                                     .find(Boolean) ||
@@ -13736,7 +13769,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             <p>清理字幕搜索、压缩包、TMDB 查询缓存和当前账号的字幕正文核验缓存。不会清除密钥、整理记录或上传恢复记录。</p>
             <div class="panel-actions"><button id="clearAppCache" type="button">清理缓存</button><span id="cacheClearState" role="status" aria-live="polite"></span></div>
             </section>
-            <section id="subtitleDiagnostics" class="workspace-card workspace-log-card" aria-labelledby="subtitleDiagnosticsTitle">
+            <section id="subtitleDiagnostics" class="workspace-card workspace-utility" aria-labelledby="subtitleDiagnosticsTitle" tabindex="-1" hidden>
                 <div class="workspace-log-header"><h3 id="subtitleDiagnosticsTitle" class="workspace-card-title">日志</h3><div class="panel-actions"><button id="copySubtitleLog">复制日志</button><button id="clearSubtitleLog">清空日志</button></div></div>
                 <textarea id="subtitleLog" readonly spellcheck="false" aria-label="字幕运行日志"></textarea>
             </section>
