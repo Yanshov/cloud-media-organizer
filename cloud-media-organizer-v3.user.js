@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      2.0.0
+// @version      2.0.1
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
     'use strict';
-    const VERSION = '2.0.0';
+    const VERSION = '2.0.1';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const nativeFetch = page.fetch.bind(page);
     const capture = { token: '' };
@@ -2887,7 +2887,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 cache.clear();
                 return size;
             },
-            async search(query, earlyStop = null) {
+            async search(query, earlyStop = null, onPage = null) {
                 const candidates = /* @__PURE__ */ new Map();
                 const searchLanguage = async (language) => {
                     const params = { query, include_adult: 'false', language };
@@ -2910,6 +2910,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                             ];
                             candidates.set(id, { ...(previous || item), titleAliases });
                         }
+                        onPage?.(candidates.values());
                     };
                     append(first.results || []);
                     const maxPage = Math.min(first.total_pages || 1, 5);
@@ -4434,7 +4435,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         check();
         return result;
     }
-    async function searchImportWorks(client, input) {
+    async function searchImportWorks(client, input, onExactMovie) {
         const query = input.normalize('NFKC').trim();
         const suffix = query.match(
             /\s*(?:\(((?:19|20)\d{2})\)|\[((?:19|20)\d{2})\]|【((?:19|20)\d{2})】)$|(?:[\s._,·-]+|(?<=\p{Script=Han}))((?:19|20)\d{2})年?$/u
@@ -4449,21 +4450,40 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         const queryKey = titleKey(searchTitle);
         if (!queryKey) return [];
         const literalKey = wantedYear && suffix[4] && !query.endsWith('年') ? titleKey(query) : '';
-        const best = [];
-        const sequels = [];
-        const literal = [];
-        let bestRank = 3;
-        for (const item of await client.search(searchTitle)) {
+        const readMatch = (item) => {
             const type = item.media_type;
             const title = item.title || item.name;
-            if (!['movie', 'tv'].includes(type) || !title) continue;
+            if (!['movie', 'tv'].includes(type) || !title) return null;
             const year = (item.release_date || item.first_air_date || '').slice(0, 4);
             const names = [title, item.original_title, item.original_name, ...(item.titleAliases || [])]
                 .filter(Boolean)
                 .map(titleKey);
-            const match = { id: item.id, type, title, year };
+            return { match: { id: item.id, type, title, year }, names };
+        };
+        const matchesYear = (year) => !wantedYear || year === wantedYear;
+        const reportExactMovie = (items) => {
+            if (!onExactMovie) return;
+            for (const item of items) {
+                if (item.media_type !== 'movie') continue;
+                const result = readMatch(item);
+                if (!result || !matchesYear(result.match.year) || !result.names.includes(queryKey)) continue;
+                const report = onExactMovie;
+                onExactMovie = null;
+                report(result.match);
+                break;
+            }
+        };
+        const best = [];
+        const sequels = [];
+        const literal = [];
+        let bestRank = 3;
+        for (const item of await client.search(searchTitle, null, onExactMovie ? reportExactMovie : null)) {
+            const result = readMatch(item);
+            if (!result) continue;
+            const { match, names } = result;
+            const { type, year } = match;
             if (literalKey && names.includes(literalKey)) literal.push(match);
-            if (wantedYear && year !== wantedYear) continue;
+            if (!matchesYear(year)) continue;
             const rank = names.includes(queryKey)
                 ? 0
                 : names.some((name) => name.startsWith(queryKey))
@@ -5205,11 +5225,11 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 cleanImportFolders();
             });
         let queryRevision = 0;
-        const findRelease = subtitleRequestPool(0, 3, async (work, seen, check) => {
+        const fetchReleases = subtitleRequestPool(0, 3, async (work, check) => {
             check();
             const streams = await searchTorrentioMovie(work.imdbId, work.episode);
             check();
-            return selectMovieRelease(streams, seen, work.episode);
+            return streams;
         });
         const createReleaseRow = (
             match,
@@ -5232,6 +5252,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             const seen = /* @__PURE__ */ new Set();
             const feedback = /* @__PURE__ */ new Map();
             let work,
+                cachedReleases,
                 position = 0,
                 busy = false,
                 episodeHandled = false;
@@ -5285,9 +5306,18 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 status.textContent = '查找资源中…';
                 try {
                     work ?? (work = await loadWork(checkCurrent));
-                    if (next) log('重新搜索下一候选 · ' + title + ' · 已排除 ' + seen.size + ' 个已展示种子');
-                    const candidate = await findRelease(work, seen, checkCurrent);
                     checkCurrent();
+                    let candidate;
+                    if (cachedReleases && Date.now() < cachedReleases.expiresAt)
+                        candidate = selectMovieRelease(cachedReleases.streams, seen, work.episode);
+                    if (!candidate) {
+                        if (next)
+                            log('重新搜索下一候选 · ' + title + ' · 已排除 ' + seen.size + ' 个已展示种子');
+                        cachedReleases = null;
+                        const streams = await fetchReleases(work, checkCurrent);
+                        cachedReleases = { streams, expiresAt: Date.now() + 6e4 };
+                        candidate = selectMovieRelease(streams, seen, work.episode);
+                    }
                     if (!candidate) {
                         if (!keepCurrent) {
                             position = history.length;
@@ -5789,13 +5819,30 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             log('搜索作品 · ' + query);
             try {
                 const client = tmdbClient(credential);
-                const matches = await searchImportWorks(client, query);
+                let firstMovie;
+                const matches = await searchImportWorks(client, query, (match) => {
+                    if (revision !== queryRevision) return;
+                    const { card, searchRelease } = createCard(match, client, revision);
+                    results.append(card);
+                    const pending = searchRelease();
+                    firstMovie = { id: match.id, card, searchRelease: () => pending };
+                });
                 if (revision !== queryRevision) return;
                 summary.textContent = matches.length
                     ? '「' + query + '」 · ' + matches.length + ' 个作品'
                     : 'TMDB 未找到与「' + query + '」匹配的作品';
-                const cards = matches.map((match) => createCard(match, client, revision));
-                results.append(...cards.map(({ card }) => card));
+                const cards = matches.map((match) =>
+                    match.type === 'movie' && match.id === firstMovie?.id
+                        ? firstMovie
+                        : createCard(match, client, revision)
+                );
+                if (firstMovie) {
+                    const index = cards.indexOf(firstMovie);
+                    firstMovie.card.before(...cards.slice(0, index).map(({ card }) => card));
+                    firstMovie.card.after(...cards.slice(index + 1).map(({ card }) => card));
+                } else {
+                    results.append(...cards.map(({ card }) => card));
+                }
                 await forEachConcurrent(cards, 3, ({ searchRelease }) => searchRelease());
             } catch (error) {
                 if (revision !== queryRevision) return;

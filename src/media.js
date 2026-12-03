@@ -1120,7 +1120,7 @@ function tmdbClient(credential) {
             cache.clear();
             return size;
         },
-        async search(query, earlyStop = null) {
+        async search(query, earlyStop = null, onPage = null) {
             const candidates = new Map();
             const searchLanguage = async (language) => {
                 const params = { query, include_adult: 'false', language };
@@ -1143,6 +1143,7 @@ function tmdbClient(credential) {
                         ];
                         candidates.set(id, { ...(previous || item), titleAliases });
                     }
+                    onPage?.(candidates.values());
                 };
                 append(first.results || []);
                 const maxPage = Math.min(first.total_pages || 1, 5);

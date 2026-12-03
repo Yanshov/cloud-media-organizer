@@ -436,6 +436,91 @@ test('movie imports preserve torrent indexes when the cloud file list is reorder
     }
 });
 
+test('the first exact movie loads during pagination and reuses only a fresh list of resources', async () => {
+    let finishPage;
+    const remainingPage = new Promise((resolve) => (finishPage = resolve));
+    let signalResource;
+    const firstResource = new Promise((resolve) => (signalResource = resolve));
+    let reads = 0;
+    let clockOffset = 0;
+    class TestDate extends Date {
+        static now() {
+            return Date.now() + clockOffset;
+        }
+    }
+    const match = (id, title, year) => ({
+        id,
+        title,
+        media_type: 'movie',
+        release_date: year + '-01-01',
+    });
+    const streams = ['a', 'b', 'c'].map((key, index) => ({
+        infoHash: key.repeat(40),
+        behaviorHints: { filename: 'Example.' + key + '.mkv' },
+        title: '💾 ' + (3 - index) + ' GB',
+    }));
+    const matcher = loadMatcher(
+        new Map(),
+        async (url) => {
+            const { pathname, searchParams } = new URL(url);
+            if (pathname === '/3/search/multi') {
+                if (searchParams.get('page') === '2') {
+                    await remainingPage;
+                    return Response.json({ results: [match(3, 'Example', '2018')] });
+                }
+                return Response.json({
+                    total_pages: 2,
+                    results: [match(1, 'Example', '2000'), match(2, 'Example', '2018')],
+                });
+            }
+            assert.match(pathname, /\/3\/movie\/[23]$/);
+            const id = Number(pathname.at(-1));
+            return Response.json({ id, title: 'Example', imdb_id: 'tt123456' + id });
+        },
+        ({ url, onload }) => {
+            if (url.endsWith('tt1234562.json')) {
+                reads++;
+                signalResource();
+            }
+            onload({ status: 200, response: { streams } });
+        },
+        { Date: TestDate }
+    );
+    const { input, results, form } = setupImportForm(matcher, []);
+    input.value = 'Example 2018';
+    const pending = form.onsubmit({ preventDefault() {} });
+    let first;
+    try {
+        const early = await Promise.race([
+            firstResource.then(() => true),
+            pending.then(() => false),
+            new Promise((resolve) => {
+                const timer = setTimeout(() => resolve(false), 2000);
+                firstResource.then(() => clearTimeout(timer));
+            }),
+        ]);
+        assert.ok(early, 'the first exact movie should request resources before page two returns');
+        assert.equal(results.cards.length, 1);
+        first = results.cards[0];
+    } finally {
+        finishPage();
+        await pending;
+    }
+    assert.equal(results.cards.length, 2);
+    assert.equal(results.cards[0], first);
+    assert.equal(first.filename.textContent, 'Example.a.mkv');
+    await first.next.onclick();
+    assert.equal(first.filename.textContent, 'Example.b.mkv');
+    assert.equal(reads, 1);
+    clockOffset += 60_001;
+    await first.next.onclick();
+    assert.equal(first.filename.textContent, 'Example.c.mkv');
+    assert.equal(reads, 2);
+    await first.next.onclick();
+    assert.equal(reads, 3);
+    assert.match(first.status.textContent, /暂无其他符合规则/);
+});
+
 test('movie search advances manually before and after imports and logs service outcomes', async () => {
     for (const outcome of [
         'resolve-rejected',
@@ -451,7 +536,7 @@ test('movie search advances manually before and after imports and logs service o
         const logs = [];
         let catalogReads = 0;
         let rejectResource = true;
-        let exhaustCatalog = false;
+        let exhaustCatalog = outcome.endsWith('-rejected');
         const storage = new Map();
         const matcher = loadMatcher(
             storage,
@@ -548,8 +633,10 @@ test('movie search advances manually before and after imports and logs service o
             assert.equal(other.heading.textContent, 'Example 2');
             assert.match(other.resource.textContent, /MKV .*80 GB/);
             const previousRequests = calls.length;
+            const previousCatalogReads = catalogReads;
             await next.onclick();
             assert.equal(calls.length, previousRequests);
+            assert.equal(catalogReads, previousCatalogReads);
             assert.match(resource.textContent, /MP4 .*70 GB/);
             const requests = catalogReads;
             previous.onclick();
@@ -560,6 +647,7 @@ test('movie search advances manually before and after imports and logs service o
             assert.match(other.resource.textContent, /MKV .*80 GB/);
             assert.equal(other.button.disabled, false);
             await next.onclick();
+            assert.equal(catalogReads, requests + 1);
             assert.equal(status.textContent, '暂无其他符合规则的 MKV 或 MP4');
             assert.equal(button.disabled, true);
             assert.equal(next.disabled, false);
@@ -595,7 +683,6 @@ test('movie search advances manually before and after imports and logs service o
             assert.equal(next.hidden, false);
             assert.equal(button.disabled, true);
             const previousRequests = calls.length;
-            exhaustCatalog = true;
             await next.onclick();
             assert.equal(status.textContent, '暂无其他符合规则的 MKV 或 MP4');
             assert.equal(button.disabled, true);
@@ -736,6 +823,12 @@ function setupImportForm(matcher, logs, processImport) {
             replaceWith(...cards) {
                 const index = results.cards.indexOf(this);
                 if (index !== -1) results.cards.splice(index, 1, ...cards);
+            },
+            before(...cards) {
+                results.cards.splice(results.cards.indexOf(this), 0, ...cards);
+            },
+            after(...cards) {
+                results.cards.splice(results.cards.indexOf(this) + 1, 0, ...cards);
             },
             querySelector(selector) {
                 return {
@@ -1038,7 +1131,7 @@ test('season search and batch import use only verified members of a nested seaso
     assert.match(summary.textContent, /已切换 1\/1 集/);
     assert.equal(first.filename.textContent, 'Example.S01E01.720p.mkv');
     assert.equal(second.filename.textContent, filename(2));
-    assert.equal(catalog.filter((path) => path.startsWith('/stream/series/')).length, 3);
+    assert.equal(catalog.filter((path) => path.startsWith('/stream/series/')).length, 2);
 
     second.selection.checked = true;
     second.selection.onchange();
@@ -1046,7 +1139,7 @@ test('season search and batch import use only verified members of a nested seaso
     assert.match(summary.textContent, /已切换 1\/2 集/);
     assert.equal(first.filename.textContent, 'Example.S01E01.720p.mkv');
     assert.equal(second.filename.textContent, 'Example.S01E02.720p.mp4');
-    assert.equal(catalog.filter((path) => path.startsWith('/stream/series/')).length, 5);
+    assert.equal(catalog.filter((path) => path.startsWith('/stream/series/')).length, 3);
     assert.equal(submitted.length, 2);
     first.selection.checked = false;
     second.selection.checked = false;
