@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      1.0.72
+// @version      1.0.73
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
     'use strict';
-    const VERSION = '1.0.72';
+    const VERSION = '1.0.73';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const nativeFetch = page.fetch.bind(page);
     const capture = { token: '' };
@@ -729,10 +729,9 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .workspace-movie-search input{width:clamp(100px,22cqw,260px);flex:0 1 auto;margin:0;padding:5px 9px;user-select:text}
 .workspace-movie-search button{padding:5px 9px;white-space:nowrap;flex:none}
 #movieImportTasks{display:flex;flex-direction:column;min-height:0;flex:1}
-.movie-import-tasks-header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 12px 8px}
 .movie-import-task h4,.movie-import-task p{margin:0}
 #movieImportTaskSummary,.movie-import-task-name,.movie-import-task-id{color:var(--muted);font-size:13px}
-#movieImportTaskSummary{margin:3px 0 0}
+#movieImportTaskSummary{margin:3px 12px 8px}
 #movieImportTaskList{list-style:none;margin:0;padding:0;overflow:auto;overscroll-behavior:contain}
 .movie-import-task{display:grid;gap:3px;padding:8px 12px;border-top:1px solid var(--border);overflow-wrap:anywhere;font-size:14px}
 .movie-import-task-status{font-weight:600}
@@ -984,7 +983,6 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             <form id="movieSearch" class="workspace-movie-search" aria-label="搜索影视资源入库">
                 <input id="movieSearchQuery" type="search" placeholder="搜索电影或剧集" aria-label="电影名或剧名，可加年份" autocomplete="off" maxlength="160" required>
                 <button type="submit">搜索</button>
-                <button id="showMovieImportTasks" type="button" aria-controls="movieImportTasks" aria-expanded="true">入库任务</button>
             </form>
             <section id="movieResults" aria-label="影视搜索结果" hidden>
                 <p id="movieSearchSummary" role="status"></p>
@@ -1024,10 +1022,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
           <section class="workspace-card workspace-task-card" aria-labelledby="movieImportTasksTitle">
             <h3 id="movieImportTasksTitle" class="workspace-card-title">入库任务</h3>
             <div id="movieImportTasks">
-                <div class="movie-import-tasks-header">
-                    <p id="movieImportTaskSummary">本页暂无入库任务</p>
-                    <button id="closeMovieImportTasks" type="button">收起</button>
-                </div>
+                <p id="movieImportTaskSummary" role="status">本页暂无入库任务</p>
                 <ul id="movieImportTaskList" tabindex="0" aria-label="入库任务列表"></ul>
                 <template id="movieImportTaskRow"><li class="movie-import-task">
                     <h4></h4>
@@ -5044,23 +5039,11 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             seasons: detail.seasons,
         };
     }
-    function createMovieImportTaskList(form, panel) {
-        const button = form.querySelector('#showMovieImportTasks');
-        const close = panel.querySelector('#closeMovieImportTasks');
+    function createMovieImportTaskList(panel) {
         const summary = panel.querySelector('#movieImportTaskSummary');
         const list = panel.querySelector('#movieImportTaskList');
         const template = panel.querySelector('#movieImportTaskRow');
         const tasks = /* @__PURE__ */ new Map();
-        const setOpen = (open) => {
-            panel.hidden = !open;
-            button.setAttribute('aria-expanded', String(open));
-            if (open) panel.scrollIntoView?.({ block: 'nearest' });
-        };
-        button.onclick = () => setOpen(panel.hidden);
-        close.onclick = () => {
-            setOpen(false);
-            button.focus();
-        };
         return ({ work, candidate }) => {
             const row = template.content.firstElementChild.cloneNode(true);
             const heading = row.querySelector('h4');
@@ -5092,7 +5075,6 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                     oldRow.remove();
                 }
                 const stages = [...tasks.values()];
-                button.textContent = active ? `入库任务 (${active})` : '入库任务';
                 summary.textContent = tasks.size
                     ? '进行中 ' +
                       active +
@@ -5130,7 +5112,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         const template = section.querySelector('#movieSearchCard');
         const seasonTemplate = section.querySelector('#movieSearchSeason');
         const releaseTemplate = section.querySelector('#movieSearchRelease');
-        const addTask = createMovieImportTaskList(form, ui.movieImportTasks);
+        const addTask = createMovieImportTaskList(ui.movieImportTasks);
         const submitted = /* @__PURE__ */ new Map();
         const submitting = /* @__PURE__ */ new Set();
         const directoryQueues = /* @__PURE__ */ new Map();

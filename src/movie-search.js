@@ -668,23 +668,11 @@ async function loadImportWork(client, match, season, check) {
 }
 
 /** Shows import progress for this page, including after a new search replaces the result cards. */
-function createMovieImportTaskList(form, panel) {
-    const button = form.querySelector('#showMovieImportTasks');
-    const close = panel.querySelector('#closeMovieImportTasks');
+function createMovieImportTaskList(panel) {
     const summary = panel.querySelector('#movieImportTaskSummary');
     const list = panel.querySelector('#movieImportTaskList');
     const template = panel.querySelector('#movieImportTaskRow');
     const tasks = new Map();
-    const setOpen = (open) => {
-        panel.hidden = !open;
-        button.setAttribute('aria-expanded', String(open));
-        if (open) panel.scrollIntoView?.({ block: 'nearest' });
-    };
-    button.onclick = () => setOpen(panel.hidden);
-    close.onclick = () => {
-        setOpen(false);
-        button.focus();
-    };
     return ({ work, candidate }) => {
         const row = template.content.firstElementChild.cloneNode(true);
         const heading = row.querySelector('h4');
@@ -716,7 +704,6 @@ function createMovieImportTaskList(form, panel) {
                 oldRow.remove();
             }
             const stages = [...tasks.values()];
-            button.textContent = active ? `入库任务 (${active})` : '入库任务';
             summary.textContent = tasks.size
                 ? '进行中 ' +
                   active +
@@ -759,7 +746,7 @@ function initMovieSearch(ui, log, processImport) {
     const template = section.querySelector('#movieSearchCard');
     const seasonTemplate = section.querySelector('#movieSearchSeason');
     const releaseTemplate = section.querySelector('#movieSearchRelease');
-    const addTask = createMovieImportTaskList(form, ui.movieImportTasks);
+    const addTask = createMovieImportTaskList(ui.movieImportTasks);
     const submitted = new Map();
     const submitting = new Set();
     const directoryQueues = new Map();

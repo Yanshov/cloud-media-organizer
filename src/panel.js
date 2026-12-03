@@ -187,10 +187,9 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .workspace-movie-search input{width:clamp(100px,22cqw,260px);flex:0 1 auto;margin:0;padding:5px 9px;user-select:text}
 .workspace-movie-search button{padding:5px 9px;white-space:nowrap;flex:none}
 #movieImportTasks{display:flex;flex-direction:column;min-height:0;flex:1}
-.movie-import-tasks-header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 12px 8px}
 .movie-import-task h4,.movie-import-task p{margin:0}
 #movieImportTaskSummary,.movie-import-task-name,.movie-import-task-id{color:var(--muted);font-size:13px}
-#movieImportTaskSummary{margin:3px 0 0}
+#movieImportTaskSummary{margin:3px 12px 8px}
 #movieImportTaskList{list-style:none;margin:0;padding:0;overflow:auto;overscroll-behavior:contain}
 .movie-import-task{display:grid;gap:3px;padding:8px 12px;border-top:1px solid var(--border);overflow-wrap:anywhere;font-size:14px}
 .movie-import-task-status{font-weight:600}
@@ -442,7 +441,6 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             <form id="movieSearch" class="workspace-movie-search" aria-label="搜索影视资源入库">
                 <input id="movieSearchQuery" type="search" placeholder="搜索电影或剧集" aria-label="电影名或剧名，可加年份" autocomplete="off" maxlength="160" required>
                 <button type="submit">搜索</button>
-                <button id="showMovieImportTasks" type="button" aria-controls="movieImportTasks" aria-expanded="true">入库任务</button>
             </form>
             <section id="movieResults" aria-label="影视搜索结果" hidden>
                 <p id="movieSearchSummary" role="status"></p>
@@ -482,10 +480,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
           <section class="workspace-card workspace-task-card" aria-labelledby="movieImportTasksTitle">
             <h3 id="movieImportTasksTitle" class="workspace-card-title">入库任务</h3>
             <div id="movieImportTasks">
-                <div class="movie-import-tasks-header">
-                    <p id="movieImportTaskSummary">本页暂无入库任务</p>
-                    <button id="closeMovieImportTasks" type="button">收起</button>
-                </div>
+                <p id="movieImportTaskSummary" role="status">本页暂无入库任务</p>
                 <ul id="movieImportTaskList" tabindex="0" aria-label="入库任务列表"></ul>
                 <template id="movieImportTaskRow"><li class="movie-import-task">
                     <h4></h4>
