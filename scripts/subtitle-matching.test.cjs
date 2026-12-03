@@ -834,6 +834,7 @@ test('season search and batch import use only verified members of a nested seaso
     const submitted = [];
     const catalog = [];
     const folders = stubImportFolders();
+    let rejectFolder = true;
     let wrongIndex = true;
     const matcher = loadMatcher(
         storage,
@@ -860,7 +861,10 @@ test('season search and batch import use only verified members of a nested seaso
             if (pathname === '/v1/user/me') return Response.json({ sub: 'test-account' });
             if (pathname === '/userres/v1/file/get_file_list')
                 return folders.read(JSON.parse(options.body).parentId);
-            if (pathname === '/userres/v1/file/create_dir') return folders.mkdir(JSON.parse(options.body));
+            if (pathname === '/userres/v1/file/create_dir')
+                return rejectFolder
+                    ? Response.json({ code: 166, message: '名称不可用' })
+                    : folders.mkdir(JSON.parse(options.body));
             if (pathname === '/cloudcollection/v1/resolve_res')
                 return Response.json({
                     data: {
@@ -955,6 +959,19 @@ test('season search and batch import use only verified members of a nested seaso
     assert.match(second.resource.textContent, /MP4 .*2 GB/);
     assert.match(summary.textContent, /2\/2/);
     assert.equal(selectAll.disabled, true);
+    await batch.onclick();
+    assert.match(first.status.textContent, /「TV \/ Example\.2012」.*166.*名称不可用/);
+    assert.match(summary.textContent, /已提交 0 集.*失败 2 集/);
+    assert.equal(submitted.length, 0);
+    assert.equal(selectAll.disabled, false);
+    selectAll.checked = true;
+    selectAll.onchange();
+    assert.equal(first.selection.checked, true);
+    assert.equal(second.selection.checked, true);
+    assert.equal(nextBatch.disabled, false);
+    selectAll.checked = false;
+    selectAll.onchange();
+    rejectFolder = false;
     await batch.onclick();
     assert.match(first.status.textContent, /未能唯一确认/);
     assert.match(logs.join('\n'), /Torrentio 编号 0.*光鸭同名 1 项（编号 8）.*匹配 0 项/);

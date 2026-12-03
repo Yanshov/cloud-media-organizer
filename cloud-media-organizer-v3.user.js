@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      1.0.69
+// @version      1.0.70
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
     'use strict';
-    const VERSION = '1.0.69';
+    const VERSION = '1.0.70';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const nativeFetch = page.fetch.bind(page);
     const capture = { token: '' };
@@ -4887,7 +4887,10 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                         dirName: name,
                         failIfNameExist: true,
                     });
-                    if (guangyaCode(response) !== 0) throw apiError('创建季入库目录', response);
+                    if (guangyaCode(response) !== 0)
+                        throw Object.assign(apiError('创建季入库目录「' + path + '」', response), {
+                            directoryRejected: true,
+                        });
                     for (let attempt = 0; attempt < 3 && !matches.length; attempt++) {
                         if (attempt) await sleep(400);
                         matches = await read();
@@ -5396,7 +5399,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                     return 'submitted';
                 } catch (error) {
                     importStage =
-                        reservedKey &&
+                        (reservedKey || error.directoryRejected) &&
                         !error.uncertain &&
                         !error.directoryChanged &&
                         !isFatalDriveError(error)

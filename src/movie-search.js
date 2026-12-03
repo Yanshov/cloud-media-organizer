@@ -533,7 +533,10 @@ async function ensureMovieImportSeason(context, account, work, season, queues, o
                     dirName: name,
                     failIfNameExist: true,
                 });
-                if (guangyaCode(response) !== 0) throw apiError('创建季入库目录', response);
+                if (guangyaCode(response) !== 0)
+                    throw Object.assign(apiError('创建季入库目录「' + path + '」', response), {
+                        directoryRejected: true,
+                    });
                 for (let attempt = 0; attempt < 3 && !matches.length; attempt++) {
                     if (attempt) await sleep(400);
                     matches = await read();
@@ -1059,7 +1062,10 @@ function initMovieSearch(ui, log, processImport) {
                 return 'submitted';
             } catch (error) {
                 importStage =
-                    reservedKey && !error.uncertain && !error.directoryChanged && !isFatalDriveError(error)
+                    (reservedKey || error.directoryRejected) &&
+                    !error.uncertain &&
+                    !error.directoryChanged &&
+                    !isFatalDriveError(error)
                         ? 'failed'
                         : 'attention';
                 log((error.uncertain ? '入库结果待确认 · ' : '入库失败 · ') + error.message);
