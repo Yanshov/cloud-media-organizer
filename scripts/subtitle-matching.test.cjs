@@ -521,6 +521,68 @@ test('the first exact movie loads during pagination and reuses only a fresh list
     assert.match(first.status.textContent, /暂无其他符合规则/);
 });
 
+test('changing the search term stops the previous search from requesting more pages', async () => {
+    let startOldRequest;
+    const oldRequestStarted = new Promise((resolve) => (startOldRequest = resolve));
+    let finishOldRequest;
+    const oldResponse = new Promise((resolve) => (finishOldRequest = resolve));
+    const pages = [];
+    const logs = [];
+    const matcher = loadMatcher(
+        new Map(),
+        async (url) => {
+            const { pathname, searchParams } = new URL(url);
+            if (pathname === '/3/movie/2')
+                return Response.json({ id: 2, title: 'Current', imdb_id: 'tt1234562' });
+            assert.equal(pathname, '/3/search/multi');
+            const query = searchParams.get('query');
+            pages.push([query, searchParams.get('page') || '1', searchParams.get('language')]);
+            if (query === 'Old') {
+                startOldRequest();
+                await oldResponse;
+                return Response.json({ total_pages: 5, results: [] });
+            }
+            return Response.json({ results: [{ id: 2, title: 'Current', media_type: 'movie' }] });
+        },
+        ({ url, onload }) => {
+            assert.match(url, /tt1234562\.json$/);
+            onload({
+                status: 200,
+                response: {
+                    streams: [
+                        {
+                            infoHash: 'a'.repeat(40),
+                            behaviorHints: { filename: 'Current.mkv' },
+                            title: '💾 1 GB',
+                        },
+                    ],
+                },
+            });
+        }
+    );
+    const { form, input, results } = setupImportForm(matcher, logs);
+    input.value = 'Old';
+    const oldSearch = form.onsubmit({ preventDefault() {} });
+    await oldRequestStarted;
+    input.value = 'Current';
+    input.oninput();
+    const newSearch = form.onsubmit({ preventDefault() {} });
+    finishOldRequest();
+    await Promise.all([oldSearch, newSearch]);
+    assert.deepEqual(pages, [
+        ['Old', '1', 'zh-CN'],
+        ['Current', '1', 'zh-CN'],
+    ]);
+    assert.deepEqual(
+        results.cards.map((card) => card.heading.textContent),
+        ['Current']
+    );
+    assert.match(logs.join('\n'), /TMDB 搜索 · zh-CN · 第 1 页 · \d+ ms/);
+    assert.match(logs.join('\n'), /TMDB 详情 · Current · \d+ ms/);
+    assert.match(logs.join('\n'), /Torrentio 查询 · Current · \d+ ms/);
+    assert.match(logs.join('\n'), /首个电影资源 · Current · \d+ ms/);
+});
+
 test('movie search advances manually before and after imports and logs service outcomes', async () => {
     for (const outcome of [
         'resolve-rejected',
@@ -1936,6 +1998,74 @@ test('search import resolves uncertain subtitle coverage before renaming and mov
     assert.deepEqual(writes, ['subtitle', 'rename:101', 'move:101', 'rename:102', 'move:102']);
     assert.deepEqual(files.get('42'), []);
     assert.equal(files.get('51')[1].fileName, 'Fixture.2006.1080p.zh-cn.srt');
+});
+
+test('duplicate imports recycle only a verified incoming video and its own subtitles', async () => {
+    const makeFile = (fileId, fileName, fileSize) => ({ fileId, fileName, fileSize });
+    const makeFolder = (fileId, fileName) => ({ fileId, fileName, resType: 2 });
+    for (const scenario of ['task-folder', 'shared-folder', 'ambiguous-target', 'old-task-id']) {
+        const video = makeFile('201', 'Example.2018.1080p.WEB-DL.mp4', 42);
+        const subtitle = makeFile('202', 'Example.2018.1080p.WEB-DL.zh-cn.srt', 51);
+        const attachment = makeFile('203', 'poster.jpg', 7);
+        const existing = makeFile('101', 'Example.2018.1080p.mp4', 50);
+        const existingSubtitle = makeFile('102', 'Example.2018.1080p.zh-cn.srt', 51);
+        const nested = scenario === 'task-folder';
+        const original = '9';
+        const files = new Map([
+            ['0', [makeFolder('1', '电影'), makeFolder(original, 'Downloads')]],
+            ['1', [makeFolder('2', 'Example.2018')]],
+            [
+                '2',
+                scenario === 'ambiguous-target'
+                    ? [existing, existingSubtitle, makeFolder('103', existing.fileName)]
+                    : [existing, existingSubtitle],
+            ],
+            [original, nested ? [makeFolder('10', 'Download')] : [video, subtitle, attachment]],
+            ['10', nested ? [video, subtitle, attachment] : []],
+        ]);
+        const removed = [];
+        const { finishMovieImport } = loadMatcher(
+            new Map(),
+            async (url, options) => {
+                const pathname = new URL(url).pathname;
+                const body = JSON.parse(options.body);
+                if (pathname.endsWith('/get_file_list'))
+                    return Response.json({ data: { list: files.get(body.parentId || '0') || [] } });
+                if (pathname.endsWith('/get_res_download_url'))
+                    return Response.json({ data: { signedURL: 'https://example.test/sidecar.srt' } });
+                assert.ok(pathname.endsWith('/delete_file'), pathname);
+                removed.push(...body.fileIds);
+                for (const [id, nodes] of files)
+                    files.set(
+                        id,
+                        nodes.filter(({ fileId }) => !body.fileIds.includes(fileId))
+                    );
+                return Response.json({});
+            },
+            ({ onload }) => {
+                const bytes = new TextEncoder().encode(
+                    '1\n00:02:01,000 --> 00:02:09,000\n画面上是中文字幕。\n'
+                );
+                onload({ status: 200, response: bytes.buffer });
+            }
+        );
+        const previousIds = new Set(nested ? [] : ['202', '203']);
+        if (scenario === 'old-task-id') previousIds.add(video.fileId);
+        const job = {
+            folder: { id: original },
+            work: { id: 1, type: 'movie', title: 'Example', year: '2018', detail: {} },
+            receipt: { file: { name: video.fileName, size: video.fileSize }, previousIds },
+            session: { token: 'test-token', getToken: async () => 'test-token' },
+        };
+        const task = { fileId: nested ? '10' : video.fileId, status: 2, isDir: nested };
+        const { stage, message } = await finishMovieImport(job, task, { language: 'zh-cn' }, {}, () => {});
+        const expected = nested ? ['202', '201'] : scenario === 'shared-folder' ? ['201'] : [];
+        assert.deepEqual(removed, expected, message);
+        assert.equal(stage, expected.length ? 'complete' : 'attention', message);
+        assert.ok(files.get('2').includes(existing) && files.get('2').includes(existingSubtitle));
+        assert.ok(files.get(nested ? '10' : original).includes(attachment));
+        if (!nested) assert.ok(files.get(original).includes(subtitle));
+    }
 });
 
 test('a partially completed search import moves only the verified episode and its sidecar', async () => {

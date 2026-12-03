@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      2.0.1
+// @version      2.0.2
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
     'use strict';
-    const VERSION = '2.0.1';
+    const VERSION = '2.0.2';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const nativeFetch = page.fetch.bind(page);
     const capture = { token: '' };
@@ -2412,15 +2412,15 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             if (!matches.length) break;
             const [match] = matches;
             if (index === parts.length - 1) {
-                if (matches.length > 1 || match.directory || String(match.id) !== String(item.node.id))
-                    return true;
+                if (matches.length > 1 || match.directory) return { file: null };
+                if (String(match.id) !== String(item.node.id)) return { file: match, parentId };
                 item.atDestination =
                     exactFolders &&
                     match.name === name &&
                     item.node.name === name &&
                     String(parentId) === String(item.node.parentId);
             } else {
-                if (matches.length > 1 || !match.directory) return true;
+                if (matches.length > 1 || !match.directory) return { file: null };
                 exactFolders && (exactFolders = match.name === name);
                 parentId = match.id;
             }
@@ -2887,11 +2887,10 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 cache.clear();
                 return size;
             },
-            async search(query, earlyStop = null, onPage = null) {
+            async search(query, earlyStop = null, { onPage, check = () => {} } = {}) {
                 const candidates = /* @__PURE__ */ new Map();
                 const searchLanguage = async (language) => {
                     const params = { query, include_adult: 'false', language };
-                    const first = await get('/search/multi', params);
                     const append = (results) => {
                         for (const item of results) {
                             if (!['movie', 'tv'].includes(item.media_type)) continue;
@@ -2910,17 +2909,32 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                             ];
                             candidates.set(id, { ...(previous || item), titleAliases });
                         }
-                        onPage?.(candidates.values());
                     };
-                    append(first.results || []);
+                    const loadPage = async (page2) => {
+                        check();
+                        const started = Date.now();
+                        const result = await get(
+                            '/search/multi',
+                            page2 === 1 ? params : { ...params, page: page2 }
+                        );
+                        check();
+                        append(result.results || []);
+                        onPage?.(candidates.values(), {
+                            language,
+                            page: page2,
+                            elapsed: Date.now() - started,
+                        });
+                        return result;
+                    };
+                    const first = await loadPage(1);
                     const maxPage = Math.min(first.total_pages || 1, 5);
                     for (let page2 = 2; page2 <= maxPage; page2++) {
                         if (earlyStop && (await earlyStop([...candidates.values()]))) break;
-                        const next = await get('/search/multi', { ...params, page: page2 });
-                        append(next.results || []);
+                        await loadPage(page2);
                     }
                 };
                 await searchLanguage('zh-CN');
+                check();
                 const exactTitle = () =>
                     [...candidates.values()].some((item) =>
                         item.titleAliases.some((title) => titleKey(title) === titleKey(query))
@@ -2929,6 +2943,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                     try {
                         await searchLanguage('en-US');
                     } catch (error) {
+                        check();
                         if (error.stop || !candidates.size) throw error;
                     }
                 }
@@ -4435,7 +4450,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         check();
         return result;
     }
-    async function searchImportWorks(client, input, onExactMovie) {
+    async function searchImportWorks(client, input, { onExactMovie, onPage, check } = {}) {
         const query = input.normalize('NFKC').trim();
         const suffix = query.match(
             /\s*(?:\(((?:19|20)\d{2})\)|\[((?:19|20)\d{2})\]|【((?:19|20)\d{2})】)$|(?:[\s._,·-]+|(?<=\p{Script=Han}))((?:19|20)\d{2})年?$/u
@@ -4461,7 +4476,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             return { match: { id: item.id, type, title, year }, names };
         };
         const matchesYear = (year) => !wantedYear || year === wantedYear;
-        const reportExactMovie = (items) => {
+        const reportPage = (items, timing) => {
+            onPage?.(timing);
             if (!onExactMovie) return;
             for (const item of items) {
                 if (item.media_type !== 'movie') continue;
@@ -4477,7 +4493,10 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         const sequels = [];
         const literal = [];
         let bestRank = 3;
-        for (const item of await client.search(searchTitle, null, onExactMovie ? reportExactMovie : null)) {
+        for (const item of await client.search(searchTitle, null, {
+            check,
+            onPage: onExactMovie || onPage ? reportPage : void 0,
+        })) {
             const result = readMatch(item);
             if (!result) continue;
             const { match, names } = result;
@@ -4945,6 +4964,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 return {
                     node: { ...matches[0], parentId: task.isDir ? item.id : folder.id },
                     siblings,
+                    newlyImported: !!job.receipt.previousIds && !job.receipt.previousIds.has(id),
                     sourceFolders: task.isDir ? [{ ...item, parentId: folder.id, depth: 3 }] : [],
                 };
         }
@@ -5079,7 +5099,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         const taskId = taskIdOf(created.data) || taskIdOf(created);
         if (!taskId)
             throw Object.assign(new Error('光鸭未返回任务号，请在「云添加」核对'), { uncertain: true });
-        return { taskId, file };
+        return { taskId, file, previousIds: new Set(existing.map((node) => node.id)) };
     }
     async function loadImportWork(client, match, season, check) {
         const { id, type } = match;
@@ -5225,15 +5245,39 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 cleanImportFolders();
             });
         let queryRevision = 0;
+        const elapsed = (started) => Date.now() - started + ' ms';
+        const loadWork = async (client, match, season, check) => {
+            const started = Date.now();
+            const work = await loadImportWork(client, match, season, check);
+            log(
+                'TMDB 详情 · ' +
+                    match.title +
+                    (season == null ? '' : ' · 第 ' + season + ' 季') +
+                    ' · ' +
+                    elapsed(started)
+            );
+            return work;
+        };
         const fetchReleases = subtitleRequestPool(0, 3, async (work, check) => {
             check();
+            const started = Date.now();
             const streams = await searchTorrentioMovie(work.imdbId, work.episode);
             check();
+            log(
+                'Torrentio 查询 · ' +
+                    work.title +
+                    (work.episode ? ' · S' + work.episode.season + 'E' + work.episode.episode : '') +
+                    ' · ' +
+                    elapsed(started) +
+                    ' · 返回 ' +
+                    streams.length +
+                    ' 项'
+            );
             return streams;
         });
         const createReleaseRow = (
             match,
-            loadWork,
+            loadWork2,
             isCurrent,
             episode,
             onChange = () => {},
@@ -5305,7 +5349,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 updateControls();
                 status.textContent = '查找资源中…';
                 try {
-                    work ?? (work = await loadWork(checkCurrent));
+                    work ?? (work = await loadWork2(checkCurrent));
                     checkCurrent();
                     let candidate;
                     if (cachedReleases && Date.now() < cachedReleases.expiresAt)
@@ -5647,8 +5691,10 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 busy = true;
                 updateControls();
                 status.textContent = '正在查找第 ' + season + ' 季…';
+                const started = Date.now();
+                let firstResource = false;
                 try {
-                    const work = await loadImportWork(client, match, season, () => {
+                    const work = await loadWork(client, match, season, () => {
                         if (!isCurrent()) throw new Error('搜索已更新');
                     });
                     if (!loaded) {
@@ -5671,8 +5717,21 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                     await forEachConcurrent(
                         seasonRows.filter((row) => !row.hasCandidate()),
                         3,
-                        (row) => row.searchRelease()
+                        async (row) => {
+                            if ((await row.searchRelease()) && !firstResource) {
+                                firstResource = true;
+                                log(
+                                    '首集资源 · ' +
+                                        match.title +
+                                        ' · 第 ' +
+                                        season +
+                                        ' 季 · ' +
+                                        elapsed(started)
+                                );
+                            }
+                        }
                     );
+                    if (!isCurrent()) return;
                     const progress2 = seasonRows.length
                         ? '找到资源 ' +
                           seasonRows.filter((row) => row.hasCandidate()).length +
@@ -5681,6 +5740,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                           ' 集'
                         : 'TMDB 未列出本季集数';
                     status.textContent = progress2;
+                    log('整季搜索结束 · ' + match.title + ' · ' + progress2 + ' · ' + elapsed(started));
                 } catch (error) {
                     if (isCurrent()) status.textContent = error.message;
                 } finally {
@@ -5734,7 +5794,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             };
             return card;
         };
-        const createCard = (match, client, revision) => {
+        const createCard = (match, client, revision, onResource) => {
             const card = template.content.firstElementChild.cloneNode(true);
             const entries = card.querySelector('.movie-episode-results');
             const status = card.querySelector('.movie-card-status');
@@ -5747,18 +5807,23 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             if (!tv) {
                 const release = createReleaseRow(
                     match,
-                    (check) => loadImportWork(client, match, null, check),
+                    (check) => loadWork(client, match, null, check),
                     isCurrent
                 );
                 entries.append(release.row);
-                return { card, searchRelease: release.searchRelease };
+                return {
+                    card,
+                    async searchRelease() {
+                        if (await release.searchRelease()) onResource();
+                    },
+                };
             }
             status.textContent = '正在读取季列表…';
             return {
                 card,
                 async searchRelease() {
                     try {
-                        const work = await loadImportWork(client, match, null, () => {
+                        const work = await loadWork(client, match, null, () => {
                             if (!isCurrent()) throw new Error('搜索已更新');
                         });
                         const seasons = uniqueBy(
@@ -5817,24 +5882,38 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             summary.textContent = '正在搜索「' + query + '」…';
             section.scrollIntoView?.({ block: 'nearest' });
             log('搜索作品 · ' + query);
+            const started = Date.now();
+            const check = () => {
+                if (revision !== queryRevision) throw new Error('搜索已更新');
+            };
+            let firstResource = false;
+            const onResource = () => {
+                if (firstResource || revision !== queryRevision) return;
+                firstResource = true;
+                log('首个电影资源 · ' + query + ' · ' + elapsed(started));
+            };
             try {
                 const client = tmdbClient(credential);
                 let firstMovie;
-                const matches = await searchImportWorks(client, query, (match) => {
-                    if (revision !== queryRevision) return;
-                    const { card, searchRelease } = createCard(match, client, revision);
-                    results.append(card);
-                    const pending = searchRelease();
-                    firstMovie = { id: match.id, card, searchRelease: () => pending };
+                const matches = await searchImportWorks(client, query, {
+                    check,
+                    onPage: ({ language, page: page2, elapsed: elapsed2 }) =>
+                        log('TMDB 搜索 · ' + language + ' · 第 ' + page2 + ' 页 · ' + elapsed2 + ' ms'),
+                    onExactMovie(match) {
+                        const { card, searchRelease } = createCard(match, client, revision, onResource);
+                        results.append(card);
+                        const pending = searchRelease();
+                        firstMovie = { id: match.id, card, searchRelease: () => pending };
+                    },
                 });
-                if (revision !== queryRevision) return;
+                check();
                 summary.textContent = matches.length
                     ? '「' + query + '」 · ' + matches.length + ' 个作品'
                     : 'TMDB 未找到与「' + query + '」匹配的作品';
                 const cards = matches.map((match) =>
                     match.type === 'movie' && match.id === firstMovie?.id
                         ? firstMovie
-                        : createCard(match, client, revision)
+                        : createCard(match, client, revision, onResource)
                 );
                 if (firstMovie) {
                     const index = cards.indexOf(firstMovie);
@@ -5843,7 +5922,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 } else {
                     results.append(...cards.map(({ card }) => card));
                 }
-                await forEachConcurrent(cards, 3, ({ searchRelease }) => searchRelease());
+                await forEachConcurrent(cards, 3, ({ searchRelease }) => searchRelease(), check);
+                log('影视搜索结束 · ' + query + ' · ' + elapsed(started));
             } catch (error) {
                 if (revision !== queryRevision) return;
                 log('搜索失败 · ' + error.message);
@@ -13342,7 +13422,42 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
         }
     }
     const movieOrganizationQueues = /* @__PURE__ */ new Map();
-    async function prepareMovieImport(job, task, config, log, drives, directories) {
+    async function recycleDuplicateMovieImport(entry, rootId, existingId, log) {
+        const { job, row, source, sourceFolders, newlyImported, importedSubtitles, videoItem } = entry;
+        if (!newlyImported) return false;
+        const { node } = row;
+        const siblings = await source.children({ id: node.parentId });
+        const recheck = await mediaDestinationConflict(
+            videoItem,
+            rootId,
+            (id) => source.children({ id }),
+            () => {}
+        );
+        if (!recheck?.file || recheck.file.id !== existingId) return false;
+        const confirmed = (item) => {
+            const current = siblings.find((sibling) => sibling.id === item.id);
+            if (
+                !current ||
+                current.directory ||
+                current.id === existingId ||
+                current.name !== item.name ||
+                (item.size != null && current.size !== item.size)
+            )
+                throw new Error('本次入库文件已变化，无法核对回收范围：' + item.name);
+            return { ...current, parentId: node.parentId };
+        };
+        const files = [...new Map([...importedSubtitles, node].map((item) => [item.id, item])).values()].map(
+            confirmed
+        );
+        for (const file of files) {
+            await recycleMedia(file, job.session, source);
+            log('同名入库回收', file.name + ' · 文件 ID ' + file.id);
+        }
+        job.queueCleanup?.(sourceFolders, recheck.parentId);
+        job.report('目标已有同名视频 · 本次入库的 ' + files.length + ' 个文件已移入回收站', 'complete');
+        return true;
+    }
+    async function prepareMovieImport(job, task, config, log, drives, directories, destinations) {
         const { work, report } = job;
         const session = job.session;
         const source = guangyaSource(session);
@@ -13356,6 +13471,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             node,
             siblings: landedSiblings,
             sourceFolders,
+            newlyImported,
         } = await readLandedMovieImport(job, task, source, directories);
         const { detail, title, year, type, seasonEpisodes } = work;
         const media = {
@@ -13396,8 +13512,35 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                 videoReleaseTitle: parseMediaName(node.originalName || node.name).query,
             },
         };
-        const coverage = await checkMovieImportSubtitles(row, drive, config, report, log, check);
-        return { job, row, media, source, drive, sourceFolders, coverage };
+        const entry = {
+            job,
+            row,
+            media,
+            source,
+            drive,
+            sourceFolders,
+            newlyImported,
+            importedSubtitles: newlyImported && task.isDir ? [...subtitles] : [],
+        };
+        if (newlyImported) {
+            if (!destinations.has(key)) destinations.set(key, cachedDriveChildren(source));
+            const children = destinations.get(key);
+            const { id: rootId } = await mediaClassificationRoot(
+                { children: ({ id }) => children(id) },
+                check
+            );
+            [entry.videoItem] = mediaOrganizationItems(media, []);
+            const conflict = await mediaDestinationConflict(entry.videoItem, rootId, children, check);
+            if (
+                conflict?.file &&
+                (await enqueueByKey(subtitleWriteQueues, String(node.parentId), () =>
+                    recycleDuplicateMovieImport(entry, rootId, conflict.file.id, log)
+                ))
+            )
+                return null;
+        }
+        entry.coverage = await checkMovieImportSubtitles(row, drive, config, report, log, check);
+        return entry;
     }
     function movieImportOrganizationItems({ row, media }) {
         return mediaOrganizationItems(
@@ -13430,16 +13573,25 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                 for (const entry of batch) {
                     try {
                         const names = /* @__PURE__ */ new Set();
+                        let recycled = false;
                         for (const item of entry.items) {
                             const key = item.destination.normalize('NFKC').toLowerCase();
-                            if (
-                                names.has(key) ||
-                                targets.has(key) ||
-                                (await mediaDestinationConflict(item, rootId, children, check))
-                            )
+                            if (names.has(key) || targets.has(key))
                                 throw new Error('目标同名冲突：' + item.destination);
+                            const conflict = await mediaDestinationConflict(item, rootId, children, check);
+                            if (conflict?.file && item.node.id === item.videoId && entry.newlyImported) {
+                                recycled = await recycleDuplicateMovieImport(
+                                    entry,
+                                    rootId,
+                                    conflict.file.id,
+                                    log
+                                );
+                                if (recycled) break;
+                            }
+                            if (conflict) throw new Error('目标同名冲突：' + item.destination);
                             names.add(key);
                         }
+                        if (recycled) continue;
                         for (const name of names) targets.add(name);
                         accepted.push(entry);
                     } catch (error) {
@@ -13538,8 +13690,27 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                         coverage,
                     } = entry;
                     const error = errors.get(node.id);
-                    if (error) reportError(job2, error);
-                    else {
+                    if (error) {
+                        if (entry.newlyImported && /同名/.test(error.message)) {
+                            try {
+                                const conflict = await mediaDestinationConflict(
+                                    entry.videoItem,
+                                    rootId,
+                                    (id) => source.children({ id }),
+                                    check
+                                );
+                                if (
+                                    conflict?.file &&
+                                    (await recycleDuplicateMovieImport(entry, rootId, conflict.file.id, log))
+                                )
+                                    continue;
+                            } catch (recycleError) {
+                                reportError(job2, recycleError);
+                                continue;
+                            }
+                        }
+                        reportError(job2, error);
+                    } else {
                         job2.queueCleanup?.(
                             sourceFolders.filter((folder) => folder.id !== node.parentId),
                             node.parentId
@@ -13672,6 +13843,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                                         check,
                                         readDirectory
                                     );
+                                    item.importedSubtitles.push(row.verifiedSubtitle);
                                     item.coverage = '字幕已补齐并核验';
                                 } catch (error) {
                                     const label = error.pendingUpload ? '字幕上传待对账' : '字幕补齐失败';
@@ -13690,10 +13862,11 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             const config = settings();
             const pausedDownloads = /* @__PURE__ */ new Set();
             const directories = /* @__PURE__ */ new Map();
+            const destinations = /* @__PURE__ */ new Map();
             const checked = await Promise.all(
                 entries.map(async ({ job, task }) => {
                     try {
-                        return await inspect(job, task, config, log, drives, directories);
+                        return await inspect(job, task, config, log, drives, directories, destinations);
                     } catch (error) {
                         reportError(job, error);
                     }

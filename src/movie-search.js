@@ -1,5 +1,5 @@
 /** Returns the closest title matches and numbered sequels for a base film title. */
-async function searchImportWorks(client, input, onExactMovie) {
+async function searchImportWorks(client, input, { onExactMovie, onPage, check } = {}) {
     const query = input.normalize('NFKC').trim();
     const suffix = query.match(
         /\s*(?:\(((?:19|20)\d{2})\)|\[((?:19|20)\d{2})\]|【((?:19|20)\d{2})】)$|(?:[\s._,·-]+|(?<=\p{Script=Han}))((?:19|20)\d{2})年?$/u
@@ -23,7 +23,8 @@ async function searchImportWorks(client, input, onExactMovie) {
         return { match: { id: item.id, type, title, year }, names };
     };
     const matchesYear = (year) => !wantedYear || year === wantedYear;
-    const reportExactMovie = (items) => {
+    const reportPage = (items, timing) => {
+        onPage?.(timing);
         if (!onExactMovie) return;
         for (const item of items) {
             if (item.media_type !== 'movie') continue;
@@ -39,7 +40,10 @@ async function searchImportWorks(client, input, onExactMovie) {
     const sequels = [];
     const literal = [];
     let bestRank = 3;
-    for (const item of await client.search(searchTitle, null, onExactMovie ? reportExactMovie : null)) {
+    for (const item of await client.search(searchTitle, null, {
+        check,
+        onPage: onExactMovie || onPage ? reportPage : undefined,
+    })) {
         const result = readMatch(item);
         if (!result) continue;
         const { match, names } = result;
@@ -509,6 +513,7 @@ async function readLandedMovieImport(job, task, source, directories = new Map())
             return {
                 node: { ...matches[0], parentId: task.isDir ? item.id : folder.id },
                 siblings,
+                newlyImported: !!job.receipt.previousIds && !job.receipt.previousIds.has(id),
                 sourceFolders: task.isDir ? [{ ...item, parentId: folder.id, depth: 3 }] : [],
             };
     }
@@ -648,7 +653,7 @@ async function importMovieRelease(release, folder, session, request = requestJso
         });
     const taskId = taskIdOf(created.data) || taskIdOf(created);
     if (!taskId) throw Object.assign(new Error('光鸭未返回任务号，请在「云添加」核对'), { uncertain: true });
-    return { taskId, file };
+    return { taskId, file, previousIds: new Set(existing.map((node) => node.id)) };
 }
 
 /** Resolves the work and loads authoritative episode numbers for the selected season. */
@@ -800,12 +805,36 @@ function initMovieSearch(ui, log, processImport) {
             cleanImportFolders();
         });
     let queryRevision = 0;
+    const elapsed = (started) => Date.now() - started + ' ms';
+    const loadWork = async (client, match, season, check) => {
+        const started = Date.now();
+        const work = await loadImportWork(client, match, season, check);
+        log(
+            'TMDB 详情 · ' +
+                match.title +
+                (season == null ? '' : ' · 第 ' + season + ' 季') +
+                ' · ' +
+                elapsed(started)
+        );
+        return work;
+    };
 
     /** Reads resources with a shared concurrency limit across movie and episode rows. */
     const fetchReleases = subtitleRequestPool(0, 3, async (work, check) => {
         check();
+        const started = Date.now();
         const streams = await searchTorrentioMovie(work.imdbId, work.episode);
         check();
+        log(
+            'Torrentio 查询 · ' +
+                work.title +
+                (work.episode ? ' · S' + work.episode.season + 'E' + work.episode.episode : '') +
+                ' · ' +
+                elapsed(started) +
+                ' · 返回 ' +
+                streams.length +
+                ' 项'
+        );
         return streams;
     });
 
@@ -1224,8 +1253,10 @@ function initMovieSearch(ui, log, processImport) {
             busy = true;
             updateControls();
             status.textContent = '正在查找第 ' + season + ' 季…';
+            const started = Date.now();
+            let firstResource = false;
             try {
-                const work = await loadImportWork(client, match, season, () => {
+                const work = await loadWork(client, match, season, () => {
                     if (!isCurrent()) throw new Error('搜索已更新');
                 });
                 if (!loaded) {
@@ -1248,8 +1279,16 @@ function initMovieSearch(ui, log, processImport) {
                 await forEachConcurrent(
                     seasonRows.filter((row) => !row.hasCandidate()),
                     3,
-                    (row) => row.searchRelease()
+                    async (row) => {
+                        if ((await row.searchRelease()) && !firstResource) {
+                            firstResource = true;
+                            log(
+                                '首集资源 · ' + match.title + ' · 第 ' + season + ' 季 · ' + elapsed(started)
+                            );
+                        }
+                    }
                 );
+                if (!isCurrent()) return;
                 const progress = seasonRows.length
                     ? '找到资源 ' +
                       seasonRows.filter((row) => row.hasCandidate()).length +
@@ -1258,6 +1297,7 @@ function initMovieSearch(ui, log, processImport) {
                       ' 集'
                     : 'TMDB 未列出本季集数';
                 status.textContent = progress;
+                log('整季搜索结束 · ' + match.title + ' · ' + progress + ' · ' + elapsed(started));
             } catch (error) {
                 if (isCurrent()) status.textContent = error.message;
             } finally {
@@ -1313,7 +1353,7 @@ function initMovieSearch(ui, log, processImport) {
     };
 
     /** Replaces a series placeholder with independent season cards in the results grid. */
-    const createCard = (match, client, revision) => {
+    const createCard = (match, client, revision, onResource) => {
         const card = template.content.firstElementChild.cloneNode(true);
         const entries = card.querySelector('.movie-episode-results');
         const status = card.querySelector('.movie-card-status');
@@ -1326,18 +1366,23 @@ function initMovieSearch(ui, log, processImport) {
         if (!tv) {
             const release = createReleaseRow(
                 match,
-                (check) => loadImportWork(client, match, null, check),
+                (check) => loadWork(client, match, null, check),
                 isCurrent
             );
             entries.append(release.row);
-            return { card, searchRelease: release.searchRelease };
+            return {
+                card,
+                async searchRelease() {
+                    if (await release.searchRelease()) onResource();
+                },
+            };
         }
         status.textContent = '正在读取季列表…';
         return {
             card,
             async searchRelease() {
                 try {
-                    const work = await loadImportWork(client, match, null, () => {
+                    const work = await loadWork(client, match, null, () => {
                         if (!isCurrent()) throw new Error('搜索已更新');
                     });
                     const seasons = uniqueBy(
@@ -1397,24 +1442,38 @@ function initMovieSearch(ui, log, processImport) {
         summary.textContent = '正在搜索「' + query + '」…';
         section.scrollIntoView?.({ block: 'nearest' });
         log('搜索作品 · ' + query);
+        const started = Date.now();
+        const check = () => {
+            if (revision !== queryRevision) throw new Error('搜索已更新');
+        };
+        let firstResource = false;
+        const onResource = () => {
+            if (firstResource || revision !== queryRevision) return;
+            firstResource = true;
+            log('首个电影资源 · ' + query + ' · ' + elapsed(started));
+        };
         try {
             const client = tmdbClient(credential);
             let firstMovie;
-            const matches = await searchImportWorks(client, query, (match) => {
-                if (revision !== queryRevision) return;
-                const { card, searchRelease } = createCard(match, client, revision);
-                results.append(card);
-                const pending = searchRelease();
-                firstMovie = { id: match.id, card, searchRelease: () => pending };
+            const matches = await searchImportWorks(client, query, {
+                check,
+                onPage: ({ language, page, elapsed }) =>
+                    log('TMDB 搜索 · ' + language + ' · 第 ' + page + ' 页 · ' + elapsed + ' ms'),
+                onExactMovie(match) {
+                    const { card, searchRelease } = createCard(match, client, revision, onResource);
+                    results.append(card);
+                    const pending = searchRelease();
+                    firstMovie = { id: match.id, card, searchRelease: () => pending };
+                },
             });
-            if (revision !== queryRevision) return;
+            check();
             summary.textContent = matches.length
                 ? '「' + query + '」 · ' + matches.length + ' 个作品'
                 : 'TMDB 未找到与「' + query + '」匹配的作品';
             const cards = matches.map((match) =>
                 match.type === 'movie' && match.id === firstMovie?.id
                     ? firstMovie
-                    : createCard(match, client, revision)
+                    : createCard(match, client, revision, onResource)
             );
             if (firstMovie) {
                 const index = cards.indexOf(firstMovie);
@@ -1423,7 +1482,8 @@ function initMovieSearch(ui, log, processImport) {
             } else {
                 results.append(...cards.map(({ card }) => card));
             }
-            await forEachConcurrent(cards, 3, ({ searchRelease }) => searchRelease());
+            await forEachConcurrent(cards, 3, ({ searchRelease }) => searchRelease(), check);
+            log('影视搜索结束 · ' + query + ' · ' + elapsed(started));
         } catch (error) {
             if (revision !== queryRevision) return;
             log('搜索失败 · ' + error.message);

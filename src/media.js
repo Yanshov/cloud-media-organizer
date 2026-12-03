@@ -648,15 +648,15 @@ async function mediaDestinationConflict(item, rootId, children, check) {
         if (!matches.length) break;
         const [match] = matches;
         if (index === parts.length - 1) {
-            if (matches.length > 1 || match.directory || String(match.id) !== String(item.node.id))
-                return true;
+            if (matches.length > 1 || match.directory) return { file: null };
+            if (String(match.id) !== String(item.node.id)) return { file: match, parentId };
             item.atDestination =
                 exactFolders &&
                 match.name === name &&
                 item.node.name === name &&
                 String(parentId) === String(item.node.parentId);
         } else {
-            if (matches.length > 1 || !match.directory) return true;
+            if (matches.length > 1 || !match.directory) return { file: null };
             exactFolders &&= match.name === name;
             parentId = match.id;
         }
@@ -1120,11 +1120,10 @@ function tmdbClient(credential) {
             cache.clear();
             return size;
         },
-        async search(query, earlyStop = null, onPage = null) {
+        async search(query, earlyStop = null, { onPage, check = () => {} } = {}) {
             const candidates = new Map();
             const searchLanguage = async (language) => {
                 const params = { query, include_adult: 'false', language };
-                const first = await get('/search/multi', params);
                 const append = (results) => {
                     for (const item of results) {
                         if (!['movie', 'tv'].includes(item.media_type)) continue;
@@ -1143,17 +1142,25 @@ function tmdbClient(credential) {
                         ];
                         candidates.set(id, { ...(previous || item), titleAliases });
                     }
-                    onPage?.(candidates.values());
                 };
-                append(first.results || []);
+                const loadPage = async (page) => {
+                    check();
+                    const started = Date.now();
+                    const result = await get('/search/multi', page === 1 ? params : { ...params, page });
+                    check();
+                    append(result.results || []);
+                    onPage?.(candidates.values(), { language, page, elapsed: Date.now() - started });
+                    return result;
+                };
+                const first = await loadPage(1);
                 const maxPage = Math.min(first.total_pages || 1, 5);
                 for (let page = 2; page <= maxPage; page++) {
                     if (earlyStop && (await earlyStop([...candidates.values()]))) break;
-                    const next = await get('/search/multi', { ...params, page });
-                    append(next.results || []);
+                    await loadPage(page);
                 }
             };
             await searchLanguage('zh-CN');
+            check();
             const exactTitle = () =>
                 [...candidates.values()].some((item) =>
                     item.titleAliases.some((title) => titleKey(title) === titleKey(query))
@@ -1163,6 +1170,7 @@ function tmdbClient(credential) {
                 try {
                     await searchLanguage('en-US');
                 } catch (error) {
+                    check();
                     if (error.stop || !candidates.size) throw error;
                 }
             }

@@ -696,8 +696,45 @@ async function recoverPanelSubtitles(drive, row, report, check) {
 
 const movieOrganizationQueues = new Map();
 
+/** Rechecks both directories and recycles only files accounted for by this import. */
+async function recycleDuplicateMovieImport(entry, rootId, existingId, log) {
+    const { job, row, source, sourceFolders, newlyImported, importedSubtitles, videoItem } = entry;
+    if (!newlyImported) return false;
+    const { node } = row;
+    const siblings = await source.children({ id: node.parentId });
+    const recheck = await mediaDestinationConflict(
+        videoItem,
+        rootId,
+        (id) => source.children({ id }),
+        () => {}
+    );
+    if (!recheck?.file || recheck.file.id !== existingId) return false;
+    const confirmed = (item) => {
+        const current = siblings.find((sibling) => sibling.id === item.id);
+        if (
+            !current ||
+            current.directory ||
+            current.id === existingId ||
+            current.name !== item.name ||
+            (item.size != null && current.size !== item.size)
+        )
+            throw new Error('本次入库文件已变化，无法核对回收范围：' + item.name);
+        return { ...current, parentId: node.parentId };
+    };
+    const files = [...new Map([...importedSubtitles, node].map((item) => [item.id, item])).values()].map(
+        confirmed
+    );
+    for (const file of files) {
+        await recycleMedia(file, job.session, source);
+        log('同名入库回收', file.name + ' · 文件 ID ' + file.id);
+    }
+    job.queueCleanup?.(sourceFolders, recheck.parentId);
+    job.report('目标已有同名视频 · 本次入库的 ' + files.length + ' 个文件已移入回收站', 'complete');
+    return true;
+}
+
 /** Loads a completed cloud task and checks its subtitle coverage. */
-async function prepareMovieImport(job, task, config, log, drives, directories) {
+async function prepareMovieImport(job, task, config, log, drives, directories, destinations) {
     const { work, report } = job;
     const session = job.session;
     const source = guangyaSource(session);
@@ -711,6 +748,7 @@ async function prepareMovieImport(job, task, config, log, drives, directories) {
         node,
         siblings: landedSiblings,
         sourceFolders,
+        newlyImported,
     } = await readLandedMovieImport(job, task, source, directories);
     const { detail, title, year, type, seasonEpisodes } = work;
     const media = {
@@ -750,8 +788,32 @@ async function prepareMovieImport(job, task, config, log, drives, directories) {
             videoReleaseTitle: parseMediaName(node.originalName || node.name).query,
         },
     };
-    const coverage = await checkMovieImportSubtitles(row, drive, config, report, log, check);
-    return { job, row, media, source, drive, sourceFolders, coverage };
+    const entry = {
+        job,
+        row,
+        media,
+        source,
+        drive,
+        sourceFolders,
+        newlyImported,
+        importedSubtitles: newlyImported && task.isDir ? [...subtitles] : [],
+    };
+    if (newlyImported) {
+        if (!destinations.has(key)) destinations.set(key, cachedDriveChildren(source));
+        const children = destinations.get(key);
+        const { id: rootId } = await mediaClassificationRoot({ children: ({ id }) => children(id) }, check);
+        [entry.videoItem] = mediaOrganizationItems(media, []);
+        const conflict = await mediaDestinationConflict(entry.videoItem, rootId, children, check);
+        if (
+            conflict?.file &&
+            (await enqueueByKey(subtitleWriteQueues, String(node.parentId), () =>
+                recycleDuplicateMovieImport(entry, rootId, conflict.file.id, log)
+            ))
+        )
+            return null;
+    }
+    entry.coverage = await checkMovieImportSubtitles(row, drive, config, report, log, check);
+    return entry;
 }
 
 /** Plans the video and its linked subtitles for one verified import. */
@@ -788,16 +850,25 @@ async function finishPreparedMovieImports(batch, log, reportError) {
             for (const entry of batch) {
                 try {
                     const names = new Set();
+                    let recycled = false;
                     for (const item of entry.items) {
                         const key = item.destination.normalize('NFKC').toLowerCase();
-                        if (
-                            names.has(key) ||
-                            targets.has(key) ||
-                            (await mediaDestinationConflict(item, rootId, children, check))
-                        )
+                        if (names.has(key) || targets.has(key))
                             throw new Error('目标同名冲突：' + item.destination);
+                        const conflict = await mediaDestinationConflict(item, rootId, children, check);
+                        if (conflict?.file && item.node.id === item.videoId && entry.newlyImported) {
+                            recycled = await recycleDuplicateMovieImport(
+                                entry,
+                                rootId,
+                                conflict.file.id,
+                                log
+                            );
+                            if (recycled) break;
+                        }
+                        if (conflict) throw new Error('目标同名冲突：' + item.destination);
                         names.add(key);
                     }
+                    if (recycled) continue;
                     for (const name of names) targets.add(name);
                     accepted.push(entry);
                 } catch (error) {
@@ -895,8 +966,27 @@ async function finishPreparedMovieImports(batch, log, reportError) {
                     coverage,
                 } = entry;
                 const error = errors.get(node.id);
-                if (error) reportError(job, error);
-                else {
+                if (error) {
+                    if (entry.newlyImported && /同名/.test(error.message)) {
+                        try {
+                            const conflict = await mediaDestinationConflict(
+                                entry.videoItem,
+                                rootId,
+                                (id) => source.children({ id }),
+                                check
+                            );
+                            if (
+                                conflict?.file &&
+                                (await recycleDuplicateMovieImport(entry, rootId, conflict.file.id, log))
+                            )
+                                continue;
+                        } catch (recycleError) {
+                            reportError(job, recycleError);
+                            continue;
+                        }
+                    }
+                    reportError(job, error);
+                } else {
                     job.queueCleanup?.(
                         sourceFolders.filter((folder) => folder.id !== node.parentId),
                         node.parentId
@@ -1029,6 +1119,7 @@ function createMovieImportProcessor(settings, service, log) {
                                     check,
                                     readDirectory
                                 );
+                                item.importedSubtitles.push(row.verifiedSubtitle);
                                 item.coverage = '字幕已补齐并核验';
                             } catch (error) {
                                 const label = error.pendingUpload ? '字幕上传待对账' : '字幕补齐失败';
@@ -1047,10 +1138,11 @@ function createMovieImportProcessor(settings, service, log) {
         const config = settings();
         const pausedDownloads = new Set();
         const directories = new Map();
+        const destinations = new Map();
         const checked = await Promise.all(
             entries.map(async ({ job, task }) => {
                 try {
-                    return await inspect(job, task, config, log, drives, directories);
+                    return await inspect(job, task, config, log, drives, directories, destinations);
                 } catch (error) {
                     reportError(job, error);
                 }
