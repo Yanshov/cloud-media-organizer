@@ -343,11 +343,13 @@ function createMovieImportQueue(processImport, log, schedule = setTimeout, onIdl
                             batch.map((job) => job.receipt.taskId)
                         );
                     } catch (error) {
-                        for (const job of batch) job.report('等待核对云添加 · ' + error.message);
+                        for (const job of batch)
+                            if (pending.get(job.key) === job) job.report('等待核对云添加 · ' + error.message);
                         continue;
                     }
                     const byId = new Map(tasks.filter(Boolean).map((task) => [taskIdOf(task), task]));
                     for (const job of batch) {
+                        if (pending.get(job.key) !== job) continue;
                         const task = byId.get(job.receipt.taskId);
                         if (!task) {
                             job.report('光鸭尚未返回任务状态，继续等待');
@@ -427,10 +429,17 @@ function createMovieImportQueue(processImport, log, schedule = setTimeout, onIdl
     return (job) => {
         const key = JSON.stringify([job.account, job.receipt.taskId]);
         if (pending.has(key) || ready.has(key)) return;
+        const previous =
+            job.episodeKey && [...pending.values()].find((item) => item.episodeKey === job.episodeKey);
+        if (previous) {
+            pending.delete(previous.key);
+            previous.report('已换用新候选 · 可在光鸭「云添加」取消此旧任务', 'attention');
+        }
         let previousMessage;
         pending.set(key, {
             ...job,
             key,
+            batch: previous?.batch ?? job.batch,
             report(message, stage = 'waiting') {
                 if (message === previousMessage) return;
                 previousMessage = message;
@@ -443,6 +452,7 @@ function createMovieImportQueue(processImport, log, schedule = setTimeout, onIdl
             running = true;
             schedule(poll, 1000);
         }
+        return !!previous;
     };
 }
 
@@ -975,9 +985,18 @@ function initMovieSearch(ui, log, processImport) {
                     log('未能保存作品识别记录 · ' + error.message);
                 }
                 if (enqueueImport) importsIdle = false;
-                enqueueImport?.({
+                const replaced = enqueueImport?.({
                     account,
                     batch: context.batch,
+                    episodeKey:
+                        candidate.episode &&
+                        JSON.stringify([
+                            account,
+                            folder.id,
+                            work.id,
+                            candidate.episode.season,
+                            candidate.episode.episode,
+                        ]),
                     folder,
                     work,
                     receipt,
@@ -1009,6 +1028,7 @@ function initMovieSearch(ui, log, processImport) {
                         updateControls();
                     },
                 });
+                if (replaced) uncertainFolders.add(targetFolderKey);
                 return 'submitted';
             } catch (error) {
                 importStage = 'attention';

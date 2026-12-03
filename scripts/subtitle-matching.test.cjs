@@ -1411,6 +1411,63 @@ test('search import queue waits for cloud completion and dispatches only success
     assert.equal(timers.length, 0);
 });
 
+test('a submitted replacement takes over a waiting episode in its original season batch', async () => {
+    const timers = [];
+    const requests = [];
+    let reply;
+    const { createMovieImportQueue } = loadMatcher(new Map(), async (_url, { body }) => {
+        requests.push(JSON.parse(body).taskIds);
+        return new Promise((resolve) => {
+            reply = (list) => resolve(Response.json({ data: { list } }));
+        });
+    });
+    const processed = [];
+    const queue = createMovieImportQueue(
+        async (entries) => processed.push(Array.from(entries, ({ job }) => job.receipt.taskId)),
+        () => {},
+        (poll) => timers.push(poll)
+    );
+    const oldStatus = [];
+    const season = {};
+    const submit = (taskId, episodeKey, batch, report = () => {}) =>
+        queue({
+            account: 'account',
+            episodeKey,
+            batch,
+            receipt: { taskId },
+            session: { getToken: async () => 'test-token' },
+            report,
+        });
+    submit('first', 'episode-1', season);
+    submit('old', 'episode-2', season, (message) => oldStatus.push(message));
+    const completed = (taskId, fileId) => ({ taskId, status: 2, fileId });
+    const poll = async () => {
+        reply = undefined;
+        const waiting = timers.shift()();
+        await new Promise((resolve) => setImmediate(resolve));
+        assert.equal(typeof reply, 'function');
+        return { waiting, reply };
+    };
+    const firstPoll = await poll();
+    firstPoll.reply([completed('first', '101'), { taskId: 'old', status: 1 }]);
+    await firstPoll.waiting;
+    assert.deepEqual(processed, []);
+
+    const stalePoll = await poll();
+    assert.equal(submit('new', 'episode-2'), true);
+    stalePoll.reply([completed('old', '102')]);
+    await stalePoll.waiting;
+    assert.deepEqual(processed, []);
+    assert.match(oldStatus.at(-1), /已换用新候选/);
+
+    const replacementPoll = await poll();
+    replacementPoll.reply([completed('new', '103')]);
+    await replacementPoll.waiting;
+    assert.deepEqual(requests, [['first', 'old'], ['old'], ['new']]);
+    assert.deepEqual(processed, [['first', 'new']]);
+    assert.equal(timers.length, 0);
+});
+
 test('completed episodes share one lookup and a failed subtitle check holds back the batch', async () => {
     const started = [];
     const prepared = [];
