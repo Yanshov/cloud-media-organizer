@@ -1154,13 +1154,13 @@ function initSubtitles(flow) {
     const ui = makePanel(
         mediaOrganizerMarkup() +
             `
-            <div class="panel-actions"><button id="readSubtitles">查找并补齐字幕</button><button id="reviewSubtitleDeletes" disabled>删除字幕</button><button id="importSubtitles" type="button">导入字幕</button><button id="stopSubtitles" hidden>停止</button></div>
+            <div class="panel-actions"><button id="readSubtitles">查找并补齐字幕</button><button id="stopSubtitles" hidden>停止</button><button id="reviewSubtitleDeletes" disabled>删除字幕<span id="subtitleDeleteCount"></span></button></div>
             <input id="subtitleImportFiles" type="file" accept=".srt,.ass,.ssa,.vtt,.zip,.rar" multiple hidden>
+            <button id="subtitleImportDrop" type="button"><strong>拖放字幕文件，或点击选择</strong><span>SRT、ASS、SSA、VTT、ZIP、RAR</span></button>
             <p id="subtitleTask">等待操作</p>
             <p id="subtitleScope"></p>
             <p id="subtitleProgress" role="status">先在网页勾选视频或文件夹。</p>
             <progress id="subtitleMeter" max="1" value="0" hidden style="width:100%;accent-color:#666"></progress>
-            <div id="subtitleFilters"><label><input id="selectAllSubtitleDeletes" type="checkbox" disabled>全选</label><select id="subtitleView" aria-label="筛选字幕检查结果"><option id="subtitleViewAll" value="all">全部</option><option id="subtitleViewIncomplete" value="incomplete">未补齐</option><option id="subtitleViewReady" value="ready">待补齐</option><option id="subtitleViewComplete" value="complete">有字幕</option></select><span id="subtitleDeleteSelectionCount" role="status" hidden></span></div>
             <div id="subtitleResults" role="region" aria-labelledby="subtitleResultsTitle" tabindex="0">
                 <div id="subtitleSummary" hidden class="sync-preview"></div>
                 <p id="subtitleEmpty">先勾选目录或视频，再点击“识别并检查”。</p>
@@ -1208,7 +1208,6 @@ function initSubtitles(flow) {
         importDraft = null,
         importPicker = null;
     flow.ui = ui;
-    ui.get('subtitleView').value = 'all';
     const service = createSubtitleService({
         check: () => {
             if (busy) check();
@@ -1403,13 +1402,6 @@ function initSubtitles(flow) {
             blocker,
         };
     };
-    let currentStates = null;
-    const inView = (row, view) => {
-        if (view === 'all') return true;
-        if (view === 'incomplete') return !covered(row);
-        if (view === 'ready') return !!currentStates?.get(String(row.node.id))?.canFill;
-        return covered(row);
-    };
     const canDelete = (row, sub) =>
         !row.organized &&
         !row.organizePending &&
@@ -1418,13 +1410,6 @@ function initSubtitles(flow) {
         !row.embedded?.chinese &&
         !pendingDeletes.has(String(sub.id));
     const selectedForDelete = (row, sub) => canDelete(row, sub) && deleteSelection.has(String(sub.id));
-    const viewSubtitleIds = (view) =>
-        inventory
-            .filter((row) => inView(row, view))
-            .flatMap((row) =>
-                row.subtitles.filter((sub) => canDelete(row, sub)).map((sub) => String(sub.id))
-            );
-    const selectAll = ui.get('selectAllSubtitleDeletes');
     const results = ui.get('subtitleResults'),
         host = ui.get('subtitleRows');
     /** Renders the import controls above the subtitle list and pairs row actions with their entries. */
@@ -1506,7 +1491,7 @@ function initSubtitles(flow) {
             importDraft = null;
             status('已取消' + action);
             render();
-            ui.get(draft.online ? 'readSubtitles' : 'importSubtitles').focus?.();
+            ui.get(draft.online ? 'readSubtitles' : 'subtitleImportDrop').focus?.();
         });
         header.append(actions);
         if (plan) {
@@ -1675,27 +1660,12 @@ function initSubtitles(flow) {
     };
     const render = () => {
         const states = flow.videoStates();
-        currentStates = states;
         const scope = ui.get('subtitleScope');
         scope.textContent = scan?.scope || '';
         scope.title = scope.textContent;
-        const missing = inventory.filter((row) => !covered(row));
         const available = new Set(inventory.filter((row) => states.get(String(row.node.id))?.canFill));
         const pendingFill = (row) => available.has(row);
         const ready = available.size;
-        const view = ui.get('subtitleView').value;
-        const visibleIds = viewSubtitleIds(view),
-            selectedCount = visibleIds.filter((id) => deleteSelection.has(id)).length;
-        selectAll.disabled = busy || !!importDraft || !visibleIds.length;
-        selectAll.checked = visibleIds.length > 0 && selectedCount === visibleIds.length;
-        selectAll.indeterminate = selectedCount > 0 && selectedCount < visibleIds.length;
-        for (const [id, label, count] of [
-            ['Incomplete', '未补齐', missing.length],
-            ['Ready', '待补齐', ready],
-            ['Complete', '有字幕', inventory.length - missing.length],
-            ['All', '全部', inventory.length],
-        ])
-            ui.get('subtitleView' + id).textContent = `${label}（${count}）`;
         const summary = ui.get('subtitleSummary');
         const checked = inventory.filter((row) => !awaitingCheck(row));
         const remaining = inventory.length - checked.length;
@@ -1743,14 +1713,9 @@ function initSubtitles(flow) {
                 row.subtitles.filter((sub) => selectedForDelete(row, sub)).map((sub) => String(sub.id))
             )
         ).size;
-        const selectionCount = ui.get('subtitleDeleteSelectionCount');
-        selectionCount.hidden = !totalSelected;
-        selectionCount.textContent =
-            '已选 ' +
-            totalSelected +
-            ' 项' +
-            (selectedCount === totalSelected ? '' : ' · 当前筛选 ' + selectedCount + ' 项');
-        ui.get('reviewSubtitleDeletes').disabled = busy || !!importDraft || !totalSelected;
+        const deleteButton = ui.get('reviewSubtitleDeletes');
+        ui.get('subtitleDeleteCount').textContent = totalSelected ? ` (${totalSelected})` : '';
+        deleteButton.disabled = busy || !!importDraft || !totalSelected;
         ui.get('confirmSubtitleDeletes').disabled = busy || !!importDraft || !deletePlan?.length;
         ui.get('cancelSubtitleDeletes').disabled = busy;
         const scrollTop = results.scrollTop;
@@ -1870,11 +1835,9 @@ function initSubtitles(flow) {
         const groups = new Map(
             groupBatch(inventory, (row) => row.groupKey).map((rows) => [rows[0].groupKey, rows])
         );
-        let visible = 0;
         if (seasonView && !groups.has(seasonView.key)) seasonView = null;
         if (importDraft) {
             showImport(trackFocus, addButton);
-            visible++;
         } else if (seasonView) {
             const { key } = seasonView;
             const rows = groups.get(key);
@@ -1894,9 +1857,7 @@ function initSubtitles(flow) {
                     .find((control) => control.dataset.subtitleFocus === origin.focus)
                     ?.focus({ preventScroll: true });
             });
-            const exceptions = rows.filter(
-                (row) => inView(row, view) && row.subtitles.some((sub) => canDelete(row, sub))
-            );
+            const exceptions = rows.filter((row) => row.subtitles.some((sub) => canDelete(row, sub)));
             for (const row of exceptions) box.append(renderRow(row, 'delete'));
             if (!exceptions.length) {
                 const empty = document.createElement('p');
@@ -1906,12 +1867,8 @@ function initSubtitles(flow) {
             host.append(box);
             appendActionSummary(footer, ['选择本季外置字幕']);
             box.append(footer);
-            visible++;
         } else
             for (const [key, rows] of groups) {
-                const shown = rows.filter((row) => inView(row, view));
-                if (!shown.length) continue;
-                visible += shown.length;
                 const first = rows[0];
                 const issue = rows.some((row) => issueRows.has(row));
                 const season = first.parsed.tv;
@@ -1939,7 +1896,7 @@ function initSubtitles(flow) {
                 const edit = rows
                     .filter(
                         (row) =>
-                            currentStates.get(String(row.node.id))?.identity !== 'confirmed' &&
+                            states.get(String(row.node.id))?.identity !== 'confirmed' &&
                             !row.organized &&
                             !row.organizePending &&
                             row.media?.include
@@ -1971,13 +1928,12 @@ function initSubtitles(flow) {
                     addButton(footer, '手动识别', JSON.stringify(['work', key]), () =>
                         flow.openWork(pendingRows.map((row) => row.media))
                     );
-                    const peers = pendingRows.filter((row) => inView(row, view));
-                    if (peers.length > 1)
+                    if (pendingRows.length > 1)
                         addButton(
                             footer,
                             '手动识别这一组',
                             JSON.stringify(['work-group', first.groupKey]),
-                            () => flow.openWork(peers.map((row) => row.media))
+                            () => flow.openWork(pendingRows.map((row) => row.media))
                         );
                 } else if (edit.length && !flow.recognizing)
                     addButton(
@@ -2001,7 +1957,7 @@ function initSubtitles(flow) {
                         ?.focus({ preventScroll: true });
                 };
                 if (!season) {
-                    for (const row of shown) box.append(renderRow(row));
+                    for (const row of rows) box.append(renderRow(row));
                 } else {
                     const completed = rows.filter(covered);
                     const unchecked = rows.filter(awaitingCheck);
@@ -2017,11 +1973,7 @@ function initSubtitles(flow) {
                     );
                     const summary = document.createElement('p');
                     summary.className = 'subtitle-group-count';
-                    summary.textContent =
-                        '共 ' +
-                        rows.length +
-                        ' 集' +
-                        (shown.length !== rows.length ? ' · 当前筛选 ' + shown.length + ' 集' : '');
+                    summary.textContent = '共 ' + rows.length + ' 集';
                     box.append(summary);
                     const count = (label, subset, includeRange = true) => {
                         const line = document.createElement('p');
@@ -2111,7 +2063,7 @@ function initSubtitles(flow) {
                         box.append(note);
                     }
                 }
-                const deletable = shown.filter((row) => row.subtitles.some((sub) => canDelete(row, sub)));
+                const deletable = rows.filter((row) => row.subtitles.some((sub) => canDelete(row, sub)));
                 if (!busy && deletable.length) {
                     addButton(
                         footer,
@@ -2153,14 +2105,7 @@ function initSubtitles(flow) {
                 if (footer.childElementCount) box.append(footer);
                 host.append(box);
             }
-        ui.get('subtitleEmpty').hidden = visible > 0 || !ui.get('mediaRows').hidden;
-        ui.get('subtitleEmpty').textContent = !inventory.length
-            ? '勾选网盘文件或目录后，点击「识别并检查」。'
-            : view === 'incomplete' && !missing.length
-              ? '所选范围内的视频都有字幕。'
-              : view === 'ready'
-                ? '当前没有已选中可用候选的待补齐项目。'
-                : '当前筛选下没有视频。';
+        ui.get('subtitleEmpty').hidden = !!host.childElementCount || !ui.get('mediaRows').hidden;
         if (!ui.get('mediaRows').hidden) ui.get('subtitleSummary').hidden = true;
         results.scrollTop = scrollTop;
         if (focusKey)
@@ -2176,7 +2121,7 @@ function initSubtitles(flow) {
             'reviewSubtitleDeletes',
             'confirmSubtitleDeletes',
             'cancelSubtitleDeletes',
-            'importSubtitles',
+            'subtitleImportDrop',
             'saveSubtitleSettings',
             'forgetSubtitleKey',
             'loginSubtitles',
@@ -2256,6 +2201,8 @@ function initSubtitles(flow) {
             }
         }, true);
     const picker = ui.get('subtitleImportFiles');
+    const dropZone = ui.get('subtitleImportDrop');
+    const importArea = dropZone.parentElement;
     const openPicker = () => {
         if (busy) return;
         if (!flow.registryReady) {
@@ -2266,7 +2213,7 @@ function initSubtitles(flow) {
         picker.value = '';
         picker.click();
     };
-    ui.get('importSubtitles').onclick = () => openPicker();
+    dropZone.onclick = openPicker;
     picker.oncancel = () => {
         importPicker = null;
     };
@@ -2275,7 +2222,32 @@ function initSubtitles(flow) {
         picker.value = '';
         const draft = importPicker;
         importPicker = null;
-        if (!files.length || !draft || busy) return;
+        if (draft) return importFiles(files, draft);
+    };
+    importArea.ondragover = (event) => {
+        if (!event.dataTransfer?.types.includes('Files')) return;
+        event.preventDefault();
+        event.stopPropagation();
+        event.dataTransfer.dropEffect = busy ? 'none' : 'copy';
+        dropZone.classList.toggle('is-dragging', !busy);
+    };
+    importArea.ondragleave = (event) => {
+        if (!importArea.contains(event.relatedTarget)) dropZone.classList.remove('is-dragging');
+    };
+    importArea.ondrop = (event) => {
+        const files = Array.from(event.dataTransfer?.files || []);
+        dropZone.classList.remove('is-dragging');
+        if (!files.length) return;
+        event.preventDefault();
+        event.stopPropagation();
+        return importFiles(files, { language: settings().language });
+    };
+    const importFiles = (files, draft) => {
+        if (!files.length || busy) return;
+        if (!flow.registryReady) {
+            status('请先识别并检查当前选区。');
+            return;
+        }
         return flow.run(async () => {
             try {
                 await requireCheckedSelection();
@@ -2856,7 +2828,6 @@ function initSubtitles(flow) {
         importPicker = null;
         deleteSelection.clear();
         clearDeletePreview();
-        ui.get('subtitleView').value = 'all';
         ui.get('subtitleResults').scrollTop = 0;
         meter(0, 0);
         let done = 0,
@@ -3416,21 +3387,6 @@ function initSubtitles(flow) {
         logLines.length = 0;
         ui.get('subtitleLog').value = '';
         diag('日志', '已清空');
-    };
-    selectAll.onchange = () => {
-        if (busy || importDraft) return;
-        for (const id of viewSubtitleIds(ui.get('subtitleView').value)) {
-            if (selectAll.checked) deleteSelection.add(id);
-            else deleteSelection.delete(id);
-        }
-        clearDeletePreview();
-        render();
-    };
-    ui.get('subtitleView').onchange = () => {
-        seasonView = null;
-        flow.closeWork();
-        results.scrollTop = 0;
-        render();
     };
     ui.get('openSubtitlesKey').onchange = () => {
         service.logout();

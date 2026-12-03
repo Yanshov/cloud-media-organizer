@@ -105,7 +105,6 @@ function arrangeToolPane(pane) {
         scanMedia: 'scan-search',
         readSubtitles: 'search',
         reviewSubtitleDeletes: 'trash-2',
-        importSubtitles: 'upload',
     };
     for (const [name, glyph] of Object.entries(commandIcons))
         commands.querySelector('#' + name)?.prepend(workspaceIcon(glyph, 'command-icon'));
@@ -119,7 +118,6 @@ function arrangeToolPane(pane) {
     heading.append(headingTitle);
     headingTitle.id = 'subtitleResultsTitle';
     if (merged) headingTitle.textContent = '作品与字幕';
-    take(heading, '#subtitleFilters');
     main.append(heading);
     take(main, '#subtitleSummary');
     take(main, '#subtitleResults');
@@ -135,6 +133,9 @@ function arrangeToolPane(pane) {
         take(results, '#mediaRows');
         results.querySelector('#mediaRows').hidden = true;
     }
+    const importArea = create('div', 'subtitle-import-area');
+    take(importArea, '#subtitleImportDrop');
+    importArea.querySelector('strong')?.prepend(workspaceIcon('upload', 'command-icon'));
     const utilities = create('div', 'tool-utilities');
     for (const node of [...pane.children]) {
         if (
@@ -150,7 +151,9 @@ function arrangeToolPane(pane) {
     footer.append(status, utilities);
     const surface = create('div', 'tool-surface');
     const organizer = create('section', 'workspace-card');
-    organizer.append(create('h3', 'workspace-card-title', '字幕与整理'), surface, footer);
+    organizer.append(create('h3', 'workspace-card-title', '字幕与整理'), surface);
+    if (importArea.childElementCount) organizer.append(importArea);
+    organizer.append(footer);
     layout.append(main);
     surface.append(commands, layout);
     pane.append(organizer);
@@ -248,17 +251,15 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 :is(#reviewSubtitleDeletes,#confirmSubtitleDeletes){color:var(--danger)}
 .panel-actions:empty{display:none}
 .tool-layout{flex:1;min-width:0;min-height:auto}.tool-main{min-width:0}.tool-list-heading{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:34px;margin-bottom:12px}
-.tool-list-heading select{width:auto;max-width:210px;margin:0;font-size:15px;padding:7px 10px}
 .tool-list-heading h3{margin:0;font-size:19px;font-weight:650}.editor-actions{display:flex;gap:8px}.editor-actions button{background:var(--surface);color:var(--text);border-color:var(--border);padding:4px 9px;font-size:13px;min-height:30px}
 
 .sync-item{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:14px;margin:12px 0;min-width:0}
 :is(#subtitlePane,#mediaPane) .tool-layout{display:flex;flex:1 0 auto}
-:is(#subtitlePane,#mediaPane) .tool-main{display:flex;flex:1;flex-direction:column;min-height:0}:is(#subtitlePane,#mediaPane) .tool-list-heading{flex:none}#subtitleFilters :focus-visible{outline-offset:-2px}
-#subtitleFilters{display:flex;align-items:center;gap:8px;flex:0 0 auto;max-width:100%}#subtitleFilters label{align-items:center;gap:5px;margin:0;font-size:15px;white-space:nowrap;flex:none}#subtitleFilters input[type=checkbox]{margin:0}
+:is(#subtitlePane,#mediaPane) .tool-main{display:flex;flex:1;flex-direction:column;min-height:0}:is(#subtitlePane,#mediaPane) .tool-list-heading{flex:none}
 #subtitleResults{flex:none;min-height:auto;overflow:visible;overflow-anchor:none;container-type:inline-size}#subtitleResults:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 #subtitleSummary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;flex:none;padding:10px 12px;font-size:15px;overflow-wrap:anywhere}
 .subtitle-summary-group{display:grid;gap:4px;min-width:0;padding:9px 11px;border:1px solid var(--border);border-radius:6px;background:var(--surface)}.subtitle-summary-group strong{font-size:14px;color:var(--text)}.subtitle-summary-value{color:var(--muted);line-height:1.5}
-:is(#subtitleRows,#mediaRows){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-items:stretch;align-content:start}
+:is(#subtitleRows,#mediaRows){display:grid;grid-template-columns:minmax(0,1fr);gap:8px;align-content:start}
 .subtitle-card{margin:0;overflow-wrap:anywhere}
 #mediaRows>.media-detail{grid-column:1/-1;margin:0;padding:clamp(14px,2.5cqw,28px);overflow-wrap:anywhere}
 .media-correction-header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding-bottom:14px;border-bottom:1px solid var(--border)}
@@ -305,7 +306,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 #subtitleRows .subtitle-detail{flex:1 1 100%;font-size:.9em}
  #subtitleRows .subtitle-result select, #subtitleRows .subtitle-result label span{min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 :is(#subtitleRows,#mediaRows):empty{display:none}
-#subtitleFilters{flex-wrap:wrap}#subtitleDeleteSelectionCount,.subtitle-group-count{font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}.subtitle-group-count{margin:4px 0 0;overflow-wrap:anywhere}
+.subtitle-group-count{margin:4px 0 0;font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 #subtitleRows h5{margin:0;font-size:17px;line-height:1.5;overflow-wrap:anywhere}.subtitle-result{margin-top:8px}.subtitle-result+.subtitle-result{padding-top:8px;border-top:1px solid var(--border)}
 .subtitle-result p{margin:0;line-height:1.55;white-space:pre-wrap;color:var(--muted);font-size:15px}.subtitle-result p>strong{font-weight:650;color:var(--text)}.subtitle-badge{display:inline-block;white-space:nowrap;padding:1px 6px;margin-right:6px;border-radius:4px;background:var(--hover);color:var(--text);font-size:13px;font-weight:600}.subtitle-result[data-state=complete] .subtitle-badge{color:var(--button-text);background:var(--button)}.subtitle-result[data-state=choice] .subtitle-badge{outline:1px solid var(--edge);outline-offset:-1px;background:transparent}.subtitle-detail{display:block}.subtitle-result label{margin:6px 0;font-size:15px;overflow-wrap:anywhere}.subtitle-result select{font-size:15px;padding:7px 8px}
 .subtitle-action-footer{display:flex;align-items:center;flex-wrap:wrap;gap:8px 10px;margin-top:14px;padding-top:12px;border-top:1px solid var(--border)}.subtitle-action-footer button{margin-top:0}.subtitle-action-footer select{flex:1 1 260px;min-width:180px;max-width:100%;margin:0}.subtitle-action-summary{flex:1 1 100%;margin:0;color:var(--muted);font-size:14px;line-height:1.5}
@@ -316,6 +317,11 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 #mediaPreviewPanel:not(:has(#mediaPreview:not(:empty))){display:none}
 #mediaPreview{white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;margin-top:8px}
 .tool-statusbar{display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-top:14px;padding:8px 0 10px;border-top:1px solid var(--border);font-size:14px;color:var(--muted)}
+.subtitle-import-area{flex:none;margin:8px 12px}
+#subtitleImportDrop{display:grid;justify-items:center;gap:2px;width:100%;padding:10px;border-style:dashed;background:var(--field);font-size:14px}
+#subtitleImportDrop span{color:var(--muted);font-size:12px}
+#subtitleImportDrop:disabled{pointer-events:none}
+#subtitleImportDrop:hover:not(:disabled),#subtitleImportDrop.is-dragging{border-color:var(--accent);background:var(--tint)}
 .tool-status-text{flex:1;min-width:180px}.tool-status-text p{margin:0;line-height:1.5;font-size:14px}.tool-status-text p:empty{display:none}.tool-status-text progress{accent-color:var(--accent);height:6px!important;margin:6px 0!important}.tool-status-text label{margin:0;font-size:12px}
 .tool-utilities{display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-left:auto}.tool-utilities>.tool-card{padding:0;border:0;background:transparent;margin:0}.tool-utilities summary{padding:2px 0;font-size:14px;font-weight:500;color:var(--muted)}
 .tool-statusbar:has(.tool-utilities>details[open]){display:block}.tool-utilities:has(>details[open]){display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin-top:10px}.tool-utilities>details[open]{grid-column:1/-1;color:var(--text);min-width:0}
@@ -403,7 +409,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
     #settingsBasics{grid-template-columns:minmax(0,1fr);gap:10px;margin-bottom:10px}
     #settingsModels{grid-template-columns:minmax(0,1fr);grid-template-rows:auto;align-content:start;flex-basis:auto;flex-grow:0}
     #settingsModels .sync-item>section{overflow:visible}
-    .tool-list-heading{flex-wrap:wrap;gap:5px}#subtitleFilters{margin-left:auto}
+    .tool-list-heading{flex-wrap:wrap;gap:5px}
 }
 @container(max-height:660px){
     #workspaceSettings .settings-appearance{padding:0;gap:6px}

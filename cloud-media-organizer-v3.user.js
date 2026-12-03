@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      1.0.78
+// @version      1.0.79
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
     'use strict';
-    const VERSION = '1.0.78';
+    const VERSION = '1.0.79';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const nativeFetch = page.fetch.bind(page);
     const capture = { token: '' };
@@ -648,7 +648,6 @@ SOFTWARE.
             scanMedia: 'scan-search',
             readSubtitles: 'search',
             reviewSubtitleDeletes: 'trash-2',
-            importSubtitles: 'upload',
         };
         for (const [name, glyph] of Object.entries(commandIcons))
             commands.querySelector('#' + name)?.prepend(workspaceIcon(glyph, 'command-icon'));
@@ -662,7 +661,6 @@ SOFTWARE.
         heading.append(headingTitle);
         headingTitle.id = 'subtitleResultsTitle';
         if (merged) headingTitle.textContent = '作品与字幕';
-        take(heading, '#subtitleFilters');
         main.append(heading);
         take(main, '#subtitleSummary');
         take(main, '#subtitleResults');
@@ -678,6 +676,9 @@ SOFTWARE.
             take(results, '#mediaRows');
             results.querySelector('#mediaRows').hidden = true;
         }
+        const importArea = create('div', 'subtitle-import-area');
+        take(importArea, '#subtitleImportDrop');
+        importArea.querySelector('strong')?.prepend(workspaceIcon('upload', 'command-icon'));
         const utilities = create('div', 'tool-utilities');
         for (const node of [...pane.children]) {
             if (
@@ -693,7 +694,9 @@ SOFTWARE.
         footer.append(status, utilities);
         const surface = create('div', 'tool-surface');
         const organizer = create('section', 'workspace-card');
-        organizer.append(create('h3', 'workspace-card-title', '字幕与整理'), surface, footer);
+        organizer.append(create('h3', 'workspace-card-title', '字幕与整理'), surface);
+        if (importArea.childElementCount) organizer.append(importArea);
+        organizer.append(footer);
         layout.append(main);
         surface.append(commands, layout);
         pane.append(organizer);
@@ -790,17 +793,15 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 :is(#reviewSubtitleDeletes,#confirmSubtitleDeletes){color:var(--danger)}
 .panel-actions:empty{display:none}
 .tool-layout{flex:1;min-width:0;min-height:auto}.tool-main{min-width:0}.tool-list-heading{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:34px;margin-bottom:12px}
-.tool-list-heading select{width:auto;max-width:210px;margin:0;font-size:15px;padding:7px 10px}
 .tool-list-heading h3{margin:0;font-size:19px;font-weight:650}.editor-actions{display:flex;gap:8px}.editor-actions button{background:var(--surface);color:var(--text);border-color:var(--border);padding:4px 9px;font-size:13px;min-height:30px}
 
 .sync-item{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:14px;margin:12px 0;min-width:0}
 :is(#subtitlePane,#mediaPane) .tool-layout{display:flex;flex:1 0 auto}
-:is(#subtitlePane,#mediaPane) .tool-main{display:flex;flex:1;flex-direction:column;min-height:0}:is(#subtitlePane,#mediaPane) .tool-list-heading{flex:none}#subtitleFilters :focus-visible{outline-offset:-2px}
-#subtitleFilters{display:flex;align-items:center;gap:8px;flex:0 0 auto;max-width:100%}#subtitleFilters label{align-items:center;gap:5px;margin:0;font-size:15px;white-space:nowrap;flex:none}#subtitleFilters input[type=checkbox]{margin:0}
+:is(#subtitlePane,#mediaPane) .tool-main{display:flex;flex:1;flex-direction:column;min-height:0}:is(#subtitlePane,#mediaPane) .tool-list-heading{flex:none}
 #subtitleResults{flex:none;min-height:auto;overflow:visible;overflow-anchor:none;container-type:inline-size}#subtitleResults:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 #subtitleSummary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;flex:none;padding:10px 12px;font-size:15px;overflow-wrap:anywhere}
 .subtitle-summary-group{display:grid;gap:4px;min-width:0;padding:9px 11px;border:1px solid var(--border);border-radius:6px;background:var(--surface)}.subtitle-summary-group strong{font-size:14px;color:var(--text)}.subtitle-summary-value{color:var(--muted);line-height:1.5}
-:is(#subtitleRows,#mediaRows){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-items:stretch;align-content:start}
+:is(#subtitleRows,#mediaRows){display:grid;grid-template-columns:minmax(0,1fr);gap:8px;align-content:start}
 .subtitle-card{margin:0;overflow-wrap:anywhere}
 #mediaRows>.media-detail{grid-column:1/-1;margin:0;padding:clamp(14px,2.5cqw,28px);overflow-wrap:anywhere}
 .media-correction-header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding-bottom:14px;border-bottom:1px solid var(--border)}
@@ -847,7 +848,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 #subtitleRows .subtitle-detail{flex:1 1 100%;font-size:.9em}
  #subtitleRows .subtitle-result select, #subtitleRows .subtitle-result label span{min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 :is(#subtitleRows,#mediaRows):empty{display:none}
-#subtitleFilters{flex-wrap:wrap}#subtitleDeleteSelectionCount,.subtitle-group-count{font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}.subtitle-group-count{margin:4px 0 0;overflow-wrap:anywhere}
+.subtitle-group-count{margin:4px 0 0;font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 #subtitleRows h5{margin:0;font-size:17px;line-height:1.5;overflow-wrap:anywhere}.subtitle-result{margin-top:8px}.subtitle-result+.subtitle-result{padding-top:8px;border-top:1px solid var(--border)}
 .subtitle-result p{margin:0;line-height:1.55;white-space:pre-wrap;color:var(--muted);font-size:15px}.subtitle-result p>strong{font-weight:650;color:var(--text)}.subtitle-badge{display:inline-block;white-space:nowrap;padding:1px 6px;margin-right:6px;border-radius:4px;background:var(--hover);color:var(--text);font-size:13px;font-weight:600}.subtitle-result[data-state=complete] .subtitle-badge{color:var(--button-text);background:var(--button)}.subtitle-result[data-state=choice] .subtitle-badge{outline:1px solid var(--edge);outline-offset:-1px;background:transparent}.subtitle-detail{display:block}.subtitle-result label{margin:6px 0;font-size:15px;overflow-wrap:anywhere}.subtitle-result select{font-size:15px;padding:7px 8px}
 .subtitle-action-footer{display:flex;align-items:center;flex-wrap:wrap;gap:8px 10px;margin-top:14px;padding-top:12px;border-top:1px solid var(--border)}.subtitle-action-footer button{margin-top:0}.subtitle-action-footer select{flex:1 1 260px;min-width:180px;max-width:100%;margin:0}.subtitle-action-summary{flex:1 1 100%;margin:0;color:var(--muted);font-size:14px;line-height:1.5}
@@ -858,6 +859,11 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 #mediaPreviewPanel:not(:has(#mediaPreview:not(:empty))){display:none}
 #mediaPreview{white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;margin-top:8px}
 .tool-statusbar{display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-top:14px;padding:8px 0 10px;border-top:1px solid var(--border);font-size:14px;color:var(--muted)}
+.subtitle-import-area{flex:none;margin:8px 12px}
+#subtitleImportDrop{display:grid;justify-items:center;gap:2px;width:100%;padding:10px;border-style:dashed;background:var(--field);font-size:14px}
+#subtitleImportDrop span{color:var(--muted);font-size:12px}
+#subtitleImportDrop:disabled{pointer-events:none}
+#subtitleImportDrop:hover:not(:disabled),#subtitleImportDrop.is-dragging{border-color:var(--accent);background:var(--tint)}
 .tool-status-text{flex:1;min-width:180px}.tool-status-text p{margin:0;line-height:1.5;font-size:14px}.tool-status-text p:empty{display:none}.tool-status-text progress{accent-color:var(--accent);height:6px!important;margin:6px 0!important}.tool-status-text label{margin:0;font-size:12px}
 .tool-utilities{display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-left:auto}.tool-utilities>.tool-card{padding:0;border:0;background:transparent;margin:0}.tool-utilities summary{padding:2px 0;font-size:14px;font-weight:500;color:var(--muted)}
 .tool-statusbar:has(.tool-utilities>details[open]){display:block}.tool-utilities:has(>details[open]){display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin-top:10px}.tool-utilities>details[open]{grid-column:1/-1;color:var(--text);min-width:0}
@@ -945,7 +951,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
     #settingsBasics{grid-template-columns:minmax(0,1fr);gap:10px;margin-bottom:10px}
     #settingsModels{grid-template-columns:minmax(0,1fr);grid-template-rows:auto;align-content:start;flex-basis:auto;flex-grow:0}
     #settingsModels .sync-item>section{overflow:visible}
-    .tool-list-heading{flex-wrap:wrap;gap:5px}#subtitleFilters{margin-left:auto}
+    .tool-list-heading{flex-wrap:wrap;gap:5px}
 }
 @container(max-height:660px){
     #workspaceSettings .settings-appearance{padding:0;gap:6px}
@@ -13737,13 +13743,13 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
         const ui = makePanel(
             mediaOrganizerMarkup() +
                 `
-            <div class="panel-actions"><button id="readSubtitles">查找并补齐字幕</button><button id="reviewSubtitleDeletes" disabled>删除字幕</button><button id="importSubtitles" type="button">导入字幕</button><button id="stopSubtitles" hidden>停止</button></div>
+            <div class="panel-actions"><button id="readSubtitles">查找并补齐字幕</button><button id="stopSubtitles" hidden>停止</button><button id="reviewSubtitleDeletes" disabled>删除字幕<span id="subtitleDeleteCount"></span></button></div>
             <input id="subtitleImportFiles" type="file" accept=".srt,.ass,.ssa,.vtt,.zip,.rar" multiple hidden>
+            <button id="subtitleImportDrop" type="button"><strong>拖放字幕文件，或点击选择</strong><span>SRT、ASS、SSA、VTT、ZIP、RAR</span></button>
             <p id="subtitleTask">等待操作</p>
             <p id="subtitleScope"></p>
             <p id="subtitleProgress" role="status">先在网页勾选视频或文件夹。</p>
             <progress id="subtitleMeter" max="1" value="0" hidden style="width:100%;accent-color:#666"></progress>
-            <div id="subtitleFilters"><label><input id="selectAllSubtitleDeletes" type="checkbox" disabled>全选</label><select id="subtitleView" aria-label="筛选字幕检查结果"><option id="subtitleViewAll" value="all">全部</option><option id="subtitleViewIncomplete" value="incomplete">未补齐</option><option id="subtitleViewReady" value="ready">待补齐</option><option id="subtitleViewComplete" value="complete">有字幕</option></select><span id="subtitleDeleteSelectionCount" role="status" hidden></span></div>
             <div id="subtitleResults" role="region" aria-labelledby="subtitleResultsTitle" tabindex="0">
                 <div id="subtitleSummary" hidden class="sync-preview"></div>
                 <p id="subtitleEmpty">先勾选目录或视频，再点击“识别并检查”。</p>
@@ -13791,7 +13797,6 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             importDraft = null,
             importPicker = null;
         flow.ui = ui;
-        ui.get('subtitleView').value = 'all';
         const service = createSubtitleService({
             check: () => {
                 if (busy) check();
@@ -13985,13 +13990,6 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                 blocker,
             };
         };
-        let currentStates = null;
-        const inView = (row, view) => {
-            if (view === 'all') return true;
-            if (view === 'incomplete') return !covered(row);
-            if (view === 'ready') return !!currentStates?.get(String(row.node.id))?.canFill;
-            return covered(row);
-        };
         const canDelete = (row, sub) =>
             !row.organized &&
             !row.organizePending &&
@@ -14000,13 +13998,6 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             !row.embedded?.chinese &&
             !pendingDeletes.has(String(sub.id));
         const selectedForDelete = (row, sub) => canDelete(row, sub) && deleteSelection.has(String(sub.id));
-        const viewSubtitleIds = (view) =>
-            inventory
-                .filter((row) => inView(row, view))
-                .flatMap((row) =>
-                    row.subtitles.filter((sub) => canDelete(row, sub)).map((sub) => String(sub.id))
-                );
-        const selectAll = ui.get('selectAllSubtitleDeletes');
         const results = ui.get('subtitleResults'),
             host = ui.get('subtitleRows');
         const showImport = (trackFocus, addButton) => {
@@ -14087,7 +14078,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                 importDraft = null;
                 status('已取消' + action);
                 render();
-                ui.get(draft.online ? 'readSubtitles' : 'importSubtitles').focus?.();
+                ui.get(draft.online ? 'readSubtitles' : 'subtitleImportDrop').focus?.();
             });
             header.append(actions);
             if (plan) {
@@ -14262,27 +14253,12 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
         };
         const render = () => {
             const states = flow.videoStates();
-            currentStates = states;
             const scope = ui.get('subtitleScope');
             scope.textContent = scan?.scope || '';
             scope.title = scope.textContent;
-            const missing = inventory.filter((row) => !covered(row));
             const available = new Set(inventory.filter((row) => states.get(String(row.node.id))?.canFill));
             const pendingFill = (row) => available.has(row);
             const ready2 = available.size;
-            const view = ui.get('subtitleView').value;
-            const visibleIds = viewSubtitleIds(view),
-                selectedCount = visibleIds.filter((id) => deleteSelection.has(id)).length;
-            selectAll.disabled = busy || !!importDraft || !visibleIds.length;
-            selectAll.checked = visibleIds.length > 0 && selectedCount === visibleIds.length;
-            selectAll.indeterminate = selectedCount > 0 && selectedCount < visibleIds.length;
-            for (const [id, label, count] of [
-                ['Incomplete', '未补齐', missing.length],
-                ['Ready', '待补齐', ready2],
-                ['Complete', '有字幕', inventory.length - missing.length],
-                ['All', '全部', inventory.length],
-            ])
-                ui.get('subtitleView' + id).textContent = `${label}（${count}）`;
             const summary = ui.get('subtitleSummary');
             const checked = inventory.filter((row) => !awaitingCheck(row));
             const remaining = inventory.length - checked.length;
@@ -14333,14 +14309,9 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                     row.subtitles.filter((sub) => selectedForDelete(row, sub)).map((sub) => String(sub.id))
                 )
             ).size;
-            const selectionCount = ui.get('subtitleDeleteSelectionCount');
-            selectionCount.hidden = !totalSelected;
-            selectionCount.textContent =
-                '已选 ' +
-                totalSelected +
-                ' 项' +
-                (selectedCount === totalSelected ? '' : ' · 当前筛选 ' + selectedCount + ' 项');
-            ui.get('reviewSubtitleDeletes').disabled = busy || !!importDraft || !totalSelected;
+            const deleteButton = ui.get('reviewSubtitleDeletes');
+            ui.get('subtitleDeleteCount').textContent = totalSelected ? ` (${totalSelected})` : '';
+            deleteButton.disabled = busy || !!importDraft || !totalSelected;
             ui.get('confirmSubtitleDeletes').disabled = busy || !!importDraft || !deletePlan?.length;
             ui.get('cancelSubtitleDeletes').disabled = busy;
             const scrollTop = results.scrollTop;
@@ -14461,11 +14432,9 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             const groups = new Map(
                 groupBatch(inventory, (row) => row.groupKey).map((rows) => [rows[0].groupKey, rows])
             );
-            let visible = 0;
             if (seasonView && !groups.has(seasonView.key)) seasonView = null;
             if (importDraft) {
                 showImport(trackFocus, addButton);
-                visible++;
             } else if (seasonView) {
                 const { key } = seasonView;
                 const rows = groups.get(key);
@@ -14485,9 +14454,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                         .find((control) => control.dataset.subtitleFocus === origin.focus)
                         ?.focus({ preventScroll: true });
                 });
-                const exceptions = rows.filter(
-                    (row) => inView(row, view) && row.subtitles.some((sub) => canDelete(row, sub))
-                );
+                const exceptions = rows.filter((row) => row.subtitles.some((sub) => canDelete(row, sub)));
                 for (const row of exceptions) box.append(renderRow(row, 'delete'));
                 if (!exceptions.length) {
                     const empty = document.createElement('p');
@@ -14497,12 +14464,8 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                 host.append(box);
                 appendActionSummary(footer, ['选择本季外置字幕']);
                 box.append(footer);
-                visible++;
             } else
                 for (const [key, rows] of groups) {
-                    const shown = rows.filter((row) => inView(row, view));
-                    if (!shown.length) continue;
-                    visible += shown.length;
                     const first = rows[0];
                     const issue = rows.some((row) => issueRows.has(row));
                     const season = first.parsed.tv;
@@ -14530,7 +14493,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                     const edit = rows
                         .filter(
                             (row) =>
-                                currentStates.get(String(row.node.id))?.identity !== 'confirmed' &&
+                                states.get(String(row.node.id))?.identity !== 'confirmed' &&
                                 !row.organized &&
                                 !row.organizePending &&
                                 row.media?.include
@@ -14562,13 +14525,12 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                         addButton(footer, '手动识别', JSON.stringify(['work', key]), () =>
                             flow.openWork(pendingRows.map((row) => row.media))
                         );
-                        const peers = pendingRows.filter((row) => inView(row, view));
-                        if (peers.length > 1)
+                        if (pendingRows.length > 1)
                             addButton(
                                 footer,
                                 '手动识别这一组',
                                 JSON.stringify(['work-group', first.groupKey]),
-                                () => flow.openWork(peers.map((row) => row.media))
+                                () => flow.openWork(pendingRows.map((row) => row.media))
                             );
                     } else if (edit.length && !flow.recognizing)
                         addButton(
@@ -14594,7 +14556,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                             ?.focus({ preventScroll: true });
                     };
                     if (!season) {
-                        for (const row of shown) box.append(renderRow(row));
+                        for (const row of rows) box.append(renderRow(row));
                     } else {
                         const completed = rows.filter(covered);
                         const unchecked = rows.filter(awaitingCheck);
@@ -14604,7 +14566,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                                 !awaitingCheck(row) &&
                                 subtitleCoverageState(row) === 'unconfirmed'
                         );
-                        const missing2 = rows.filter(
+                        const missing = rows.filter(
                             (row) =>
                                 !covered(row) &&
                                 !awaitingCheck(row) &&
@@ -14612,11 +14574,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                         );
                         const summary2 = document.createElement('p');
                         summary2.className = 'subtitle-group-count';
-                        summary2.textContent =
-                            '共 ' +
-                            rows.length +
-                            ' 集' +
-                            (shown.length !== rows.length ? ' · 当前筛选 ' + shown.length + ' 集' : '');
+                        summary2.textContent = '共 ' + rows.length + ' 集';
                         box.append(summary2);
                         const count = (label, subset, includeRange = true) => {
                             const line = document.createElement('p');
@@ -14631,7 +14589,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                         const allEmbedded =
                             completed.length && completed.every((row) => row.embedded?.chinese);
                         if (completed.length) count(allEmbedded ? '有字幕（内嵌中文）' : '有字幕', completed);
-                        const stillMissing = missing2.filter(
+                        const stillMissing = missing.filter(
                             (row) => !pendingFill(row) && !(row.cardSearched && row.autoCandidates?.length)
                         );
                         if (stillMissing.length) count('未发现中文字幕', stillMissing);
@@ -14709,7 +14667,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                             box.append(note);
                         }
                     }
-                    const deletable = shown.filter((row) => row.subtitles.some((sub) => canDelete(row, sub)));
+                    const deletable = rows.filter((row) => row.subtitles.some((sub) => canDelete(row, sub)));
                     if (!busy && deletable.length) {
                         addButton(
                             footer,
@@ -14751,14 +14709,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                     if (footer.childElementCount) box.append(footer);
                     host.append(box);
                 }
-            ui.get('subtitleEmpty').hidden = visible > 0 || !ui.get('mediaRows').hidden;
-            ui.get('subtitleEmpty').textContent = !inventory.length
-                ? '勾选网盘文件或目录后，点击「识别并检查」。'
-                : view === 'incomplete' && !missing.length
-                  ? '所选范围内的视频都有字幕。'
-                  : view === 'ready'
-                    ? '当前没有已选中可用候选的待补齐项目。'
-                    : '当前筛选下没有视频。';
+            ui.get('subtitleEmpty').hidden = !!host.childElementCount || !ui.get('mediaRows').hidden;
             if (!ui.get('mediaRows').hidden) ui.get('subtitleSummary').hidden = true;
             results.scrollTop = scrollTop;
             if (focusKey)
@@ -14774,7 +14725,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                 'reviewSubtitleDeletes',
                 'confirmSubtitleDeletes',
                 'cancelSubtitleDeletes',
-                'importSubtitles',
+                'subtitleImportDrop',
                 'saveSubtitleSettings',
                 'forgetSubtitleKey',
                 'loginSubtitles',
@@ -14856,6 +14807,8 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                 }
             }, true);
         const picker = ui.get('subtitleImportFiles');
+        const dropZone = ui.get('subtitleImportDrop');
+        const importArea = dropZone.parentElement;
         const openPicker = () => {
             if (busy) return;
             if (!flow.registryReady) {
@@ -14866,7 +14819,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             picker.value = '';
             picker.click();
         };
-        ui.get('importSubtitles').onclick = () => openPicker();
+        dropZone.onclick = openPicker;
         picker.oncancel = () => {
             importPicker = null;
         };
@@ -14875,7 +14828,32 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             picker.value = '';
             const draft = importPicker;
             importPicker = null;
-            if (!files.length || !draft || busy) return;
+            if (draft) return importFiles(files, draft);
+        };
+        importArea.ondragover = (event) => {
+            if (!event.dataTransfer?.types.includes('Files')) return;
+            event.preventDefault();
+            event.stopPropagation();
+            event.dataTransfer.dropEffect = busy ? 'none' : 'copy';
+            dropZone.classList.toggle('is-dragging', !busy);
+        };
+        importArea.ondragleave = (event) => {
+            if (!importArea.contains(event.relatedTarget)) dropZone.classList.remove('is-dragging');
+        };
+        importArea.ondrop = (event) => {
+            const files = Array.from(event.dataTransfer?.files || []);
+            dropZone.classList.remove('is-dragging');
+            if (!files.length) return;
+            event.preventDefault();
+            event.stopPropagation();
+            return importFiles(files, { language: settings().language });
+        };
+        const importFiles = (files, draft) => {
+            if (!files.length || busy) return;
+            if (!flow.registryReady) {
+                status('请先识别并检查当前选区。');
+                return;
+            }
             return flow.run(async () => {
                 try {
                     await requireCheckedSelection();
@@ -15473,7 +15451,6 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             importPicker = null;
             deleteSelection.clear();
             clearDeletePreview();
-            ui.get('subtitleView').value = 'all';
             ui.get('subtitleResults').scrollTop = 0;
             meter(0, 0);
             let done = 0,
@@ -16047,21 +16024,6 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             logLines.length = 0;
             ui.get('subtitleLog').value = '';
             diag('日志', '已清空');
-        };
-        selectAll.onchange = () => {
-            if (busy || importDraft) return;
-            for (const id of viewSubtitleIds(ui.get('subtitleView').value)) {
-                if (selectAll.checked) deleteSelection.add(id);
-                else deleteSelection.delete(id);
-            }
-            clearDeletePreview();
-            render();
-        };
-        ui.get('subtitleView').onchange = () => {
-            seasonView = null;
-            flow.closeWork();
-            results.scrollTop = 0;
-            render();
         };
         ui.get('openSubtitlesKey').onchange = () => {
             service.logout();
