@@ -654,6 +654,7 @@ function setupImportForm(matcher, logs, processImport) {
     const form = { querySelector: () => input };
     const taskRows = [];
     const taskSummary = {};
+    const movieImportTaskButton = { textContent: '入库任务' };
     const taskElements = {
         '#movieImportTaskSummary': taskSummary,
         '#movieImportTaskList': { prepend: (row) => taskRows.unshift(row) },
@@ -794,11 +795,17 @@ function setupImportForm(matcher, logs, processImport) {
     };
     const section = { querySelector: (selector) => elements[selector] };
     matcher.initMovieSearch(
-        { movieSearch: form, movieResults: section, movieImportTasks, get: () => ({ value: 'test-key' }) },
+        {
+            movieSearch: form,
+            movieResults: section,
+            movieImportTasks,
+            movieImportTaskButton,
+            get: () => ({ value: 'test-key' }),
+        },
         (line) => logs.push(line),
         processImport
     );
-    return { input, form, results, summary, taskRows, taskSummary };
+    return { input, form, results, summary, taskRows, taskSummary, movieImportTaskButton };
 }
 
 /** Simulates directory creation and readback for season imports. */
@@ -1303,7 +1310,7 @@ test(
         );
         matcher.capture.token = 'test-token';
         const logs = [];
-        const { input, form, results, taskRows, taskSummary } = setupImportForm(
+        const { input, form, results, taskRows, taskSummary, movieImportTaskButton } = setupImportForm(
             matcher,
             {
                 push(line) {
@@ -1334,6 +1341,7 @@ test(
         await season.batch.onclick();
         assert.match(season.progressText.textContent, /等待云添加 2/);
         assert.equal(taskSummary.textContent, '进行中 2 · 待处理 0');
+        assert.equal(movieImportTaskButton.textContent, '入库任务 (2)');
         await timers.shift()();
         assert.equal(season.progress.value, 0);
         assert.match(season.entries.rows[0].status.textContent, /等待本批云添加结束/);
@@ -1350,6 +1358,7 @@ test(
         assert.match(season.progressText.textContent, /已整理 2\/2 集/);
         assert.equal(taskSummary.textContent, '');
         assert.equal(taskSummary.hidden, true);
+        assert.equal(movieImportTaskButton.textContent, '入库任务');
         assert.deepEqual(taskRows, []);
         assert.deepEqual(removed, ['102', '101']);
         assert.deepEqual(

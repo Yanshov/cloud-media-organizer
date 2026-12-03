@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      1.0.76
+// @version      1.0.77
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
     'use strict';
-    const VERSION = '1.0.76';
+    const VERSION = '1.0.77';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const nativeFetch = page.fetch.bind(page);
     const capture = { token: '' };
@@ -973,7 +973,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         <header class="workspace-header">
             <h2 id="workspaceTitle">影视整理</h2>
             <div class="workspace-window-actions">
-                <button class="workspace-utility-toggle" type="button" aria-controls="movieImportTasks" aria-expanded="false">入库任务</button>
+                <button id="movieImportTaskButton" class="workspace-utility-toggle" type="button" aria-controls="movieImportTasks" aria-expanded="false">入库任务</button>
                 <button class="workspace-utility-toggle" type="button" aria-controls="subtitleDiagnostics" aria-expanded="false">日志</button>
                 <button id="settingsWorkspace" type="button" aria-controls="workspaceSettings" aria-expanded="false">设置</button>
                 <button id="pinWorkspace" type="button" aria-pressed="false" title="锁定窗口位置">固定位置</button>
@@ -1313,6 +1313,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 movieSearch,
                 movieResults,
                 movieImportTasks,
+                movieImportTaskButton: root.querySelector('#movieImportTaskButton'),
                 get: (name) => {
                     if (!elements.has(name))
                         elements.set(
@@ -5076,7 +5077,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             seasons: detail.seasons,
         };
     }
-    function createMovieImportTaskList(panel) {
+    function createMovieImportTaskList(panel, button) {
         const summary = panel.querySelector('#movieImportTaskSummary');
         const list = panel.querySelector('#movieImportTaskList');
         const template = panel.querySelector('#movieImportTaskRow');
@@ -5107,6 +5108,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                     ['failed', 'attention', 'submitted'].includes(state)
                 );
                 const active = tasks.size - finished.length;
+                button.textContent = active ? `入库任务 (${active})` : '入库任务';
                 for (const [oldRow] of finished.slice(0, Math.max(0, finished.length - 200))) {
                     tasks.delete(oldRow);
                     oldRow.remove();
@@ -5131,7 +5133,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         const template = section.querySelector('#movieSearchCard');
         const seasonTemplate = section.querySelector('#movieSearchSeason');
         const releaseTemplate = section.querySelector('#movieSearchRelease');
-        const addTask = createMovieImportTaskList(ui.movieImportTasks);
+        const addTask = createMovieImportTaskList(ui.movieImportTasks, ui.movieImportTaskButton);
         const submitted = /* @__PURE__ */ new Map();
         const submitting = /* @__PURE__ */ new Set();
         const directoryQueues = /* @__PURE__ */ new Map();

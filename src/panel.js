@@ -431,7 +431,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         <header class="workspace-header">
             <h2 id="workspaceTitle">影视整理</h2>
             <div class="workspace-window-actions">
-                <button class="workspace-utility-toggle" type="button" aria-controls="movieImportTasks" aria-expanded="false">入库任务</button>
+                <button id="movieImportTaskButton" class="workspace-utility-toggle" type="button" aria-controls="movieImportTasks" aria-expanded="false">入库任务</button>
                 <button class="workspace-utility-toggle" type="button" aria-controls="subtitleDiagnostics" aria-expanded="false">日志</button>
                 <button id="settingsWorkspace" type="button" aria-controls="workspaceSettings" aria-expanded="false">设置</button>
                 <button id="pinWorkspace" type="button" aria-pressed="false" title="锁定窗口位置">固定位置</button>
@@ -769,6 +769,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             movieSearch,
             movieResults,
             movieImportTasks,
+            movieImportTaskButton: root.querySelector('#movieImportTaskButton'),
             get: (name) => {
                 if (!elements.has(name))
                     elements.set(
