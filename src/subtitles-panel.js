@@ -1155,10 +1155,8 @@ function initSubtitles(flow) {
         mediaOrganizerMarkup() +
             `
             <div class="panel-actions">
-                <div class="subtitle-command-group">
-                    <button id="readSubtitles">查找并补齐字幕</button>
-                    <button id="reviewSubtitleDeletes" disabled>删除字幕<span id="subtitleDeleteCount"></span></button>
-                </div>
+                <button id="readSubtitles">查找并补齐字幕</button>
+                <button id="reviewSubtitleDeletes" disabled>删除字幕<span id="subtitleDeleteCount"></span></button>
                 <button id="stopSubtitles" hidden>停止</button>
             </div>
             <input id="subtitleImportFiles" type="file" accept=".srt,.ass,.ssa,.vtt,.zip,.rar" multiple hidden>

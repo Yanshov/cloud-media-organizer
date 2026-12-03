@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      1.0.80
+// @version      1.0.81
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
     'use strict';
-    const VERSION = '1.0.80';
+    const VERSION = '1.0.81';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const nativeFetch = page.fetch.bind(page);
     const capture = { token: '' };
@@ -662,6 +662,10 @@ SOFTWARE.
         headingTitle.id = 'subtitleResultsTitle';
         if (merged) headingTitle.textContent = '作品与字幕';
         main.append(heading);
+        const importArea = create('div', 'subtitle-import-area');
+        take(importArea, '#subtitleImportDrop');
+        importArea.querySelector('strong')?.prepend(workspaceIcon('upload', 'command-icon'));
+        if (importArea.childElementCount) main.append(importArea);
         take(main, '#subtitleSummary');
         take(main, '#subtitleResults');
         take(main, '#subtitleDeletePreview');
@@ -676,9 +680,6 @@ SOFTWARE.
             take(results, '#mediaRows');
             results.querySelector('#mediaRows').hidden = true;
         }
-        const importArea = create('div', 'subtitle-import-area');
-        take(importArea, '#subtitleImportDrop');
-        importArea.querySelector('strong')?.prepend(workspaceIcon('upload', 'command-icon'));
         const utilities = create('div', 'tool-utilities');
         for (const node of [...pane.children]) {
             if (
@@ -695,7 +696,6 @@ SOFTWARE.
         const surface = create('div', 'tool-surface');
         const organizer = create('section', 'workspace-card');
         organizer.append(create('h3', 'workspace-card-title', '字幕与整理'), surface);
-        if (importArea.childElementCount) organizer.append(importArea);
         organizer.append(footer);
         layout.append(main);
         surface.append(commands, layout);
@@ -785,8 +785,18 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .panel-actions,.tool-commandbar{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
 .panel-actions{margin:12px 0}.tool-commandbar{margin-bottom:16px;padding-bottom:14px;border-bottom:1px solid var(--border)}
 .tool-commandbar>.panel-actions{margin:0}
-.subtitle-command-group{display:flex;align-items:center;gap:8px;white-space:nowrap}
 .tool-commandbar button{min-height:38px;padding:7px 11px;font-size:15px}
+.merged-media .tool-commandbar{display:block;overflow-x:auto;scrollbar-width:thin}
+.merged-media .tool-commandbar>.panel-actions{width:max-content;flex-wrap:nowrap;white-space:nowrap;padding:4px}
+@container(max-width:1320px){
+    .merged-media .tool-commandbar>.panel-actions{gap:4px}
+    .merged-media .tool-commandbar button{padding-inline:6px;font-size:13px}
+}
+@container(max-width:1000px){
+    .merged-media .tool-commandbar>.panel-actions{gap:3px}
+    .merged-media .tool-commandbar button{padding-inline:4px;font-size:12px}
+    .merged-media .tool-commandbar .command-icon{width:12px;height:12px;margin-right:3px;vertical-align:-2px}
+}
 .command-icon{display:inline-block;width:16px;height:16px;margin-right:6px;vertical-align:-3px;pointer-events:none}
 :is(#scanMedia,#readSubtitles,#runMedia){background:var(--button);border-color:var(--button);color:var(--button-text);font-weight:600}
 :is(#scanMedia,#readSubtitles,#runMedia):hover:not(:disabled){background:var(--button-hover);border-color:var(--button-hover)}
@@ -859,7 +869,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 #mediaPreviewPanel:not(:has(#mediaPreview:not(:empty))){display:none}
 #mediaPreview{white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;margin-top:8px}
 .tool-statusbar{display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-top:14px;padding:8px 0 10px;border-top:1px solid var(--border);font-size:14px;color:var(--muted)}
-.subtitle-import-area{flex:none;margin:8px 12px}
+.subtitle-import-area{flex:none;margin-bottom:12px}
 #subtitleImportDrop{display:grid;justify-items:center;gap:2px;width:100%;padding:10px;border-style:dashed;background:var(--field);font-size:14px}
 #subtitleImportDrop span{color:var(--muted);font-size:12px}
 #subtitleImportDrop:disabled{pointer-events:none}
@@ -13744,10 +13754,8 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             mediaOrganizerMarkup() +
                 `
             <div class="panel-actions">
-                <div class="subtitle-command-group">
-                    <button id="readSubtitles">查找并补齐字幕</button>
-                    <button id="reviewSubtitleDeletes" disabled>删除字幕<span id="subtitleDeleteCount"></span></button>
-                </div>
+                <button id="readSubtitles">查找并补齐字幕</button>
+                <button id="reviewSubtitleDeletes" disabled>删除字幕<span id="subtitleDeleteCount"></span></button>
                 <button id="stopSubtitles" hidden>停止</button>
             </div>
             <input id="subtitleImportFiles" type="file" accept=".srt,.ass,.ssa,.vtt,.zip,.rar" multiple hidden>
