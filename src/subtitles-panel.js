@@ -1166,7 +1166,6 @@ function initSubtitles(flow) {
             <p id="subtitleProgress" role="status">先在网页勾选视频或文件夹。</p>
             <progress id="subtitleMeter" max="1" value="0" hidden style="width:100%;accent-color:#666"></progress>
             <div id="subtitleResults" role="region" aria-labelledby="subtitleResultsTitle" tabindex="0">
-                <div id="subtitleSummary" hidden class="sync-preview"></div>
                 <div id="subtitleRows"></div>
             </div>
             <details id="subtitleDeletePreview" name="subtitleFooter" hidden><summary id="subtitleDeleteHeading">确认删除清单</summary><div id="subtitleDeleteList" style="white-space:pre-wrap"></div><div class="panel-actions"><button id="confirmSubtitleDeletes">确认并移入回收站</button><button id="cancelSubtitleDeletes">取消</button></div></details>
@@ -1668,49 +1667,6 @@ function initSubtitles(flow) {
         scope.title = scope.textContent;
         const available = new Set(inventory.filter((row) => states.get(String(row.node.id))?.canFill));
         const pendingFill = (row) => available.has(row);
-        const ready = available.size;
-        const summary = ui.get('subtitleSummary');
-        const checked = inventory.filter((row) => !awaitingCheck(row));
-        const remaining = inventory.length - checked.length;
-        summary.hidden = !inventory.length;
-        const coverage = [
-            '有字幕 ' + checked.filter(covered).length,
-            ...(ready ? ['待补齐 ' + ready] : []),
-            '未发现中文字幕 ' +
-                checked.filter((row) => subtitleCoverageState(row) === 'missing' && !pendingFill(row)).length,
-            '字幕情况未确认 ' + checked.filter((row) => subtitleCoverageState(row) === 'unconfirmed').length,
-        ].join(' · ');
-        const identitySummary = [
-            '作品已确认 ' + [...states.values()].filter((state) => state.identity === 'confirmed').length,
-            '可整理 ' + [...states.values()].filter((state) => state.canOrganize).length,
-            '已整理 ' + [...states.values()].filter((state) => state.execution === 'complete').length,
-            '整理待核对 ' + [...states.values()].filter((state) => state.execution === 'unconfirmed').length,
-        ].join(' · ');
-        const summaryGroup = (title, value) => {
-            const group = document.createElement('div');
-            group.className = 'subtitle-summary-group';
-            const label = document.createElement('strong');
-            label.textContent = title;
-            const detail = document.createElement('span');
-            detail.className = 'subtitle-summary-value';
-            detail.textContent = value;
-            group.append(label, detail);
-            return group;
-        };
-        summary.replaceChildren(
-            summaryGroup(
-                '检查进度',
-                '共 ' +
-                    inventory.length +
-                    ' 项 · 已检查 ' +
-                    checked.length +
-                    ' · ' +
-                    (scan?.interrupted ? '未检查完成 ' : '待检查 ') +
-                    remaining
-            ),
-            summaryGroup('字幕状态', coverage),
-            summaryGroup('整理状态', identitySummary)
-        );
         const totalSelected = new Set(
             inventory.flatMap((row) =>
                 row.subtitles.filter((sub) => selectedForDelete(row, sub)).map((sub) => String(sub.id))
@@ -2108,7 +2064,6 @@ function initSubtitles(flow) {
                 if (footer.childElementCount) box.append(footer);
                 host.append(box);
             }
-        if (!ui.get('mediaRows').hidden) ui.get('subtitleSummary').hidden = true;
         results.scrollTop = scrollTop;
         if (focusKey)
             [...host.querySelectorAll('[data-subtitle-focus]')]

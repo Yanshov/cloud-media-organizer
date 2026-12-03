@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      1.0.81
+// @version      1.0.82
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
     'use strict';
-    const VERSION = '1.0.81';
+    const VERSION = '1.0.82';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const nativeFetch = page.fetch.bind(page);
     const capture = { token: '' };
@@ -666,7 +666,6 @@ SOFTWARE.
         take(importArea, '#subtitleImportDrop');
         importArea.querySelector('strong')?.prepend(workspaceIcon('upload', 'command-icon'));
         if (importArea.childElementCount) main.append(importArea);
-        take(main, '#subtitleSummary');
         take(main, '#subtitleResults');
         take(main, '#subtitleDeletePreview');
         if (merged) {
@@ -810,8 +809,6 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 :is(#subtitlePane,#mediaPane) .tool-layout{display:flex;flex:1 0 auto}
 :is(#subtitlePane,#mediaPane) .tool-main{display:flex;flex:1;flex-direction:column;min-height:0}:is(#subtitlePane,#mediaPane) .tool-list-heading{flex:none}
 #subtitleResults{flex:none;min-height:auto;overflow:visible;overflow-anchor:none;container-type:inline-size}#subtitleResults:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
-#subtitleSummary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;flex:none;padding:10px 12px;font-size:15px;overflow-wrap:anywhere}
-.subtitle-summary-group{display:grid;gap:4px;min-width:0;padding:9px 11px;border:1px solid var(--border);border-radius:6px;background:var(--surface)}.subtitle-summary-group strong{font-size:14px;color:var(--text)}.subtitle-summary-value{color:var(--muted);line-height:1.5}
 :is(#subtitleRows,#mediaRows){display:grid;grid-template-columns:minmax(0,1fr);gap:8px;align-content:start}
 .subtitle-card{margin:0;overflow-wrap:anywhere}
 #mediaRows>.media-detail{grid-column:1/-1;margin:0;padding:clamp(14px,2.5cqw,28px);overflow-wrap:anywhere}
@@ -896,7 +893,6 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 @container(max-height:660px){
     #subtitlePane .tool-commandbar{margin-block:8px}
     #subtitlePane .tool-list-heading{margin-bottom:6px}
-    #subtitlePane #subtitleSummary{grid-template-columns:minmax(0,1fr);padding:6px 10px;margin-bottom:8px}
     :is(#subtitleRows,#mediaRows)>.sync-item{padding:6px 8px}
     #subtitleRows .subtitle-group-count{margin-top:2px}
     #subtitleRows .subtitle-result{margin-top:4px}
@@ -13765,7 +13761,6 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             <p id="subtitleProgress" role="status">先在网页勾选视频或文件夹。</p>
             <progress id="subtitleMeter" max="1" value="0" hidden style="width:100%;accent-color:#666"></progress>
             <div id="subtitleResults" role="region" aria-labelledby="subtitleResultsTitle" tabindex="0">
-                <div id="subtitleSummary" hidden class="sync-preview"></div>
                 <div id="subtitleRows"></div>
             </div>
             <details id="subtitleDeletePreview" name="subtitleFooter" hidden><summary id="subtitleDeleteHeading">确认删除清单</summary><div id="subtitleDeleteList" style="white-space:pre-wrap"></div><div class="panel-actions"><button id="confirmSubtitleDeletes">确认并移入回收站</button><button id="cancelSubtitleDeletes">取消</button></div></details>
@@ -14271,52 +14266,6 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             scope.title = scope.textContent;
             const available = new Set(inventory.filter((row) => states.get(String(row.node.id))?.canFill));
             const pendingFill = (row) => available.has(row);
-            const ready2 = available.size;
-            const summary = ui.get('subtitleSummary');
-            const checked = inventory.filter((row) => !awaitingCheck(row));
-            const remaining = inventory.length - checked.length;
-            summary.hidden = !inventory.length;
-            const coverage = [
-                '有字幕 ' + checked.filter(covered).length,
-                ...(ready2 ? ['待补齐 ' + ready2] : []),
-                '未发现中文字幕 ' +
-                    checked.filter((row) => subtitleCoverageState(row) === 'missing' && !pendingFill(row))
-                        .length,
-                '字幕情况未确认 ' +
-                    checked.filter((row) => subtitleCoverageState(row) === 'unconfirmed').length,
-            ].join(' · ');
-            const identitySummary = [
-                '作品已确认 ' + [...states.values()].filter((state) => state.identity === 'confirmed').length,
-                '可整理 ' + [...states.values()].filter((state) => state.canOrganize).length,
-                '已整理 ' + [...states.values()].filter((state) => state.execution === 'complete').length,
-                '整理待核对 ' +
-                    [...states.values()].filter((state) => state.execution === 'unconfirmed').length,
-            ].join(' · ');
-            const summaryGroup = (title, value) => {
-                const group = document.createElement('div');
-                group.className = 'subtitle-summary-group';
-                const label = document.createElement('strong');
-                label.textContent = title;
-                const detail = document.createElement('span');
-                detail.className = 'subtitle-summary-value';
-                detail.textContent = value;
-                group.append(label, detail);
-                return group;
-            };
-            summary.replaceChildren(
-                summaryGroup(
-                    '检查进度',
-                    '共 ' +
-                        inventory.length +
-                        ' 项 · 已检查 ' +
-                        checked.length +
-                        ' · ' +
-                        (scan?.interrupted ? '未检查完成 ' : '待检查 ') +
-                        remaining
-                ),
-                summaryGroup('字幕状态', coverage),
-                summaryGroup('整理状态', identitySummary)
-            );
             const totalSelected = new Set(
                 inventory.flatMap((row) =>
                     row.subtitles.filter((sub) => selectedForDelete(row, sub)).map((sub) => String(sub.id))
@@ -14345,10 +14294,10 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             };
             const appendActionSummary = (footer, messages) => {
                 if (!messages.length) return;
-                const summary2 = document.createElement('p');
-                summary2.className = 'subtitle-action-summary';
-                summary2.textContent = messages.join(' · ');
-                footer.prepend(summary2);
+                const summary = document.createElement('p');
+                summary.className = 'subtitle-action-summary';
+                summary.textContent = messages.join(' · ');
+                footer.prepend(summary);
             };
             host.replaceChildren();
             const renderRow = (row, mode) => {
@@ -14356,7 +14305,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                 item.className = 'subtitle-result';
                 const text = document.createElement('p');
                 const pending = awaitingCheck(row);
-                const coverage2 = pending ? row.checkState : subtitleCoverageState(row);
+                const coverage = pending ? row.checkState : subtitleCoverageState(row);
                 const embedded = pending ? null : row.embedded;
                 const label = {
                     complete: '有字幕',
@@ -14365,8 +14314,8 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                     waiting: '待检查',
                     checking: '检查中',
                     interrupted: '未检查完成',
-                }[coverage2];
-                item.dataset.state = coverage2;
+                }[coverage];
+                item.dataset.state = coverage;
                 const badge = document.createElement('span');
                 badge.className = 'subtitle-badge';
                 const search = states.get(String(row.node.id))?.search;
@@ -14378,11 +14327,11 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                     ? '已找到字幕 · 待补齐'
                     : embedded?.chinese
                       ? '内嵌中文 · 已补齐'
-                      : coverage2 !== 'complete' && embedded?.metadataUnconfirmed
+                      : coverage !== 'complete' && embedded?.metadataUnconfirmed
                         ? '有字幕轨 · 中文待确认' + (state ? ' · ' + state : '')
-                        : coverage2 !== 'complete' && embedded?.unsupported
+                        : coverage !== 'complete' && embedded?.unsupported
                           ? '内嵌字幕尚未检测' + (state ? ' · ' + state : '')
-                          : label + (state && coverage2 !== 'complete' ? ' · ' + state : '');
+                          : label + (state && coverage !== 'complete' ? ' · ' + state : '');
                 if (row.parsed.episode != null && mode) {
                     const episode = document.createElement('strong');
                     episode.textContent = subtitleEpisodeRangeSummary([row]);
@@ -14393,8 +14342,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                 const reason =
                     !pending &&
                     (row.error ||
-                        (coverage2 !== 'complete' &&
-                            subtitleCandidateNameIssue(row, row.selectedCandidate)) ||
+                        (coverage !== 'complete' && subtitleCandidateNameIssue(row, row.selectedCandidate)) ||
                         (row.coverageUnconfirmed && row.searchMessage) ||
                         (embedded?.unconfirmed && embedded.message) ||
                         failedSource?.error ||
@@ -14585,10 +14533,10 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                                 !awaitingCheck(row) &&
                                 subtitleCoverageState(row) === 'missing'
                         );
-                        const summary2 = document.createElement('p');
-                        summary2.className = 'subtitle-group-count';
-                        summary2.textContent = '共 ' + rows.length + ' 集';
-                        box.append(summary2);
+                        const summary = document.createElement('p');
+                        summary.className = 'subtitle-group-count';
+                        summary.textContent = '共 ' + rows.length + ' 集';
+                        box.append(summary);
                         const count = (label, subset, includeRange = true) => {
                             const line = document.createElement('p');
                             const range =
@@ -14722,7 +14670,6 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                     if (footer.childElementCount) box.append(footer);
                     host.append(box);
                 }
-            if (!ui.get('mediaRows').hidden) ui.get('subtitleSummary').hidden = true;
             results.scrollTop = scrollTop;
             if (focusKey)
                 [...host.querySelectorAll('[data-subtitle-focus]')]
