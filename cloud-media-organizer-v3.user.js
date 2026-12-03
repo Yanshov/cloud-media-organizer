@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      1.0.71
+// @version      1.0.72
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
     'use strict';
-    const VERSION = '1.0.71';
+    const VERSION = '1.0.72';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const nativeFetch = page.fetch.bind(page);
     const capture = { token: '' };
@@ -680,16 +680,23 @@ SOFTWARE.
         }
         const utilities = create('div', 'tool-utilities');
         for (const node of [...pane.children]) {
-            if (node.id.endsWith('Settings') || (node.tagName === 'INPUT' && node.hidden)) continue;
+            if (
+                node.id.endsWith('Settings') ||
+                node.id === 'subtitleDiagnostics' ||
+                (node.tagName === 'INPUT' && node.hidden)
+            )
+                continue;
             node.classList.add('tool-card');
             utilities.append(node);
         }
         const footer = create('footer', 'tool-statusbar');
         footer.append(status, utilities);
         const surface = create('div', 'tool-surface');
+        const organizer = create('section', 'workspace-card workspace-organizer');
+        organizer.append(create('h3', 'workspace-card-title', '字幕与整理'), surface, footer);
         layout.append(main);
         surface.append(commands, layout);
-        pane.append(surface, footer);
+        pane.append(organizer);
     }
     let toolWorkspace = null;
     function makePanel(html) {
@@ -721,19 +728,19 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .workspace-movie-search{display:flex;align-items:center;gap:6px;flex:1;min-width:0;font-size:14px;cursor:default}
 .workspace-movie-search input{width:clamp(100px,22cqw,260px);flex:0 1 auto;margin:0;padding:5px 9px;user-select:text}
 .workspace-movie-search button{padding:5px 9px;white-space:nowrap;flex:none}
-#movieImportTasks{flex:none;margin-bottom:12px;border:1px solid var(--border);border-radius:8px;background:var(--panel)}
-.movie-import-tasks-header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px}
-.movie-import-tasks-header h3,.movie-import-task h4,.movie-import-task p{margin:0}
+#movieImportTasks{display:flex;flex-direction:column;min-height:0;flex:1}
+.movie-import-tasks-header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 12px 8px}
+.movie-import-task h4,.movie-import-task p{margin:0}
 #movieImportTaskSummary,.movie-import-task-name,.movie-import-task-id{color:var(--muted);font-size:13px}
 #movieImportTaskSummary{margin:3px 0 0}
-#movieImportTaskList{list-style:none;margin:0;padding:0;max-height:32cqh;overflow:auto;overscroll-behavior:contain}
+#movieImportTaskList{list-style:none;margin:0;padding:0;overflow:auto;overscroll-behavior:contain}
 .movie-import-task{display:grid;gap:3px;padding:8px 12px;border-top:1px solid var(--border);overflow-wrap:anywhere;font-size:14px}
 .movie-import-task-status{font-weight:600}
-#movieResults{flex:none;margin-bottom:16px;padding-bottom:12px;border-bottom:1px solid var(--border)}
+#movieResults{display:flex;flex-direction:column;min-height:0;flex:1;padding:0 12px 12px}
 #movieSearchSummary{margin:0 0 6px;color:var(--muted);font-size:14px}
-#movieSearchResults{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:8px;max-height:36cqh;overflow:auto;overscroll-behavior:contain}
+#movieSearchResults{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:8px;overflow:auto;overscroll-behavior:contain}
 #movieSearchResults.movie-search-masonry{grid-auto-rows:4px;row-gap:0;scrollbar-gutter:stable}
-:is(#movieSearchResults,#movieImportTaskList,.tool-statusbar,#log){scrollbar-color:var(--edge) transparent}
+:is(#movieSearchResults,#movieImportTaskList,.tool-statusbar,.tool-surface,#subtitleLog,#log){scrollbar-color:var(--edge) transparent}
 #movieSearchResults:empty{display:none}
 .movie-card{min-width:0;padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--panel)}
 .movie-card-heading,.movie-card-actions,.movie-card-episode{display:flex;align-items:center;flex-wrap:wrap;gap:6px 9px}
@@ -759,8 +766,16 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 #pinWorkspace,#closeWorkspace{display:grid;place-items:center;width:32px;height:32px;padding:0;background:transparent;border-color:transparent;color:var(--muted)}#pinWorkspace svg,#closeWorkspace svg{width:16px;height:16px}#pinWorkspace[aria-pressed=true]{color:var(--accent);background:var(--tint)}
 .workspace-body{flex:1;min-width:0;min-height:0;display:flex}
 .tool-pane{display:grid;grid-template-columns:minmax(0,1fr);width:100%;min-width:0;min-height:0}
-:is(#subtitlePane,#mediaPane){grid-template-rows:minmax(0,1fr) auto;background:var(--surface)}
-.tool-surface{display:flex;flex-direction:column;min-width:0;min-height:0;overflow:auto;scrollbar-width:none;overscroll-behavior:contain;padding:25px var(--surface-pad) 0;background:var(--surface)}
+#subtitlePane{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:repeat(2,minmax(0,1fr));gap:10px;padding:10px;background:var(--panel)}
+.workspace-card{display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;border:1px solid var(--border);border-radius:8px;background:var(--surface)}
+.workspace-card-title{margin:0;padding:9px 12px;font-size:16px;line-height:1.4}
+.workspace-search-card{grid-area:1/1}
+.workspace-task-card{grid-area:1/2}
+.workspace-organizer{grid-area:2/1}
+.workspace-log-card{grid-area:2/2}
+.workspace-search-card .workspace-movie-search{flex:none;padding:0 12px 8px}
+.workspace-search-card .workspace-movie-search input{flex:1;width:auto}
+.tool-surface{display:flex;flex:1;flex-direction:column;min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain;padding:0 12px;background:var(--surface)}
 .tool-commandbar,.tool-statusbar{flex-shrink:0}
 .panel-actions,.tool-commandbar{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
 .panel-actions{margin:12px 0}.tool-commandbar{margin-bottom:16px;padding-bottom:14px;border-bottom:1px solid var(--border)}
@@ -844,7 +859,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .tool-status-text{flex:1;min-width:180px}.tool-status-text p{margin:0;line-height:1.5;font-size:14px}.tool-status-text p:empty{display:none}.tool-status-text progress{accent-color:var(--accent);height:6px!important;margin:6px 0!important}.tool-status-text label{margin:0;font-size:12px}
 .tool-utilities{display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-left:auto}.tool-utilities>.tool-card{padding:0;border:0;background:transparent;margin:0}.tool-utilities summary{padding:2px 0;font-size:14px;font-weight:500;color:var(--muted)}
 .tool-statusbar:has(.tool-utilities>details[open]){display:block}.tool-utilities:has(>details[open]){display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin-top:10px}.tool-utilities>details[open]{grid-column:1/-1;color:var(--text);min-width:0}
-:is(#subtitlePane,#mediaPane) .tool-statusbar{align-items:flex-end;margin:0 var(--surface-pad);max-height:58cqh;overflow:auto;overscroll-behavior:contain}
+:is(#subtitlePane,#mediaPane) .tool-statusbar{align-items:flex-end;margin:0 12px;max-height:28%;overflow:auto;overscroll-behavior:contain}
 :is(#subtitlePane,#mediaPane) .tool-status-text{min-width:0}
 #subtitleTask{color:var(--text);font-size:15px;font-weight:650;line-height:1.45}#subtitleScope,#subtitleProgress{overflow-wrap:anywhere}
 
@@ -855,8 +870,10 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 #subtitleScope{overflow-wrap:anywhere}
 #subtitleDeleteList{overflow-wrap:anywhere}
 #log{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.7 Consolas,"Microsoft YaHei",monospace;max-height:180px;overflow:auto}#log:empty{display:none}#log>div+div{margin-top:6px}
-#subtitleDiagnostics .panel-actions{margin:4px 0 8px}
-#subtitleLog{display:block;width:100%;height:clamp(40px,calc(37cqh - 163px),150px);resize:none;overflow:auto;scrollbar-width:none;overscroll-behavior:contain}
+.workspace-log-header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.workspace-log-header .panel-actions{margin:0 12px 0 auto;gap:6px}
+.workspace-log-header button{padding:4px 8px;font-size:14px}
+#subtitleLog{flex:1;min-height:0;width:calc(100% - 24px);margin:0 12px 12px;resize:none;overflow:auto;overscroll-behavior:contain}
 @container(max-height:660px){
     #subtitlePane .tool-commandbar{margin-block:8px}
     #subtitlePane .tool-list-heading{margin-bottom:6px}
@@ -866,7 +883,6 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
     #subtitleRows .subtitle-result{margin-top:4px}
     #subtitleRows .subtitle-result+.subtitle-result{padding-top:4px}
     #subtitleRows .subtitle-result select{padding-block:4px}
-    #subtitleLog{height:38px}
 }
 .sync-preview{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:14px;margin-bottom:14px}.sync-preview h4{margin:0 0 8px}.sync-preview p{margin:6px 0}
 .credential-head{display:flex;justify-content:space-between;align-items:center;gap:12px}.credential-head a{font-size:15px;flex-shrink:0}
@@ -914,7 +930,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 #settingsModels .sync-item:has(#mediaAISettings)>section{display:grid;grid-template-columns:minmax(0,.95fr) minmax(0,1.05fr);grid-auto-rows:max-content;column-gap:10px;align-content:start}#mediaAISettings>*{grid-column:1/-1}#mediaAISettings>label:has(#mediaAIProvider,#mediaAIModelSelect){grid-column:auto;min-width:0}#mediaAIState:empty{display:none}
 #toggle{display:grid;place-items:center;width:50px;height:50px;padding:0;border-radius:12px;background:var(--button);color:var(--button-text);box-shadow:0 5px 20px #0003}#toggle:hover:not(:disabled){background:var(--button-hover)}#toggle svg{width:24px;height:24px;pointer-events:none}#toggle[aria-expanded=true]{visibility:hidden}
 @container(max-width:1050px){
-    .tool-surface{padding-top:14px}.settings-main{padding-block:14px}
+    .settings-main{padding-block:14px}
     .settings-heading{padding-bottom:10px;margin-bottom:10px}.settings-heading h3{font-size:28px}
     #settingsModels{gap:10px}#settingsModels .sync-item{padding:10px}#settingsModels .sync-item>section{gap:2px}
     .settings-appearance label{font-size:14px}
@@ -956,11 +972,6 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         <div class="workspace-overlay" hidden><div class="box" id="toolDialog" role="dialog" aria-modal="false" aria-labelledby="workspaceTitle" tabindex="-1">
         <header class="workspace-header">
             <h2 id="workspaceTitle">影视整理</h2>
-            <form id="movieSearch" class="workspace-movie-search" aria-label="搜索影视资源入库">
-                <input id="movieSearchQuery" type="search" placeholder="搜索电影或剧集" aria-label="电影名或剧名，可加年份" autocomplete="off" maxlength="160" required>
-                <button type="submit">搜索</button>
-                <button id="showMovieImportTasks" type="button" aria-controls="movieImportTasks" aria-expanded="false">入库任务</button>
-            </form>
             <div class="workspace-window-actions">
                 <button id="settingsWorkspace" type="button" aria-controls="workspaceSettings" aria-expanded="false">设置</button>
                 <button id="pinWorkspace" type="button" aria-pressed="false" title="锁定窗口位置">固定位置</button>
@@ -968,19 +979,13 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             </div>
         </header>
         <div class="workspace-body">
-            <section id="movieImportTasks" aria-labelledby="movieImportTasksTitle" hidden>
-                <div class="movie-import-tasks-header">
-                    <div><h3 id="movieImportTasksTitle">入库任务</h3><p id="movieImportTaskSummary">本页暂无入库任务</p></div>
-                    <button id="closeMovieImportTasks" type="button">收起</button>
-                </div>
-                <ul id="movieImportTaskList" tabindex="0" aria-label="入库任务列表"></ul>
-                <template id="movieImportTaskRow"><li class="movie-import-task">
-                    <h4></h4>
-                    <p class="movie-import-task-name"></p>
-                    <p class="movie-import-task-status"></p>
-                    <p class="movie-import-task-id" hidden></p>
-                </li></template>
-            </section>
+          <section class="workspace-card workspace-search-card" aria-labelledby="movieSearchTitle">
+            <h3 id="movieSearchTitle" class="workspace-card-title">影视搜索</h3>
+            <form id="movieSearch" class="workspace-movie-search" aria-label="搜索影视资源入库">
+                <input id="movieSearchQuery" type="search" placeholder="搜索电影或剧集" aria-label="电影名或剧名，可加年份" autocomplete="off" maxlength="160" required>
+                <button type="submit">搜索</button>
+                <button id="showMovieImportTasks" type="button" aria-controls="movieImportTasks" aria-expanded="true">入库任务</button>
+            </form>
             <section id="movieResults" aria-label="影视搜索结果" hidden>
                 <p id="movieSearchSummary" role="status"></p>
                 <div id="movieSearchResults" tabindex="0" aria-label="作品列表"></div>
@@ -1015,6 +1020,23 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                     </div>
                 </div></template>
             </section>
+          </section>
+          <section class="workspace-card workspace-task-card" aria-labelledby="movieImportTasksTitle">
+            <h3 id="movieImportTasksTitle" class="workspace-card-title">入库任务</h3>
+            <div id="movieImportTasks">
+                <div class="movie-import-tasks-header">
+                    <p id="movieImportTaskSummary">本页暂无入库任务</p>
+                    <button id="closeMovieImportTasks" type="button">收起</button>
+                </div>
+                <ul id="movieImportTaskList" tabindex="0" aria-label="入库任务列表"></ul>
+                <template id="movieImportTaskRow"><li class="movie-import-task">
+                    <h4></h4>
+                    <p class="movie-import-task-name"></p>
+                    <p class="movie-import-task-status"></p>
+                    <p class="movie-import-task-id" hidden></p>
+                </li></template>
+            </div>
+          </section>
             <section id="subtitlePane" class="tool-pane" aria-labelledby="workspaceTitle" tabindex="0"></section>
             <section id="workspaceSettings" class="tool-pane" aria-labelledby="settingsTitle" hidden>
                 <div class="settings-main">
@@ -1250,7 +1272,10 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             arrangeToolPane(pane);
             const movieResults = root.querySelector('#movieResults');
             const movieImportTasks = root.querySelector('#movieImportTasks');
-            pane.querySelector('.tool-surface').prepend(movieImportTasks, movieResults);
+            const searchCard = root.querySelector('.workspace-search-card');
+            const diagnostics = pane.querySelector('#subtitleDiagnostics');
+            pane.prepend(searchCard, root.querySelector('.workspace-task-card'));
+            if (diagnostics) pane.append(diagnostics);
             const elements = /* @__PURE__ */ new Map();
             const settingsSections = [];
             const ui = {
@@ -13719,7 +13744,10 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             <p>清理字幕搜索、压缩包、TMDB 查询缓存和当前账号的字幕正文核验缓存。不会清除密钥、整理记录或上传恢复记录。</p>
             <div class="panel-actions"><button id="clearAppCache" type="button">清理缓存</button><span id="cacheClearState" role="status" aria-live="polite"></span></div>
             </section>
-            <details id="subtitleDiagnostics" name="subtitleFooter"><summary>详细日志</summary><div class="panel-actions"><button id="copySubtitleLog">复制日志</button><button id="clearSubtitleLog">清空日志</button></div><textarea id="subtitleLog" readonly spellcheck="false" aria-label="字幕运行日志"></textarea></details>
+            <section id="subtitleDiagnostics" class="workspace-card workspace-log-card" aria-labelledby="subtitleDiagnosticsTitle">
+                <div class="workspace-log-header"><h3 id="subtitleDiagnosticsTitle" class="workspace-card-title">日志</h3><div class="panel-actions"><button id="copySubtitleLog">复制日志</button><button id="clearSubtitleLog">清空日志</button></div></div>
+                <textarea id="subtitleLog" readonly spellcheck="false" aria-label="字幕运行日志"></textarea>
+            </section>
 `,
             'subtitle'
         );
