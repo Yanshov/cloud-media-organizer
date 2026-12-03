@@ -1154,7 +1154,13 @@ function initSubtitles(flow) {
     const ui = makePanel(
         mediaOrganizerMarkup() +
             `
-            <div class="panel-actions"><button id="readSubtitles">查找并补齐字幕</button><button id="stopSubtitles" hidden>停止</button><button id="reviewSubtitleDeletes" disabled>删除字幕<span id="subtitleDeleteCount"></span></button></div>
+            <div class="panel-actions">
+                <div class="subtitle-command-group">
+                    <button id="readSubtitles">查找并补齐字幕</button>
+                    <button id="reviewSubtitleDeletes" disabled>删除字幕<span id="subtitleDeleteCount"></span></button>
+                </div>
+                <button id="stopSubtitles" hidden>停止</button>
+            </div>
             <input id="subtitleImportFiles" type="file" accept=".srt,.ass,.ssa,.vtt,.zip,.rar" multiple hidden>
             <button id="subtitleImportDrop" type="button"><strong>拖放字幕文件，或点击选择</strong><span>SRT、ASS、SSA、VTT、ZIP、RAR</span></button>
             <p id="subtitleTask">等待操作</p>
@@ -1163,7 +1169,6 @@ function initSubtitles(flow) {
             <progress id="subtitleMeter" max="1" value="0" hidden style="width:100%;accent-color:#666"></progress>
             <div id="subtitleResults" role="region" aria-labelledby="subtitleResultsTitle" tabindex="0">
                 <div id="subtitleSummary" hidden class="sync-preview"></div>
-                <p id="subtitleEmpty">先勾选目录或视频，再点击“识别并检查”。</p>
                 <div id="subtitleRows"></div>
             </div>
             <details id="subtitleDeletePreview" name="subtitleFooter" hidden><summary id="subtitleDeleteHeading">确认删除清单</summary><div id="subtitleDeleteList" style="white-space:pre-wrap"></div><div class="panel-actions"><button id="confirmSubtitleDeletes">确认并移入回收站</button><button id="cancelSubtitleDeletes">取消</button></div></details>
@@ -2105,7 +2110,6 @@ function initSubtitles(flow) {
                 if (footer.childElementCount) box.append(footer);
                 host.append(box);
             }
-        ui.get('subtitleEmpty').hidden = !!host.childElementCount || !ui.get('mediaRows').hidden;
         if (!ui.get('mediaRows').hidden) ui.get('subtitleSummary').hidden = true;
         results.scrollTop = scrollTop;
         if (focusKey)
@@ -3535,7 +3539,6 @@ function initSubtitles(flow) {
     };
     flow.showWork = () => {
         ui.get('subtitleRows').hidden = true;
-        ui.get('subtitleEmpty').hidden = true;
         ui.get('mediaRows').hidden = false;
     };
     flow.closeWork = () => {

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      1.0.79
+// @version      1.0.80
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
     'use strict';
-    const VERSION = '1.0.79';
+    const VERSION = '1.0.80';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const nativeFetch = page.fetch.bind(page);
     const capture = { token: '' };
@@ -785,6 +785,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .panel-actions,.tool-commandbar{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
 .panel-actions{margin:12px 0}.tool-commandbar{margin-bottom:16px;padding-bottom:14px;border-bottom:1px solid var(--border)}
 .tool-commandbar>.panel-actions{margin:0}
+.subtitle-command-group{display:flex;align-items:center;gap:8px;white-space:nowrap}
 .tool-commandbar button{min-height:38px;padding:7px 11px;font-size:15px}
 .command-icon{display:inline-block;width:16px;height:16px;margin-right:6px;vertical-align:-3px;pointer-events:none}
 :is(#scanMedia,#readSubtitles,#runMedia){background:var(--button);border-color:var(--button);color:var(--button-text);font-weight:600}
@@ -855,7 +856,6 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .sync-location{display:grid;grid-template-columns:6.5em minmax(0,1fr);gap:8px;line-height:1.7}.sync-location span:last-child{white-space:pre-wrap;overflow-wrap:anywhere}.sync-location span:first-child{color:var(--muted)}
 .sync-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px;padding-top:12px;border-top:1px solid var(--border)}
 
-#subtitleEmpty{padding:28px 24px;margin:0;text-align:center;border:1px dashed var(--border);border-radius:8px;color:var(--muted);font-size:13px;background:var(--surface)}
 #mediaPreviewPanel:not(:has(#mediaPreview:not(:empty))){display:none}
 #mediaPreview{white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;margin-top:8px}
 .tool-statusbar{display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-top:14px;padding:8px 0 10px;border-top:1px solid var(--border);font-size:14px;color:var(--muted)}
@@ -13743,7 +13743,13 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
         const ui = makePanel(
             mediaOrganizerMarkup() +
                 `
-            <div class="panel-actions"><button id="readSubtitles">查找并补齐字幕</button><button id="stopSubtitles" hidden>停止</button><button id="reviewSubtitleDeletes" disabled>删除字幕<span id="subtitleDeleteCount"></span></button></div>
+            <div class="panel-actions">
+                <div class="subtitle-command-group">
+                    <button id="readSubtitles">查找并补齐字幕</button>
+                    <button id="reviewSubtitleDeletes" disabled>删除字幕<span id="subtitleDeleteCount"></span></button>
+                </div>
+                <button id="stopSubtitles" hidden>停止</button>
+            </div>
             <input id="subtitleImportFiles" type="file" accept=".srt,.ass,.ssa,.vtt,.zip,.rar" multiple hidden>
             <button id="subtitleImportDrop" type="button"><strong>拖放字幕文件，或点击选择</strong><span>SRT、ASS、SSA、VTT、ZIP、RAR</span></button>
             <p id="subtitleTask">等待操作</p>
@@ -13752,7 +13758,6 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             <progress id="subtitleMeter" max="1" value="0" hidden style="width:100%;accent-color:#666"></progress>
             <div id="subtitleResults" role="region" aria-labelledby="subtitleResultsTitle" tabindex="0">
                 <div id="subtitleSummary" hidden class="sync-preview"></div>
-                <p id="subtitleEmpty">先勾选目录或视频，再点击“识别并检查”。</p>
                 <div id="subtitleRows"></div>
             </div>
             <details id="subtitleDeletePreview" name="subtitleFooter" hidden><summary id="subtitleDeleteHeading">确认删除清单</summary><div id="subtitleDeleteList" style="white-space:pre-wrap"></div><div class="panel-actions"><button id="confirmSubtitleDeletes">确认并移入回收站</button><button id="cancelSubtitleDeletes">取消</button></div></details>
@@ -14709,7 +14714,6 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                     if (footer.childElementCount) box.append(footer);
                     host.append(box);
                 }
-            ui.get('subtitleEmpty').hidden = !!host.childElementCount || !ui.get('mediaRows').hidden;
             if (!ui.get('mediaRows').hidden) ui.get('subtitleSummary').hidden = true;
             results.scrollTop = scrollTop;
             if (focusKey)
@@ -16171,7 +16175,6 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
         };
         flow.showWork = () => {
             ui.get('subtitleRows').hidden = true;
-            ui.get('subtitleEmpty').hidden = true;
             ui.get('mediaRows').hidden = false;
         };
         flow.closeWork = () => {
