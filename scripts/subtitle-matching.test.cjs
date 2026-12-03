@@ -2435,6 +2435,45 @@ function onlineChoices(matcher, row, name, context = {}) {
     );
 }
 
+test('Code Geass R2 Japanese archive members match the second season only', () => {
+    const matcher = loadMatcher();
+    const name =
+        '[アニメ BD] コードギアス 反逆のルルーシュR2 第16話 「超合集国決議第壱號」 (1920x1080 x264 AAC).SC.ass';
+    const archive = '反叛的鲁路修第二季1-25（全集）.rar';
+    const row = {
+        node: { name: '反叛的鲁路修.2006.S02E16.1080p.mkv' },
+        parsed: {
+            tv: true,
+            tmdbId: '31724',
+            query: '反叛的鲁路修',
+            aliases: ['コードギアス 反逆のルルーシュ'],
+            year: '2006',
+            workResolved: true,
+            season: 2,
+            episode: 16,
+            seasons: [1, 2].map((season_number) => ({
+                season_number,
+                episode_count: 25,
+                name: 'Season ' + season_number,
+            })),
+        },
+    };
+    const importMember = (target, member, path = member) =>
+        matcher.matchSubtitleImport(member, [target], archive, { manual: true, path });
+    assert.equal(importMember(row, name, 'Code Geass R2简体/' + name).row, row);
+    assert.equal(onlineChoices(matcher, row, name).length, 1);
+
+    const firstSeason = { ...row, parsed: { ...row.parsed, season: 1 } };
+    assert.equal(importMember(firstSeason, name).row, undefined);
+    assert.equal(onlineChoices(matcher, firstSeason, name).length, 0);
+    const unrelated = { ...row, parsed: { ...row.parsed, tmdbId: '0' } };
+    assert.equal(importMember(unrelated, name).row, undefined);
+    assert.equal(onlineChoices(matcher, row, name.replace('.SC.ass', '.混剪.SC.ass')).length, 0);
+    const preview = '[アニメ BD] コードギアス 反逆のルルーシュR2 Vol.08 映像特典 「第16話 次回予告」.SC.ass';
+    assert.equal(importMember(row, preview, '特典(预告翻译)/' + preview).row, undefined);
+    assert.equal(onlineChoices(matcher, row, preview).length, 0);
+});
+
 test('the verified Sakamoto release number maps to the special in all three paths', () => {
     const matcher = loadMatcher();
     const name = '[ReinForce] Sakamoto desu ga - 13 (BDRip 1920x1080 x264 FLAC).ass';

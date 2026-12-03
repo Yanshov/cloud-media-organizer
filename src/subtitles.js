@@ -218,6 +218,7 @@ const SUBTITLE_RELEASE_EPISODE_MAP = {
 };
 // TMDB also lists these as work aliases, which carry no season number on their own.
 const SUBTITLE_SEASON_ALIASES = {
+    '31724:2': ['コードギアス 反逆のルルーシュR2'],
     '82739:2': [
         '青春猪头少年不会梦到圣诞服女郎',
         '青春豬頭少年不會夢到聖誕服女郎',
@@ -542,7 +543,8 @@ function subtitleCandidateFilter(parsed, fields, name, semanticReview = false) {
     const opaque = /^[a-f0-9]{40}\.(?:srt|ass|ssa|vtt)$/i.test(text);
     const formatIssue = subtitle3dIssue(text, ...fields);
     if (formatIssue) return { excluded: '内容', matchReason: formatIssue };
-    if (/(?:^|[^a-z])(?:MAD|AMV)(?=$|[^a-z])|混剪|合集|剪辑|恶搞|鬼畜|\d+帧/i.test(text))
+    const releaseLabel = parsed.tv ? text.replace(/(第\s*\d{1,3}\s*[話话集]\s*)「[^」]+」/g, '$1') : text;
+    if (/(?:^|[^a-z])(?:MAD|AMV)(?=$|[^a-z])|混剪|合集|剪辑|恶搞|鬼畜|\d+帧/i.test(releaseLabel))
         return { excluded: '内容' };
     if (subtitleNetworkEditionMismatch(parsed, [...fields, text]))
         return { excluded: '内容', matchReason: '网络版不能作为电影版字幕' };

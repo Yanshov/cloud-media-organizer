@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      1.0.65
+// @version      1.0.66
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
     'use strict';
-    const VERSION = '1.0.65';
+    const VERSION = '1.0.66';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const nativeFetch = page.fetch.bind(page);
     const capture = { token: '' };
@@ -7964,6 +7964,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
         65944: { title: 'Sakamoto desu ga', episode: 13, target: [0, 1] },
     };
     const SUBTITLE_SEASON_ALIASES = {
+        '31724:2': ['コードギアス 反逆のルルーシュR2'],
         '82739:2': [
             '青春猪头少年不会梦到圣诞服女郎',
             '青春豬頭少年不會夢到聖誕服女郎',
@@ -8281,7 +8282,8 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
         const opaque = /^[a-f0-9]{40}\.(?:srt|ass|ssa|vtt)$/i.test(text);
         const formatIssue = subtitle3dIssue(text, ...fields);
         if (formatIssue) return { excluded: '内容', matchReason: formatIssue };
-        if (/(?:^|[^a-z])(?:MAD|AMV)(?=$|[^a-z])|混剪|合集|剪辑|恶搞|鬼畜|\d+帧/i.test(text))
+        const releaseLabel = parsed.tv ? text.replace(/(第\s*\d{1,3}\s*[話话集]\s*)「[^」]+」/g, '$1') : text;
+        if (/(?:^|[^a-z])(?:MAD|AMV)(?=$|[^a-z])|混剪|合集|剪辑|恶搞|鬼畜|\d+帧/i.test(releaseLabel))
             return { excluded: '内容' };
         if (subtitleNetworkEditionMismatch(parsed, [...fields, text]))
             return { excluded: '内容', matchReason: '网络版不能作为电影版字幕' };
