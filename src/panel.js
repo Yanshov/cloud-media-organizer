@@ -190,6 +190,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 #movieResults{flex:none;margin-bottom:16px;padding-bottom:12px;border-bottom:1px solid var(--border)}
 #movieSearchSummary{margin:0 0 6px;color:var(--muted);font-size:14px}
 #movieSearchResults{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:8px;max-height:36cqh;overflow:auto;overscroll-behavior:contain}
+#movieSearchResults.movie-search-masonry{grid-auto-rows:4px;row-gap:0;scrollbar-gutter:stable}
 #movieSearchResults:empty{display:none}
 .movie-card{min-width:0;padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--panel)}
 .movie-card-heading,.movie-card-actions,.movie-card-episode{display:flex;align-items:center;flex-wrap:wrap;gap:6px 9px}

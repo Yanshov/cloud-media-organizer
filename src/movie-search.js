@@ -719,6 +719,27 @@ function createMovieImportTaskList(form, panel) {
     };
 }
 
+/** Fits each result card to its content height so cards can stack in either column. */
+function layoutMovieSearchCards(results) {
+    if (typeof ResizeObserver !== 'function' || typeof MutationObserver !== 'function') return;
+    results.classList.add('movie-search-masonry');
+    const resize = new ResizeObserver((entries) => {
+        for (const { target, borderBoxSize } of entries) {
+            const height = borderBoxSize?.[0]?.blockSize ?? target.offsetHeight;
+            if (!height) continue;
+            // Each grid row is 4 px. Reserve another 8 px below the card.
+            const span = 'span ' + Math.ceil((height + 8) / 4);
+            if (target.style.gridRowEnd !== span) target.style.gridRowEnd = span;
+        }
+    });
+    new MutationObserver((records) => {
+        for (const { addedNodes, removedNodes } of records) {
+            for (const node of removedNodes) if (node.nodeType === 1) resize.unobserve(node);
+            for (const node of addedNodes) if (node.nodeType === 1) resize.observe(node);
+        }
+    }).observe(results, { childList: true });
+}
+
 /** Connects title search and independent resource cards to the workspace. */
 function initMovieSearch(ui, log, processImport) {
     const form = ui.movieSearch;
@@ -726,6 +747,7 @@ function initMovieSearch(ui, log, processImport) {
     const section = ui.movieResults;
     const summary = section.querySelector('#movieSearchSummary');
     const results = section.querySelector('#movieSearchResults');
+    layoutMovieSearchCards(results);
     const template = section.querySelector('#movieSearchCard');
     const seasonTemplate = section.querySelector('#movieSearchSeason');
     const releaseTemplate = section.querySelector('#movieSearchRelease');

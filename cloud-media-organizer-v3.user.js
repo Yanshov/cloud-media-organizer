@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      1.0.63
+// @version      1.0.64
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
     'use strict';
-    const VERSION = '1.0.63';
+    const VERSION = '1.0.64';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const nativeFetch = page.fetch.bind(page);
     const capture = { token: '' };
@@ -732,6 +732,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 #movieResults{flex:none;margin-bottom:16px;padding-bottom:12px;border-bottom:1px solid var(--border)}
 #movieSearchSummary{margin:0 0 6px;color:var(--muted);font-size:14px}
 #movieSearchResults{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:8px;max-height:36cqh;overflow:auto;overscroll-behavior:contain}
+#movieSearchResults.movie-search-masonry{grid-auto-rows:4px;row-gap:0;scrollbar-gutter:stable}
 #movieSearchResults:empty{display:none}
 .movie-card{min-width:0;padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--panel)}
 .movie-card-heading,.movie-card-actions,.movie-card-episode{display:flex;align-items:center;flex-wrap:wrap;gap:6px 9px}
@@ -5036,12 +5037,31 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             };
         };
     }
+    function layoutMovieSearchCards(results) {
+        if (typeof ResizeObserver !== 'function' || typeof MutationObserver !== 'function') return;
+        results.classList.add('movie-search-masonry');
+        const resize = new ResizeObserver((entries) => {
+            for (const { target, borderBoxSize } of entries) {
+                const height = borderBoxSize?.[0]?.blockSize ?? target.offsetHeight;
+                if (!height) continue;
+                const span = 'span ' + Math.ceil((height + 8) / 4);
+                if (target.style.gridRowEnd !== span) target.style.gridRowEnd = span;
+            }
+        });
+        new MutationObserver((records) => {
+            for (const { addedNodes, removedNodes } of records) {
+                for (const node of removedNodes) if (node.nodeType === 1) resize.unobserve(node);
+                for (const node of addedNodes) if (node.nodeType === 1) resize.observe(node);
+            }
+        }).observe(results, { childList: true });
+    }
     function initMovieSearch(ui, log, processImport) {
         const form = ui.movieSearch;
         const input = form.querySelector('#movieSearchQuery');
         const section = ui.movieResults;
         const summary = section.querySelector('#movieSearchSummary');
         const results = section.querySelector('#movieSearchResults');
+        layoutMovieSearchCards(results);
         const template = section.querySelector('#movieSearchCard');
         const seasonTemplate = section.querySelector('#movieSearchSeason');
         const releaseTemplate = section.querySelector('#movieSearchRelease');
