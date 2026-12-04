@@ -347,6 +347,8 @@ async function matchImportedMovies(rows, { session, source }, check, log) {
 function createMovieImportQueue(processImport, log, schedule = setTimeout, onIdle = () => {}) {
     const pending = new Map();
     const ready = new Map();
+    const activeBatches = new Set();
+    const batchWaitLimit = 30_000;
     let running = false;
     let processing = 0;
     let pollDelay = 1000;
@@ -411,16 +413,20 @@ function createMovieImportQueue(processImport, log, schedule = setTimeout, onIdl
                         pending.delete(job.key);
                         progressed = true;
                         if (job.batch) job.report('已落盘 · 等待本批云添加结束');
-                        ready.set(job.key, { job, task });
+                        ready.set(job.key, { job, task, readyAt: Date.now() });
                     }
                 }
             }
         } finally {
             const waitingBatches = new Set([...pending.values()].map((job) => job.batch));
-            const completed = [...ready.values()].filter(
-                ({ job }) => !job.batch || (!job.batch.submitting && !waitingBatches.has(job.batch))
-            );
-            for (const entries of groupBatch(completed, ({ job }) => job.batch)) {
+            const now = Date.now();
+            for (const entries of groupBatch([...ready.values()], ({ job }) => job.batch)) {
+                const { batch } = entries[0].job;
+                if (batch?.submitting || activeBatches.has(batch)) continue;
+                if (batch && waitingBatches.has(batch)) {
+                    if (now - entries[0].readyAt < batchWaitLimit) continue;
+                    log('部分云添加仍在等待 · 先处理已落盘的 ' + entries.length + ' 集');
+                }
                 for (const { job, task } of entries) {
                     ready.delete(job.key);
                     job.report(
@@ -430,6 +436,7 @@ function createMovieImportQueue(processImport, log, schedule = setTimeout, onIdl
                         'checking'
                     );
                 }
+                if (batch) activeBatches.add(batch);
                 processing++;
                 void Promise.resolve()
                     .then(() => processImport(entries))
@@ -438,6 +445,7 @@ function createMovieImportQueue(processImport, log, schedule = setTimeout, onIdl
                             job.report('自动处理待确认 · ' + error.message, 'attention');
                     })
                     .finally(() => {
+                        if (batch) activeBatches.delete(batch);
                         processing--;
                         notifyIdle();
                     });

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      2.0.7
+// @version      2.0.8
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
   'use strict';
-  const VERSION = '2.0.7';
+  const VERSION = '2.0.8';
   const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
   const nativeFetch = page.fetch.bind(page);
   const capture = { token: '' };
@@ -4699,6 +4699,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
   function createMovieImportQueue(processImport, log, schedule = setTimeout, onIdle = () => {}) {
     const pending = /* @__PURE__ */ new Map();
     const ready2 = /* @__PURE__ */ new Map();
+    const activeBatches = /* @__PURE__ */ new Set();
+    const batchWaitLimit = 3e4;
     let running = false;
     let processing = 0;
     let pollDelay = 1e3;
@@ -4763,16 +4765,20 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
               pending.delete(job.key);
               progressed = true;
               if (job.batch) job.report('已落盘 · 等待本批云添加结束');
-              ready2.set(job.key, { job, task });
+              ready2.set(job.key, { job, task, readyAt: Date.now() });
             }
           }
         }
       } finally {
         const waitingBatches = new Set([...pending.values()].map((job) => job.batch));
-        const completed = [...ready2.values()].filter(
-          ({ job }) => !job.batch || (!job.batch.submitting && !waitingBatches.has(job.batch))
-        );
-        for (const entries of groupBatch(completed, ({ job }) => job.batch)) {
+        const now = Date.now();
+        for (const entries of groupBatch([...ready2.values()], ({ job }) => job.batch)) {
+          const { batch } = entries[0].job;
+          if (batch?.submitting || activeBatches.has(batch)) continue;
+          if (batch && waitingBatches.has(batch)) {
+            if (now - entries[0].readyAt < batchWaitLimit) continue;
+            log('部分云添加仍在等待 · 先处理已落盘的 ' + entries.length + ' 集');
+          }
           for (const { job, task } of entries) {
             ready2.delete(job.key);
             job.report(
@@ -4780,6 +4786,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
               'checking'
             );
           }
+          if (batch) activeBatches.add(batch);
           processing++;
           void Promise.resolve()
             .then(() => processImport(entries))
@@ -4787,6 +4794,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
               for (const { job } of entries) job.report('自动处理待确认 · ' + error.message, 'attention');
             })
             .finally(() => {
+              if (batch) activeBatches.delete(batch);
               processing--;
               notifyIdle();
             });

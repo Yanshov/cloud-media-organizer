@@ -1611,6 +1611,79 @@ test('search import queue waits for cloud completion and dispatches only success
     assert.equal(timers.length, 0);
 });
 
+test('a stuck cloud task no longer blocks landed episodes and can still be processed when it lands', async () => {
+    let now = 0;
+    class QueueClock extends Date {
+        static now() {
+            return now;
+        }
+    }
+    const timers = [];
+    const processed = [];
+    const messages = new Map();
+    const completed = (taskId, fileId) => ({ taskId, status: 2, fileId });
+    const tasks = new Map([
+        ['landed', completed('landed', '101')],
+        ['failed', { taskId: 'failed', status: 3 }],
+        ['waiting', { taskId: 'waiting', status: 1 }],
+    ]);
+    const { createMovieImportQueue } = loadMatcher(
+        new Map(),
+        async (_url, { body }) =>
+            Response.json({ data: { list: JSON.parse(body).taskIds.map((id) => tasks.get(id)) } }),
+        undefined,
+        { Date: QueueClock }
+    );
+    let finishFirst;
+    const firstProcessing = new Promise((resolve) => (finishFirst = resolve));
+    const queue = createMovieImportQueue(
+        async (entries) => {
+            const ids = Array.from(entries, ({ job }) => job.receipt.taskId);
+            processed.push(ids);
+            if (ids.includes('landed')) await firstProcessing;
+        },
+        () => {},
+        (poll) => timers.push(poll)
+    );
+    const batch = { submitting: false };
+    for (const taskId of ['landed', 'failed', 'waiting', 'no-file-id', 'missing']) {
+        queue({
+            account: 'account',
+            batch,
+            receipt: { taskId },
+            session: { getToken: async () => 'test-token' },
+            report: (message, stage) => messages.set(taskId, { message, stage }),
+        });
+    }
+    tasks.set('no-file-id', completed('no-file-id', '0'));
+    await timers.shift()();
+    assert.equal(messages.get('failed').stage, 'failed');
+    assert.deepEqual(processed, []);
+
+    now = 29_999;
+    await timers.shift()();
+    assert.deepEqual(processed, []);
+
+    now = 30_000;
+    await timers.shift()();
+    assert.deepEqual(processed, [['landed']]);
+    assert.equal(messages.get('landed').stage, 'checking');
+    assert.equal(messages.get('waiting').stage, 'waiting');
+    assert.equal(messages.get('no-file-id').stage, 'waiting');
+    assert.equal(messages.get('missing').stage, 'waiting');
+
+    tasks.set('waiting', completed('waiting', '102'));
+    tasks.set('no-file-id', completed('no-file-id', '103'));
+    tasks.set('missing', completed('missing', '104'));
+    await timers.shift()();
+    assert.deepEqual(processed, [['landed']]);
+    finishFirst();
+    await new Promise((resolve) => setImmediate(resolve));
+    await timers.shift()();
+    assert.deepEqual(processed, [['landed'], ['waiting', 'no-file-id', 'missing']]);
+    assert.equal(timers.length, 0);
+});
+
 test('a submitted replacement takes over a waiting episode in its original season batch', async () => {
     const timers = [];
     const requests = [];

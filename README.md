@@ -2,7 +2,7 @@
 
 在光鸭网盘的桌面网页中搜索影视、整理网盘文件和管理字幕。
 
-**当前版本 v2.0.7** · [安装完整脚本](https://raw.githubusercontent.com/Yanshov/cloud-media-organizer/main/cloud-media-organizer-v3.user.js) · [2.0 发布说明](https://github.com/Yanshov/cloud-media-organizer/releases/tag/v2.0.0)
+**当前版本 v2.0.8** · [安装完整脚本](https://raw.githubusercontent.com/Yanshov/cloud-media-organizer/main/cloud-media-organizer-v3.user.js) · [2.0 发布说明](https://github.com/Yanshov/cloud-media-organizer/releases/tag/v2.0.0)
 
 ## 安装
 
@@ -17,6 +17,7 @@
 - 在「影视搜索」里输入片名或剧名，可附加年份。电影可直接入库，剧集可按季查找并一键入库，也可逐集换候选。
 - 候选排除杜比视界，优先使用体积最大的合格 MKV，其次是合格 MP4。「入库任务」可查看进度、任务号和失败原因。
 - 保持提交任务的网页打开。剧集入库后，脚本会检查落盘文件和字幕。需要人工确认的视频，可在网盘勾选后用「识别并检查」继续处理。
+- 同批有云添加任务长时间未落盘时，已落盘的集在等待约 30 秒后先进入自动处理。剩余任务继续跟踪，落盘后再处理。
 - 自动整理确认目标已有同名视频时，会把本次入库的视频和可确认来自该任务的字幕移入回收站。
 
 ## 整理已有文件
