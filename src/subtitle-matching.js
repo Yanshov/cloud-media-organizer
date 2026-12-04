@@ -622,9 +622,17 @@ function subtitleEpisodeName(name, parsed) {
             'i'
         )
     )[0];
+    const hashEpisodes = [
+        ...numbering
+            .split(/[「『]/, 1)[0]
+            .matchAll(
+                /(?:^|[ ._\[(-])#\s*(\d{1,3})(?:v\d+)?(?:[ ._]*[-~][ ._]*(\d{1,3})(?:v\d+)?)?(?=$|[ ._\])~-])/gi
+            ),
+    ];
     const numbered =
         stem.match(/第\s*(\d{1,3})\s*[集话話]/) ||
         stem.match(/(?:^|[ ._\[\]-])(?:EP?|Episode)[ ._-]*(\d{1,3})(?:v\d+)?(?=$|[ ._\]「『(])/i) ||
+        hashEpisodes[0] ||
         stem.match(/\[(\d{1,3})(?:v\d+)?(?:[ ._-]+end)?\]/i) ||
         [...numbering.matchAll(/(?:^|[ ._-]+)(\d{1,3})(?:v\d+)?(?=$|[ ._\]「『(])/gi)].at(-1);
     const marker = markers[0];
@@ -696,7 +704,7 @@ function subtitleEpisodeName(name, parsed) {
               stem
                   .slice(episodeAt + (marker ? marker[2] : numbered[1]).length)
                   .replace(/「[^」]*」|『[^』]*』/g, '{episodeTitle}');
-    return { stem, named, markers, sourceSeason, season, episode, title, pattern };
+    return { stem, named, markers, hashEpisodes, sourceSeason, season, episode, title, pattern };
 }
 function subtitleEpisodeRange(parsed) {
     if (!parsed || parsed.episode == null) return null;
@@ -738,7 +746,16 @@ function subtitleEpisodeIdentity(name, parsed, seasonContext = null) {
 }
 /** Applies numbering rules to parsed filename evidence. */
 function resolveSubtitleEpisode(detail, parsed, seasonContext) {
-    const { stem, named, markers, title, pattern, sourceSeason, episode: sourceEpisode } = detail;
+    const {
+        stem,
+        named,
+        markers,
+        hashEpisodes,
+        title,
+        pattern,
+        sourceSeason,
+        episode: sourceEpisode,
+    } = detail;
     let season = sourceSeason ?? seasonContext ?? detail.season,
         episode = sourceEpisode,
         evidence = sourceSeason != null ? 'filename' : seasonContext != null ? 'context' : 'inferred';
@@ -755,6 +772,7 @@ function resolveSubtitleEpisode(detail, parsed, seasonContext) {
                         stem.slice(mark.index + mark[0].length)
                     ))
         ) ||
+        hashEpisodes.some((match) => Number(match[1]) !== sourceEpisode || match[2] != null) ||
         (!exactRange && /(?:^|[ ._\[(])\d{1,3}[ ._]*[-~][ ._]*(?:EP?)?\d{1,3}(?!\d)/i.test(stem)) ||
         (named.endEpisode != null && named.endEpisode !== episode && !exactRange);
     const seasonTags = mediaSeasonNumbers(stem);

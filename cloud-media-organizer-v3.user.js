@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      2.0.12
+// @version      2.0.13
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
   'use strict';
-  const VERSION = '2.0.12';
+  const VERSION = '2.0.13';
   const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
   const nativeFetch = page.fetch.bind(page);
   const capture = { token: '' };
@@ -8396,9 +8396,17 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
         'i'
       )
     )[0];
+    const hashEpisodes = [
+      ...numbering
+        .split(/[「『]/, 1)[0]
+        .matchAll(
+          /(?:^|[ ._\[(-])#\s*(\d{1,3})(?:v\d+)?(?:[ ._]*[-~][ ._]*(\d{1,3})(?:v\d+)?)?(?=$|[ ._\])~-])/gi
+        ),
+    ];
     const numbered =
       stem.match(/第\s*(\d{1,3})\s*[集话話]/) ||
       stem.match(/(?:^|[ ._\[\]-])(?:EP?|Episode)[ ._-]*(\d{1,3})(?:v\d+)?(?=$|[ ._\]「『(])/i) ||
+      hashEpisodes[0] ||
       stem.match(/\[(\d{1,3})(?:v\d+)?(?:[ ._-]+end)?\]/i) ||
       [...numbering.matchAll(/(?:^|[ ._-]+)(\d{1,3})(?:v\d+)?(?=$|[ ._\]「『(])/gi)].at(-1);
     const marker = markers[0];
@@ -8468,7 +8476,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
           stem
             .slice(episodeAt + (marker ? marker[2] : numbered[1]).length)
             .replace(/「[^」]*」|『[^』]*』/g, '{episodeTitle}');
-    return { stem, named, markers, sourceSeason, season, episode, title, pattern };
+    return { stem, named, markers, hashEpisodes, sourceSeason, season, episode, title, pattern };
   }
   function subtitleEpisodeRange(parsed) {
     if (!parsed || parsed.episode == null) return null;
@@ -8506,7 +8514,16 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
     return resolveSubtitleEpisode(subtitleEpisodeName(name, parsed), parsed, seasonContext);
   }
   function resolveSubtitleEpisode(detail, parsed, seasonContext) {
-    const { stem, named, markers, title, pattern, sourceSeason, episode: sourceEpisode } = detail;
+    const {
+      stem,
+      named,
+      markers,
+      hashEpisodes,
+      title,
+      pattern,
+      sourceSeason,
+      episode: sourceEpisode,
+    } = detail;
     let season = sourceSeason ?? seasonContext ?? detail.season,
       episode = sourceEpisode,
       evidence = sourceSeason != null ? 'filename' : seasonContext != null ? 'context' : 'inferred';
@@ -8521,6 +8538,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
           (!exactRange &&
             /^(?:[ ._-]*E\d|[ ._-]*[-~][ ._-]*(?:EP?)?\d)/i.test(stem.slice(mark.index + mark[0].length)))
       ) ||
+      hashEpisodes.some((match) => Number(match[1]) !== sourceEpisode || match[2] != null) ||
       (!exactRange && /(?:^|[ ._\[(])\d{1,3}[ ._]*[-~][ ._]*(?:EP?)?\d{1,3}(?!\d)/i.test(stem)) ||
       (named.endEpisode != null && named.endEpisode !== episode && !exactRange);
     const seasonTags = mediaSeasonNumbers(stem);
