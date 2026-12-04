@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      2.0.8
+// @version      2.0.9
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
   'use strict';
-  const VERSION = '2.0.8';
+  const VERSION = '2.0.9';
   const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
   const nativeFetch = page.fetch.bind(page);
   const capture = { token: '' };
@@ -4389,11 +4389,15 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
       const type = item.media_type;
       const title = item.title || item.name;
       if (!['movie', 'tv'].includes(type) || !title) return null;
-      const year = (item.release_date || item.first_air_date || '').slice(0, 4);
+      const date = item.release_date || item.first_air_date || '';
+      const year = date.slice(0, 4);
       const names = [title, item.original_title, item.original_name, ...(item.titleAliases || [])]
         .filter(Boolean)
         .map(titleKey);
-      return { match: { id: item.id, type, title, year }, names };
+      return {
+        match: { id: item.id, type, title, year, ...(type === 'tv' ? { firstAirDate: date } : {}) },
+        names,
+      };
     };
     const matchesYear = (year) => !wantedYear || year === wantedYear;
     const reportPage = (items, timing) => {
@@ -4449,6 +4453,67 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
     }
     if (bestRank > 0 && literal.length) return literal;
     return bestRank === 0 && best.some((match) => match.type === 'movie') ? [...best, ...sequels] : best;
+  }
+  async function deduplicateImportSeries(matches, client, check, log) {
+    const candidates = matches.filter(
+      (match) => match.type === 'tv' && /^\d{4}-\d{2}-\d{2}$/.test(match.firstAirDate)
+    );
+    const groups = groupBatch(candidates, (match) =>
+      JSON.stringify([titleKey(match.title), match.firstAirDate])
+    ).filter((group) => group.length > 1);
+    const replacements = /* @__PURE__ */ new Map();
+    for (const group of groups) {
+      const bySeasons = /* @__PURE__ */ new Map();
+      await forEachConcurrent(
+        group,
+        3,
+        async (match, verify) => {
+          try {
+            const detail = await mediaWorkBaseDetail(client, 'tv', match.id, verify);
+            const { seasons } = detail;
+            if (!Array.isArray(seasons)) return;
+            const regular = seasons.filter(
+              ({ season_number }) => Number.isSafeInteger(season_number) && season_number > 0
+            );
+            if (
+              regular.length < 2 ||
+              new Set(regular.map(({ season_number }) => season_number)).size !== regular.length ||
+              regular.some(
+                ({ air_date, episode_count }) =>
+                  !/^\d{4}-\d{2}-\d{2}$/.test(air_date) ||
+                  !Number.isSafeInteger(episode_count) ||
+                  episode_count < 1
+              )
+            )
+              return;
+            const key = JSON.stringify(
+              regular
+                .sort((a, b) => a.season_number - b.season_number)
+                .map(({ season_number, air_date, episode_count }) => [season_number, air_date, episode_count])
+            );
+            bySeasons.set(match, {
+              key,
+              specials: seasons.find(({ season_number }) => season_number === 0)?.episode_count ?? -1,
+            });
+          } catch (error) {
+            check();
+            log('重复条目核对失败 · ' + match.title + ' · TMDB ' + match.id + ' · ' + error.message);
+          }
+        },
+        check
+      );
+      const verified = group.filter((match) => bySeasons.has(match));
+      for (const duplicates of groupBatch(verified, (match) => bySeasons.get(match).key)) {
+        if (duplicates.length < 2) continue;
+        const preferred = duplicates.reduce((best, match) =>
+          bySeasons.get(match).specials > bySeasons.get(best).specials ? match : best
+        );
+        for (const match of duplicates) replacements.set(match, null);
+        replacements.set(duplicates[0], preferred);
+        log('合并重复剧集 · ' + preferred.title + ' · TMDB ' + duplicates.map(({ id }) => id).join('、'));
+      }
+    }
+    return matches.flatMap((match) => (replacements.has(match) ? replacements.get(match) || [] : match));
   }
   function selectMovieRelease(streams, excludedHashes = /* @__PURE__ */ new Set(), episode) {
     let best;
@@ -5757,7 +5822,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
       try {
         const client = tmdbClient(credential);
         let firstMovie;
-        const matches = await searchImportWorks(client, query, {
+        const searchMatches = await searchImportWorks(client, query, {
           check,
           onPage: ({ language, page: page2, elapsed: elapsed2 }) =>
             log('TMDB 搜索 · ' + language + ' · 第 ' + page2 + ' 页 · ' + elapsed2 + ' ms'),
@@ -5768,6 +5833,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             firstMovie = { id: match.id, card, searchRelease: () => pending };
           },
         });
+        check();
+        const matches = await deduplicateImportSeries(searchMatches, client, check, log);
         check();
         summary.textContent = matches.length
           ? '「' + query + '」 · ' + matches.length + ' 个作品'

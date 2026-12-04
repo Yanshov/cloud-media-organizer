@@ -1245,6 +1245,68 @@ test('a year search displays only regular seasons that premiered in that year', 
     ]);
 });
 
+test('duplicate TV listings with matching regular seasons retain the entry with specials', async () => {
+    const dates = [
+        '2016-10-28',
+        '2017-05-24',
+        '2018-01-26',
+        '2019-06-17',
+        '2021-09-23',
+        '2022-08-18',
+        '2024-06-20',
+        '2025-09-16',
+    ];
+    const regular = dates.map((air_date, index) => ({
+        season_number: index + 1,
+        air_date,
+        episode_count: [24, 24, 24, 29, 12, 12, 12, 12][index],
+    }));
+    const specials = { season_number: 0, air_date: '2017-03-08', episode_count: 15 };
+    for (const variant of ['duplicate', 'different season', 'unavailable detail']) {
+        const details = [];
+        const matcher = loadMatcher(new Map(), async (url) => {
+            const { pathname } = new URL(url);
+            if (pathname === '/3/search/multi')
+                return Response.json({
+                    results: [314567, 95903].map((id) => ({
+                        id,
+                        name: '圆桌派',
+                        media_type: 'tv',
+                        first_air_date: dates[0],
+                    })),
+                });
+            const id = Number(pathname.split('/').at(-1));
+            details.push(id);
+            assert.ok([95903, 314567].includes(id));
+            if (id === 314567 && variant === 'unavailable detail') return new Response(null, { status: 503 });
+            const seasons =
+                id === 95903
+                    ? [specials, ...regular]
+                    : variant === 'different season'
+                      ? [{ ...regular[0], episode_count: 23 }, ...regular.slice(1)]
+                      : [...regular].reverse();
+            return Response.json({ id, seasons });
+        });
+        const { input, form, results, summary } = setupImportForm(matcher, []);
+        input.value = '圆桌派';
+        await form.onsubmit({ preventDefault() {} });
+        const titles = results.cards.map(({ heading }) => heading.textContent);
+        const specialsTitle = '圆桌派 · 特别篇';
+        const regularTitles = regular.map(({ season_number }) => '圆桌派 · 第 ' + season_number + ' 季');
+        if (variant === 'duplicate') {
+            assert.deepEqual(titles, [specialsTitle, ...regularTitles]);
+            assert.deepEqual(details, [314567, 95903]);
+            assert.match(summary.textContent, /1 个作品/);
+        } else if (variant === 'different season') {
+            assert.deepEqual(titles, [...regularTitles, specialsTitle, ...regularTitles]);
+            assert.match(summary.textContent, /2 个作品/);
+        } else {
+            assert.deepEqual(titles, ['圆桌派', specialsTitle, ...regularTitles]);
+            assert.match(summary.textContent, /2 个作品/);
+        }
+    }
+});
+
 test('seasons display as separate cards and preserve independent resources and import progress', async () => {
     const catalog = [];
     const requests = [];
