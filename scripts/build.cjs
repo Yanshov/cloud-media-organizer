@@ -39,14 +39,14 @@ const rarWorker =
     rarWasm.length +
     ';\n' +
     read('rar-worker.js');
-/** Encodes source text as short JSON strings joined at runtime. */
+/** Encodes the worker on bounded lines without reformatting its payload. */
 const stringExpression = (source) => {
     const chunks = [];
     let chunk = '';
     let encodedLength = 0;
     for (const character of source) {
         const characterLength = JSON.stringify(character).length - 2;
-        if (chunk && encodedLength + characterLength > 80) {
+        if (chunk && encodedLength + characterLength > 240) {
             chunks.push(JSON.stringify(chunk));
             chunk = '';
             encodedLength = 0;
@@ -55,7 +55,7 @@ const stringExpression = (source) => {
         encodedLength += characterLength;
     }
     if (chunk) chunks.push(JSON.stringify(chunk));
-    return '[' + chunks.join(',') + '].join("")';
+    return '[\n    ' + chunks.join(',\n    ') + "\n  ].join('')";
 };
 const compressedRarWorker = transformSync(rarWorker, {
     charset: 'utf8',
@@ -70,10 +70,11 @@ new vm.Script(compressedRarWorker, { filename: 'subtitle-rar-worker.js' });
 
 async function build() {
     const filename = 'cloud-media-organizer-v3.user.js';
+    const workerPlaceholder = "const SUBTITLE_RAR_WORKER = '__CMO_RAR_WORKER__';";
     const workerSource = 'const SUBTITLE_RAR_WORKER = ' + stringExpression(compressedRarWorker) + ';';
-    // Append the worker payload after the application code, immediately before startup.
+    // Keep the worker directly before startup and expand it after formatting the readable code.
     const body = modules
-        .map((name) => (name === 'bootstrap.js' ? workerSource + '\n' + read(name) : read(name)))
+        .map((name) => (name === 'bootstrap.js' ? workerPlaceholder + '\n' + read(name) : read(name)))
         .join('\n');
     if (
         !header.includes('// @version      ' + version) ||
@@ -94,7 +95,10 @@ async function build() {
         '/*\n' +
         licenses.replace(/\*\//g, '* /') +
         '\n*/\n';
-    const output = await format(preamble + compiled, { ...prettier, filepath: filename });
+    const formatted = await format(preamble + compiled, { ...prettier, filepath: filename, tabWidth: 2 });
+    if (formatted.split(workerPlaceholder).length !== 2)
+        throw new Error('Missing or repeated RAR worker placeholder');
+    const output = formatted.replace(workerPlaceholder, () => '// prettier-ignore\n  ' + workerSource);
     new vm.Script(output, { filename });
     const target = path.join(root, filename);
     if (process.argv.includes('--check')) {
