@@ -303,7 +303,7 @@ function subtitleDrive(context, wait = sleep) {
             const message = chinese
                 ? '有内嵌中文字幕，跳过补齐'
                 : tracks.length
-                  ? '已读取字幕轨，未识别到中文标记'
+                  ? '已读取字幕轨，未发现可用中文字幕'
                   : '未发现内嵌字幕轨';
             return {
                 chinese,
@@ -515,12 +515,7 @@ function subtitleDrive(context, wait = sleep) {
                 return {
                     chinese: false,
                     unconfirmed: true,
-                    metadataUnconfirmed: !!error.embeddedTracks,
-                    tracks: error.embeddedTracks,
-                    message:
-                        (error.embeddedTracks ? '内嵌字幕语言未确认：' : '未读取到 MKV 字幕轨：') +
-                        error.message +
-                        (error.embeddedTracks ? ' · ' + mkvSubtitleTrackSummary(error.embeddedTracks) : ''),
+                    message: '未读取到 MKV 字幕轨：' + error.message,
                 };
             }
         },

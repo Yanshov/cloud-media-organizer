@@ -1147,11 +1147,9 @@ function initSubtitles(flow) {
                 ? '已找到字幕 · 待补齐'
                 : embedded?.chinese
                   ? '内嵌中文 · 已补齐'
-                  : coverage !== 'complete' && embedded?.metadataUnconfirmed
-                    ? '有字幕轨 · 中文待确认' + (state ? ' · ' + state : '')
-                    : coverage !== 'complete' && embedded?.unsupported
-                      ? '内嵌字幕尚未检测' + (state ? ' · ' + state : '')
-                      : label + (state && coverage !== 'complete' ? ' · ' + state : '');
+                  : coverage !== 'complete' && embedded?.unsupported
+                    ? '内嵌字幕尚未检测' + (state ? ' · ' + state : '')
+                    : label + (state && coverage !== 'complete' ? ' · ' + state : '');
             if (row.parsed.episode != null && mode) {
                 const episode = document.createElement('strong');
                 episode.textContent = subtitleEpisodeRangeSummary([row]);
@@ -1467,9 +1465,7 @@ function initSubtitles(flow) {
                         !row.organizePending &&
                         (row.subtitles.length ||
                             row.writeBlocked ||
-                            (row.embedded?.unconfirmed &&
-                                !row.embedded.metadataUnconfirmed &&
-                                !row.embedded.unsupported))
+                            (row.embedded?.unconfirmed && !row.embedded.unsupported))
                 );
                 if (checkedScope !== null && auditRows.length) {
                     addButton(footer, '复查已有字幕', JSON.stringify(['audit', key]), () =>

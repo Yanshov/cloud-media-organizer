@@ -866,7 +866,7 @@ function subtitleCheckIncomplete(row) {
     return !!(
         row.writeBlocked ||
         row.coverageUnconfirmed ||
-        (row.embedded?.unconfirmed && !row.embedded.metadataUnconfirmed && !row.embedded.unsupported)
+        (row.embedded?.unconfirmed && !row.embedded.unsupported)
     );
 }
 

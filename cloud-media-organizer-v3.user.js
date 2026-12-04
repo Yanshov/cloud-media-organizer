@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      2.0.10
+// @version      2.0.11
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
   'use strict';
-  const VERSION = '2.0.10';
+  const VERSION = '2.0.11';
   const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
   const nativeFetch = page.fetch.bind(page);
   const capture = { token: '' };
@@ -9907,7 +9907,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
     return !!(
       row.writeBlocked ||
       row.coverageUnconfirmed ||
-      (row.embedded?.unconfirmed && !row.embedded.metadataUnconfirmed && !row.embedded.unsupported)
+      (row.embedded?.unconfirmed && !row.embedded.unsupported)
     );
   }
   function subtitleVerificationContext(row) {
@@ -11410,13 +11410,12 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
       .trim()
       .replace(/_/g, '-');
     if (/^(?:zh|chi|zho|cmn|yue|nan|hak|wuu|gan|hsn|lzh|chs|cht)(?:-|$)/i.test(normalized)) return true;
-    if (!normalized) return null;
+    if (!normalized) return false;
     try {
       const { language } = new Intl.Locale(normalized);
-      if (!language || ['und', 'mul', 'zxx'].includes(language)) return null;
       return language === 'zh' || language === 'yue';
     } catch {
-      return null;
+      return false;
     }
   }
   function mkvSubtitleTrackSummary(tracks) {
@@ -11523,7 +11522,6 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
     }
     const readTracks = async (tracks) => {
       let chinese = false,
-        unconfirmed = false,
         entries = 0;
       const subtitleTracks = [];
       for await (const entry of childrenAt(tracks.data, tracks.end)) {
@@ -11556,19 +11554,12 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
         const language = await readText(fields.find((item) => item.id === 2274716)),
           languageBCP47 = await readText(fields.find((item) => item.id === 2274717)),
           name = await readText(fields.find((item) => item.id === 21358));
-        let chineseTrack = mkvChineseSubtitle(languageBCP47 || language, name);
-        if (languageBCP47 && chineseTrack === false && mkvChineseSubtitle(language, '') === true)
-          chineseTrack = null;
+        const chineseTrack = mkvChineseSubtitle(languageBCP47 || language, name);
         subtitleTracks.push({ language, languageBCP47, name, enabled: trackEnabled });
-        if (trackEnabled && chineseTrack === true) chinese = true;
-        if (chineseTrack === null || (!trackEnabled && chineseTrack === true)) unconfirmed = true;
+        if (trackEnabled && chineseTrack) chinese = true;
       }
       if (!entries) throw new Error('MKV 轨道表没有有效轨道');
       report(subtitleTracks);
-      if (!chinese && unconfirmed)
-        throw Object.assign(new Error('已发现字幕轨，语言标记缺失、冲突或中文轨道已禁用'), {
-          embeddedTracks: subtitleTracks,
-        });
       return chinese;
     };
     const ebml = await at(0, size);
@@ -11937,7 +11928,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
         const message = chinese
           ? '有内嵌中文字幕，跳过补齐'
           : tracks.length
-            ? '已读取字幕轨，未识别到中文标记'
+            ? '已读取字幕轨，未发现可用中文字幕'
             : '未发现内嵌字幕轨';
         return {
           chinese,
@@ -12148,12 +12139,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
           return {
             chinese: false,
             unconfirmed: true,
-            metadataUnconfirmed: !!error.embeddedTracks,
-            tracks: error.embeddedTracks,
-            message:
-              (error.embeddedTracks ? '内嵌字幕语言未确认：' : '未读取到 MKV 字幕轨：') +
-              error.message +
-              (error.embeddedTracks ? ' · ' + mkvSubtitleTrackSummary(error.embeddedTracks) : ''),
+            message: '未读取到 MKV 字幕轨：' + error.message,
           };
         }
       },
@@ -14047,11 +14033,9 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
           ? '已找到字幕 · 待补齐'
           : embedded?.chinese
             ? '内嵌中文 · 已补齐'
-            : coverage !== 'complete' && embedded?.metadataUnconfirmed
-              ? '有字幕轨 · 中文待确认' + (state ? ' · ' + state : '')
-              : coverage !== 'complete' && embedded?.unsupported
-                ? '内嵌字幕尚未检测' + (state ? ' · ' + state : '')
-                : label + (state && coverage !== 'complete' ? ' · ' + state : '');
+            : coverage !== 'complete' && embedded?.unsupported
+              ? '内嵌字幕尚未检测' + (state ? ' · ' + state : '')
+              : label + (state && coverage !== 'complete' ? ' · ' + state : '');
         if (row.parsed.episode != null && mode) {
           const episode = document.createElement('strong');
           episode.textContent = subtitleEpisodeRangeSummary([row]);
@@ -14345,7 +14329,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
               !row.organizePending &&
               (row.subtitles.length ||
                 row.writeBlocked ||
-                (row.embedded?.unconfirmed && !row.embedded.metadataUnconfirmed && !row.embedded.unsupported))
+                (row.embedded?.unconfirmed && !row.embedded.unsupported))
           );
           if (checkedScope !== null && auditRows.length) {
             addButton(footer, '复查已有字幕', JSON.stringify(['audit', key]), () => recheckWork(auditRows));

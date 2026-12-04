@@ -2810,9 +2810,10 @@ test('account changes block requests and transient profile failures can be retri
 });
 
 test('MKV checks reuse confirmed tracks for the same account and fingerprint and support a forced reread', async () => {
-    // Matroska header, Segment, and one English subtitle track.
+    // Matroska header, Segment, an English track and an unlabelled Honorifics track.
     const mkv = Buffer.from(
-        '1a45dfa38b4282886d6174726f736b6118538067911654ae6b8cae8a83811122b59c83656e67',
+        '1a45dfa38b4282886d6174726f736b6118538067b01654ae6babae8a83811122b59c83656e67' +
+            'ae9d83811122b59d83756e64536e90486f6e6f726966696373205b73616d5d',
         'hex'
     );
     let reads = 0;
@@ -2835,6 +2836,10 @@ test('MKV checks reuse confirmed tracks for the same account and fingerprint and
     assert.equal(first.unconfirmed, undefined, first.message);
     assert.equal(first.chinese, false);
     assert.equal(first.tracks?.[0].language, 'eng');
+    assert.equal(first.tracks?.[1].languageBCP47, 'und');
+    assert.equal(first.tracks?.[1].name, 'Honorifics [sam]');
+    assert.equal(matcher.subtitleCoverageState({ embedded: first }), 'missing');
+    assert.match(first.message, /未发现可用中文字幕/);
     assert.match((await createDrive('account-a').inspectEmbedded(node)).message, /复用/);
     assert.equal(reads, 1);
     await drive.inspectEmbedded(node, () => {}, { force: true });
@@ -3238,14 +3243,14 @@ test('a matched Thunder movie candidate with a bare title can reach the fill pre
     const row = {
         node: { name: target + '.mkv' },
         parsed: { query: '神探', year: '2007', tv: false, workResolved: true },
-        embedded: { unconfirmed: true, metadataUnconfirmed: true },
+        embedded: { chinese: false },
         siblingNames: new Set(),
     };
     const candidate = { source: '迅雷', name: '神探', ext: 'srt', titleMatched: true, language: 'zh-cn' };
     row.candidates = [candidate];
     matcher.selectSubtitleCandidate(row, 'zh-cn');
     assert.equal(row.selectedCandidate, candidate);
-    assert.equal(matcher.subtitleCoverageState(row), 'unconfirmed');
+    assert.equal(matcher.subtitleCoverageState(row), 'missing');
     assert.equal(matcher.subtitleCanSupplement(row), true);
     for (const coverage of [{ complete: true }, { embedded: { chinese: true } }]) {
         const coveredRow = { ...row, ...coverage };

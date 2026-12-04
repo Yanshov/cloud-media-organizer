@@ -7,13 +7,12 @@ function mkvChineseSubtitle(tag, name) {
         .trim()
         .replace(/_/g, '-');
     if (/^(?:zh|chi|zho|cmn|yue|nan|hak|wuu|gan|hsn|lzh|chs|cht)(?:-|$)/i.test(normalized)) return true;
-    if (!normalized) return null;
+    if (!normalized) return false;
     try {
         const { language } = new Intl.Locale(normalized);
-        if (!language || ['und', 'mul', 'zxx'].includes(language)) return null;
         return language === 'zh' || language === 'yue';
     } catch {
-        return null;
+        return false;
     }
 }
 function mkvSubtitleTrackSummary(tracks) {
@@ -120,7 +119,6 @@ async function inspectMkvSubtitleTracks(size, readRange, check = () => {}, repor
     }
     const readTracks = async (tracks) => {
         let chinese = false,
-            unconfirmed = false,
             entries = 0;
         const subtitleTracks = [];
         for await (const entry of childrenAt(tracks.data, tracks.end)) {
@@ -154,20 +152,12 @@ async function inspectMkvSubtitleTracks(size, readRange, check = () => {}, repor
             const language = await readText(fields.find((item) => item.id === 0x22b59c)),
                 languageBCP47 = await readText(fields.find((item) => item.id === 0x22b59d)),
                 name = await readText(fields.find((item) => item.id === 0x536e));
-            // BCP 47 takes precedence. Conflicting legacy Chinese metadata needs review.
-            let chineseTrack = mkvChineseSubtitle(languageBCP47 || language, name);
-            if (languageBCP47 && chineseTrack === false && mkvChineseSubtitle(language, '') === true)
-                chineseTrack = null;
+            const chineseTrack = mkvChineseSubtitle(languageBCP47 || language, name);
             subtitleTracks.push({ language, languageBCP47, name, enabled: trackEnabled });
-            if (trackEnabled && chineseTrack === true) chinese = true;
-            if (chineseTrack === null || (!trackEnabled && chineseTrack === true)) unconfirmed = true;
+            if (trackEnabled && chineseTrack) chinese = true;
         }
         if (!entries) throw new Error('MKV 轨道表没有有效轨道');
         report(subtitleTracks);
-        if (!chinese && unconfirmed)
-            throw Object.assign(new Error('已发现字幕轨，语言标记缺失、冲突或中文轨道已禁用'), {
-                embeddedTracks: subtitleTracks,
-            });
         return chinese;
     };
     const ebml = await at(0, size);
