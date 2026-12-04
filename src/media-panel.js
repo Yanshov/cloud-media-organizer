@@ -1614,14 +1614,18 @@ function initMediaOrganizer(flow) {
             try {
                 if (!rows.length) throw new Error('请先识别选中的视频');
                 await flow.requireScope();
-                const { id: rootId, path: targetPath } = await mediaClassificationRoot(source, checkStopped);
+                const sourceLists = cachedDriveChildren(source, new Map(), checkStopped);
+                const { id: rootId, path: targetPath } = await mediaClassificationRoot(
+                    source,
+                    checkStopped,
+                    sourceLists
+                );
                 targetSession = { ...session, parent: rootId };
                 const items = [],
                     paths = new Map(),
                     conflicts = new Set(),
                     without = [];
-                const included = rows.filter((r) => r.include),
-                    sourceLists = cachedDriveChildren(source, new Map(), checkStopped);
+                const included = rows.filter((r) => r.include);
                 let checked = 0;
                 const selectedLinks = readSubtitleLinks ? await readSubtitleLinks(sourceLists) : null;
                 const states = flow.videoStates();
@@ -1704,7 +1708,6 @@ function initMediaOrganizer(flow) {
                             (reasons ? '。阻塞原因：' + reasons : '。请检查作品识别和字幕覆盖状态')
                     );
                 }
-                const children = cachedDriveChildren(source, new Map(), checkStopped);
                 let checkedPaths = 0;
                 meter('检查目标路径', 0, items.length);
                 await batchStage(
@@ -1712,7 +1715,7 @@ function initMediaOrganizer(flow) {
                     '目标路径预检（文件）',
                     log,
                     async (item, verify) => {
-                        if (await mediaDestinationConflict(item, targetSession.parent, children, verify)) {
+                        if (await mediaDestinationConflict(item, targetSession.parent, sourceLists, verify)) {
                             conflicts.add(item.videoId);
                             log('目标同名冲突，视频及字幕已跳过：' + item.destination);
                         }
@@ -1764,7 +1767,7 @@ function initMediaOrganizer(flow) {
                 }
                 const writer = mediaOrganizerWriter(targetSession, source, readSubtitleLinks);
                 const plannedGroups = accepted.filter((item) => changingVideos.has(item.videoId));
-                const directoryPlans = await writer.prepare(plannedGroups, checkStopped, log);
+                const directoryPlans = await writer.prepare(plannedGroups, checkStopped, log, sourceLists);
                 checkStopped();
                 const directoryPreview = directoryPlans
                     .map(

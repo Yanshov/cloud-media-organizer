@@ -18,7 +18,12 @@ function assertSubtitleWriteName(row, name, nodes) {
     if (nodes ? nodes.some((node) => node.name.toLowerCase() === key) : row.siblingNames?.has(key))
         throw new Error('目标已有同名项目，待处理');
 }
-function checkSubtitleWriteDirectory(row, name, nodes) {
+function checkSubtitleWriteDirectory(
+    row,
+    name,
+    nodes,
+    readLinks = () => mediaSubtitleLinks(nodes, row.node.parentId, row.history).linked
+) {
     assertSubtitleWriteName(row, name, nodes);
     const signature = (sub) =>
         JSON.stringify([String(sub.id), sub.name, sub.size, String(sub.md5 || '').toLowerCase()]);
@@ -26,11 +31,7 @@ function checkSubtitleWriteDirectory(row, name, nodes) {
         .filter((sub) => sub.parentId == null || String(sub.parentId) === String(row.node.parentId))
         .map(signature)
         .sort();
-    const after = (
-        mediaSubtitleLinks(nodes, row.node.parentId, row.history).linked.get(String(row.node.id)) || []
-    )
-        .map(signature)
-        .sort();
+    const after = (readLinks().get(String(row.node.id)) || []).map(signature).sort();
     if (before.length !== after.length || before.some((sub, index) => sub !== after[index]))
         throw new Error('目录中的关联字幕已变化，请重新检查目录');
 }
@@ -46,6 +47,7 @@ function seasonSubtitleBatchIssue(entries, expectedCount) {
 /** Checks current directory contents and prepares all bytes for a season upload. */
 async function prepareSeasonSubtitleWrites(entries, source, read, check, log) {
     const children = cachedDriveChildren(source, new Map(), check);
+    const directoryLinks = new Map();
     const prepared = new Map();
     let totalBytes = 0;
     await batchStage(
@@ -56,7 +58,15 @@ async function prepareSeasonSubtitleWrites(entries, source, read, check, log) {
             const bytes = await read(entry, verify);
             const nodes = await children(entry.row.node.parentId);
             verify();
-            checkSubtitleWriteDirectory(entry.row, entry.name, nodes);
+            const { row } = entry;
+            const { parentId } = row.node;
+            checkSubtitleWriteDirectory(row, entry.name, nodes, () => {
+                if (!directoryLinks.has(parentId)) directoryLinks.set(parentId, new Map());
+                const byHistory = directoryLinks.get(parentId);
+                if (!byHistory.has(row.history))
+                    byHistory.set(row.history, mediaSubtitleLinks(nodes, parentId, row.history).linked);
+                return byHistory.get(row.history);
+            });
             totalBytes += bytes.length;
             if (totalBytes > SUBTITLE_BATCH_LIMIT) throw new Error('整批剧集字幕超过 64 MiB，请缩小选区');
             prepared.set(entry, bytes);

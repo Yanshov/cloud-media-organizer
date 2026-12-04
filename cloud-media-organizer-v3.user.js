@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      2.0.5
+// @version      2.0.6
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
     'use strict';
-    const VERSION = '2.0.5';
+    const VERSION = '2.0.6';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const nativeFetch = page.fetch.bind(page);
     const capture = { token: '' };
@@ -397,6 +397,19 @@ SOFTWARE.
             const nodes = await cache.get(id);
             check?.();
             return nodes;
+        };
+    }
+    function sharePendingDirectoryReads() {
+        const pending = /* @__PURE__ */ new Map();
+        return (id, read) => {
+            if (!pending.has(id))
+                pending.set(
+                    id,
+                    Promise.resolve()
+                        .then(read)
+                        .finally(() => pending.delete(id))
+                );
+            return pending.get(id);
         };
     }
     function titleKey(value) {
@@ -3124,7 +3137,12 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 return pending.get(id);
             };
         }
-        async function prepare(items, check = () => {}, log) {
+        async function prepare(
+            items,
+            check = () => {},
+            log,
+            children = cachedDriveChildren(source, /* @__PURE__ */ new Map(), check)
+        ) {
             checkPlan = check;
             bindings.clear();
             scopeSnapshots.clear();
@@ -3155,7 +3173,6 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                     candidates.get(folder.id).paths.add(path);
                 }
             }
-            const children = cachedDriveChildren(source, /* @__PURE__ */ new Map(), check);
             await batchStage(
                 items,
                 '整理目标快照（文件）',
@@ -3891,9 +3908,9 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             recycleEmptySeasonSources,
         };
     }
-    async function mediaClassificationRoot(source, check) {
+    async function mediaClassificationRoot(source, check, children = (id) => source.children({ id })) {
         check();
-        const nodes = await source.children({ id: '0' });
+        const nodes = await children('0');
         check();
         const matches = nodes.filter((node) => node.name === '影视');
         if (!matches.length) return { id: '0', path: '' };
@@ -7599,17 +7616,18 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 try {
                     if (!rows.length) throw new Error('请先识别选中的视频');
                     await flow.requireScope();
+                    const sourceLists = cachedDriveChildren(source, /* @__PURE__ */ new Map(), checkStopped);
                     const { id: rootId, path: targetPath } = await mediaClassificationRoot(
                         source,
-                        checkStopped
+                        checkStopped,
+                        sourceLists
                     );
                     targetSession = { ...session, parent: rootId };
                     const items = [],
                         paths = /* @__PURE__ */ new Map(),
                         conflicts = /* @__PURE__ */ new Set(),
                         without = [];
-                    const included = rows.filter((r) => r.include),
-                        sourceLists = cachedDriveChildren(source, /* @__PURE__ */ new Map(), checkStopped);
+                    const included = rows.filter((r) => r.include);
                     let checked = 0;
                     const selectedLinks = readSubtitleLinks ? await readSubtitleLinks(sourceLists) : null;
                     const states = flow.videoStates();
@@ -7692,7 +7710,6 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                                 (reasons ? '。阻塞原因：' + reasons : '。请检查作品识别和字幕覆盖状态')
                         );
                     }
-                    const children = cachedDriveChildren(source, /* @__PURE__ */ new Map(), checkStopped);
                     let checkedPaths = 0;
                     meter('检查目标路径', 0, items.length);
                     await batchStage(
@@ -7701,7 +7718,12 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                         log,
                         async (item, verify) => {
                             if (
-                                await mediaDestinationConflict(item, targetSession.parent, children, verify)
+                                await mediaDestinationConflict(
+                                    item,
+                                    targetSession.parent,
+                                    sourceLists,
+                                    verify
+                                )
                             ) {
                                 conflicts.add(item.videoId);
                                 log('目标同名冲突，视频及字幕已跳过：' + item.destination);
@@ -7761,7 +7783,12 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                     }
                     const writer = mediaOrganizerWriter(targetSession, source, readSubtitleLinks);
                     const plannedGroups = accepted.filter((item) => changingVideos.has(item.videoId));
-                    const directoryPlans = await writer.prepare(plannedGroups, checkStopped, log);
+                    const directoryPlans = await writer.prepare(
+                        plannedGroups,
+                        checkStopped,
+                        log,
+                        sourceLists
+                    );
                     checkStopped();
                     const directoryPreview = directoryPlans
                         .map(
@@ -12447,6 +12474,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             )
                 throw new Error('视频已移动、改名或内容变化，请重新查找字幕');
         };
+        const readReconciliationDirectory = sharePendingDirectoryReads();
         const reconcile = async (row, progress = () => {}, check = () => {}) => {
             const pending = pendingFor(row),
                 recovered = [];
@@ -12454,7 +12482,10 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             try {
                 check();
                 progress('检查此前已提交的字幕');
-                const nodes = await list(row, progress, check);
+                const nodes = await readReconciliationDirectory(String(row.node.parentId), () =>
+                    list(row, progress, check)
+                );
+                check();
                 validateVideo(row, nodes);
                 for (const [key, record] of pending) {
                     check();
@@ -12753,7 +12784,12 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
         if (nodes ? nodes.some((node) => node.name.toLowerCase() === key) : row.siblingNames?.has(key))
             throw new Error('目标已有同名项目，待处理');
     }
-    function checkSubtitleWriteDirectory(row, name, nodes) {
+    function checkSubtitleWriteDirectory(
+        row,
+        name,
+        nodes,
+        readLinks = () => mediaSubtitleLinks(nodes, row.node.parentId, row.history).linked
+    ) {
         assertSubtitleWriteName(row, name, nodes);
         const signature = (sub) =>
             JSON.stringify([String(sub.id), sub.name, sub.size, String(sub.md5 || '').toLowerCase()]);
@@ -12761,11 +12797,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             .filter((sub) => sub.parentId == null || String(sub.parentId) === String(row.node.parentId))
             .map(signature)
             .sort();
-        const after = (
-            mediaSubtitleLinks(nodes, row.node.parentId, row.history).linked.get(String(row.node.id)) || []
-        )
-            .map(signature)
-            .sort();
+        const after = (readLinks().get(String(row.node.id)) || []).map(signature).sort();
         if (before.length !== after.length || before.some((sub, index) => sub !== after[index]))
             throw new Error('目录中的关联字幕已变化，请重新检查目录');
     }
@@ -12777,6 +12809,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
     }
     async function prepareSeasonSubtitleWrites(entries, source, read, check, log) {
         const children = cachedDriveChildren(source, /* @__PURE__ */ new Map(), check);
+        const directoryLinks = /* @__PURE__ */ new Map();
         const prepared = /* @__PURE__ */ new Map();
         let totalBytes = 0;
         await batchStage(
@@ -12787,7 +12820,16 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                 const bytes = await read(entry, verify);
                 const nodes = await children(entry.row.node.parentId);
                 verify();
-                checkSubtitleWriteDirectory(entry.row, entry.name, nodes);
+                const { row } = entry;
+                const { parentId } = row.node;
+                checkSubtitleWriteDirectory(row, entry.name, nodes, () => {
+                    if (!directoryLinks.has(parentId))
+                        directoryLinks.set(parentId, /* @__PURE__ */ new Map());
+                    const byHistory = directoryLinks.get(parentId);
+                    if (!byHistory.has(row.history))
+                        byHistory.set(row.history, mediaSubtitleLinks(nodes, parentId, row.history).linked);
+                    return byHistory.get(row.history);
+                });
                 totalBytes += bytes.length;
                 if (totalBytes > SUBTITLE_BATCH_LIMIT) throw new Error('整批剧集字幕超过 64 MiB，请缩小选区');
                 prepared.set(entry, bytes);
@@ -12955,12 +12997,13 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
         job.report('目标已有同名视频 · 本次入库的 ' + files.length + ' 个文件已移入回收站', 'complete');
         return true;
     }
-    async function prepareMovieImport(job, task, config, log, drives, directories, destinations) {
+    async function prepareMovieImport(job, task, config, log, drives, directories, destinations, histories) {
         const { work, report } = job;
         const session = job.session;
         const source = guangyaSource(session);
-        const history = mediaFileHistory(session);
         const key = session.token || session;
+        if (!histories.has(key)) histories.set(key, mediaFileHistory(session));
+        const history = histories.get(key);
         if (!drives.has(key)) drives.set(key, subtitleDrive({ session, source, embeddedConcurrency: 3 }));
         const drive = drives.get(key);
         const check = () => {};
@@ -13023,10 +13066,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
         if (newlyImported) {
             if (!destinations.has(key)) destinations.set(key, cachedDriveChildren(source));
             const children = destinations.get(key);
-            const { id: rootId } = await mediaClassificationRoot(
-                { children: ({ id }) => children(id) },
-                check
-            );
+            const { id: rootId } = await mediaClassificationRoot(source, check, children);
             [entry.videoItem] = mediaOrganizationItems(media, []);
             const conflict = await mediaDestinationConflict(entry.videoItem, rootId, children, check);
             if (
@@ -13065,7 +13105,8 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
         ]);
         await enqueueByKey(movieOrganizationQueues, targetKey, () =>
             enqueueByKey(subtitleWriteQueues, String(row.node.parentId || '0'), async () => {
-                const children = cachedDriveChildren(source, /* @__PURE__ */ new Map(), check);
+                const directoryCache = /* @__PURE__ */ new Map();
+                const children = cachedDriveChildren(source, directoryCache, check);
                 const targets = /* @__PURE__ */ new Set();
                 const accepted = [];
                 for (const entry of batch) {
@@ -13078,12 +13119,16 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                                 throw new Error('目标同名冲突：' + item.destination);
                             const conflict = await mediaDestinationConflict(item, rootId, children, check);
                             if (conflict?.file && item.node.id === item.videoId && entry.newlyImported) {
-                                recycled = await recycleDuplicateMovieImport(
-                                    entry,
-                                    rootId,
-                                    conflict.file.id,
-                                    log
-                                );
+                                try {
+                                    recycled = await recycleDuplicateMovieImport(
+                                        entry,
+                                        rootId,
+                                        conflict.file.id,
+                                        log
+                                    );
+                                } finally {
+                                    directoryCache.clear();
+                                }
                                 if (recycled) break;
                             }
                             if (conflict) throw new Error('目标同名冲突：' + item.destination);
@@ -13106,7 +13151,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                             [rootPath, entry.items[0].destination].filter(Boolean).join('/'),
                         'organizing'
                     );
-                await writer.prepare(units.flat(), check);
+                await writer.prepare(units.flat(), check, void 0, children);
                 await writer.validate();
                 const errors = /* @__PURE__ */ new Map();
                 const entries = new Map(accepted.map((entry) => [entry.row.node.id, entry]));
@@ -13308,12 +13353,9 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             await Promise.all(
                 groupBatch(entries, ({ row }) => String(row.node.parentId || '0')).map((batch) =>
                     enqueueByKey(subtitleWriteQueues, String(batch[0].row.node.parentId || '0'), async () => {
-                        let reading;
+                        const readPending = sharePendingDirectoryReads();
                         const readDirectory = (read) =>
-                            reading ??
-                            (reading = read().finally(() => {
-                                reading = void 0;
-                            }));
+                            readPending(String(batch[0].row.node.parentId || '0'), read);
                         await Promise.all(
                             batch.map(async (entry) => {
                                 const { item, row } = entry;
@@ -13347,10 +13389,20 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             const pausedDownloads = /* @__PURE__ */ new Set();
             const directories = /* @__PURE__ */ new Map();
             const destinations = /* @__PURE__ */ new Map();
+            const histories = /* @__PURE__ */ new Map();
             const checked = await Promise.all(
                 entries.map(async ({ job, task }) => {
                     try {
-                        return await inspect(job, task, config, log, drives, directories, destinations);
+                        return await inspect(
+                            job,
+                            task,
+                            config,
+                            log,
+                            drives,
+                            directories,
+                            destinations,
+                            histories
+                        );
                     } catch (error) {
                         reportError(job, error);
                     }

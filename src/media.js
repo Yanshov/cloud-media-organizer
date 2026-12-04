@@ -1353,7 +1353,12 @@ function mediaOrganizerWriter(session, source, readSubtitleLinks) {
         };
     }
     /** Captures the target, subtitle links, and source folders for execution-time validation. */
-    async function prepare(items, check = () => {}, log) {
+    async function prepare(
+        items,
+        check = () => {},
+        log,
+        children = cachedDriveChildren(source, new Map(), check)
+    ) {
         checkPlan = check;
         bindings.clear();
         scopeSnapshots.clear();
@@ -1385,7 +1390,6 @@ function mediaOrganizerWriter(session, source, readSubtitleLinks) {
                 candidates.get(folder.id).paths.add(path);
             }
         }
-        const children = cachedDriveChildren(source, new Map(), check);
         await batchStage(
             items,
             '整理目标快照（文件）',
@@ -2122,9 +2126,9 @@ function mediaOrganizerWriter(session, source, readSubtitleLinks) {
 }
 
 /** Uses the account's top-level 影视 directory when it exists. */
-async function mediaClassificationRoot(source, check) {
+async function mediaClassificationRoot(source, check, children = (id) => source.children({ id })) {
     check();
-    const nodes = await source.children({ id: '0' });
+    const nodes = await children('0');
     check();
     const matches = nodes.filter((node) => node.name === '影视');
     if (!matches.length) return { id: '0', path: '' };

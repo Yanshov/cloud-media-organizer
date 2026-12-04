@@ -387,6 +387,7 @@ function subtitleDrive(context, wait = sleep) {
         )
             throw new Error('视频已移动、改名或内容变化，请重新查找字幕');
     };
+    const readReconciliationDirectory = sharePendingDirectoryReads();
     const reconcile = async (row, progress = () => {}, check = () => {}) => {
         const pending = pendingFor(row),
             recovered = [];
@@ -394,7 +395,10 @@ function subtitleDrive(context, wait = sleep) {
         try {
             check();
             progress('检查此前已提交的字幕');
-            const nodes = await list(row, progress, check);
+            const nodes = await readReconciliationDirectory(String(row.node.parentId), () =>
+                list(row, progress, check)
+            );
+            check();
             validateVideo(row, nodes);
             for (const [key, record] of pending) {
                 check();

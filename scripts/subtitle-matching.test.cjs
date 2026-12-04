@@ -16,7 +16,7 @@ function loadMatcher(storage = new Map(), fetchRequest = fetch, binaryRequest, e
     const matcher = vm.runInNewContext(
         '(() => {\n' +
             body +
-            '\nreturn { createMovieImportQueue, createMovieImportProcessor,  subtitle3dIssue, subtitleCandidateFilter, subtitleAICandidate, subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaCoversSelectedSeason, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, mediaOrganizerWriter, executeMediaRenameWave, mediaSubtitleLinks, mediaFileHistory, mediaRecords, inspectExistingSubtitles, subtitleCoverageState, subtitleCanSupplement, subtitleOrganizeHints, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, searchImportWorks, initMovieSearch, selectMovieRelease, importMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
+            '\nreturn { createMovieImportQueue, createMovieImportProcessor,  subtitle3dIssue, subtitleCandidateFilter, subtitleAICandidate, subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaCoversSelectedSeason, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, cachedDriveChildren, sharePendingDirectoryReads, mediaClassificationRoot, mediaDestinationConflict, prepareSeasonSubtitleWrites, mediaOrganizerWriter, executeMediaRenameWave, mediaSubtitleLinks, mediaFileHistory, mediaRecords, inspectExistingSubtitles, subtitleCoverageState, subtitleCanSupplement, subtitleOrganizeHints, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, searchImportWorks, initMovieSearch, selectMovieRelease, importMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
         {
             window: { fetch: fetchRequest },
             AbortController,
@@ -2325,6 +2325,95 @@ test('a folder links separately named Duel Monsters subtitles by the same releas
     );
     await inspectExistingSubtitles(row, { read: async () => bytes }, 'zh-cn,zh-tw,zh');
     assert.equal(subtitleCoverageState(row), 'complete');
+});
+
+test('organization shares directory reads during preview and checks fresh contents before writes', async () => {
+    const { cachedDriveChildren, mediaClassificationRoot, mediaDestinationConflict, mediaOrganizerWriter } =
+        loadMatcher();
+    const node = { id: '1', parentId: '0', name: 'Old.mkv', size: 12 };
+    const item = { node, videoId: node.id, destination: 'New.mkv' };
+    const files = [node];
+    let reads = 0;
+    const source = {
+        async children({ id }) {
+            assert.equal(id, '0');
+            reads++;
+            return files.map((file) => ({ ...file }));
+        },
+    };
+    const check = () => {};
+    const children = cachedDriveChildren(source);
+    const { id } = await mediaClassificationRoot(source, check, children);
+    assert.equal(await mediaDestinationConflict(item, id, children, check), false);
+    const writer = mediaOrganizerWriter({ parent: id }, source);
+    await writer.prepare([item], check, undefined, children);
+    assert.equal(reads, 1);
+    files.push({ id: '2', parentId: '0', name: 'New.mkv', size: 13 });
+    await assert.rejects(writer.validate(), /整理目标已变化/);
+    assert.equal(reads, 2);
+});
+
+test('upload reconciliation shares only concurrent reads of the same directory', async () => {
+    const { sharePendingDirectoryReads } = loadMatcher();
+    const shared = sharePendingDirectoryReads();
+    let reads = 0;
+    const fetch = async () => ++reads;
+    assert.deepEqual(
+        await Promise.all([shared('1', fetch), shared('1', fetch), shared('2', fetch)]),
+        [1, 1, 2]
+    );
+    assert.equal(await shared('1', fetch), 3);
+    const failure = () => Promise.reject(new Error('directory changed'));
+    await assert.rejects(shared('1', failure), /directory changed/);
+    assert.equal(await shared('1', fetch), 4);
+});
+
+test('season subtitle preflight pairs files once per directory and history', async () => {
+    const { prepareSeasonSubtitleWrites } = loadMatcher();
+    let pairings = 0;
+    let reads = 0;
+    const history = {
+        load: () => {
+            pairings++;
+            return new Map();
+        },
+        get: () => null,
+    };
+    const nodes = [1, 2, 3].map((id) => ({
+        id: String(id),
+        name: 'Example.S01E0' + id + '.mkv',
+        parentId: '42',
+    }));
+    const entries = nodes.map((node) => ({
+        row: { node, history, subtitles: [] },
+        name: node.name.replace('.mkv', '.srt'),
+    }));
+    const source = {
+        children: async () => {
+            reads++;
+            return nodes;
+        },
+    };
+    const prepared = await prepareSeasonSubtitleWrites(
+        entries,
+        source,
+        () => new Uint8Array(1),
+        () => {}
+    );
+    assert.equal(prepared.size, entries.length);
+    assert.equal(reads, 1);
+    assert.equal(pairings, 1);
+    nodes.push({ id: '4', name: entries[0].name, parentId: '42' });
+    await assert.rejects(
+        prepareSeasonSubtitleWrites(
+            entries,
+            source,
+            () => new Uint8Array(1),
+            () => {}
+        ),
+        /已有同名/
+    );
+    assert.equal(reads, 2);
 });
 
 test('confirmed in-place video renames share one directory readback per batch', async () => {

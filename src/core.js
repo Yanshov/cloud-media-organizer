@@ -1,4 +1,4 @@
-const VERSION = '2.0.5';
+const VERSION = '2.0.6';
 const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
 const nativeFetch = page.fetch.bind(page);
 const capture = { token: '' };
@@ -227,6 +227,19 @@ function cachedDriveChildren(source, cache = new Map(), check) {
         const nodes = await cache.get(id);
         check?.();
         return nodes;
+    };
+}
+function sharePendingDirectoryReads() {
+    const pending = new Map();
+    return (id, read) => {
+        if (!pending.has(id))
+            pending.set(
+                id,
+                Promise.resolve()
+                    .then(read)
+                    .finally(() => pending.delete(id))
+            );
+        return pending.get(id);
     };
 }
 function titleKey(value) {

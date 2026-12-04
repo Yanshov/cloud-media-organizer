@@ -38,12 +38,13 @@ async function recycleDuplicateMovieImport(entry, rootId, existingId, log) {
 }
 
 /** Loads a completed cloud task and checks its subtitle coverage. */
-async function prepareMovieImport(job, task, config, log, drives, directories, destinations) {
+async function prepareMovieImport(job, task, config, log, drives, directories, destinations, histories) {
     const { work, report } = job;
     const session = job.session;
     const source = guangyaSource(session);
-    const history = mediaFileHistory(session);
     const key = session.token || session;
+    if (!histories.has(key)) histories.set(key, mediaFileHistory(session));
+    const history = histories.get(key);
     if (!drives.has(key)) drives.set(key, subtitleDrive({ session, source, embeddedConcurrency: 3 }));
     const drive = drives.get(key);
     const check = () => {};
@@ -105,7 +106,7 @@ async function prepareMovieImport(job, task, config, log, drives, directories, d
     if (newlyImported) {
         if (!destinations.has(key)) destinations.set(key, cachedDriveChildren(source));
         const children = destinations.get(key);
-        const { id: rootId } = await mediaClassificationRoot({ children: ({ id }) => children(id) }, check);
+        const { id: rootId } = await mediaClassificationRoot(source, check, children);
         [entry.videoItem] = mediaOrganizationItems(media, []);
         const conflict = await mediaDestinationConflict(entry.videoItem, rootId, children, check);
         if (
@@ -148,7 +149,8 @@ async function finishPreparedMovieImports(batch, log, reportError) {
     ]);
     await enqueueByKey(movieOrganizationQueues, targetKey, () =>
         enqueueByKey(subtitleWriteQueues, String(row.node.parentId || '0'), async () => {
-            const children = cachedDriveChildren(source, new Map(), check);
+            const directoryCache = new Map();
+            const children = cachedDriveChildren(source, directoryCache, check);
             const targets = new Set();
             const accepted = [];
             for (const entry of batch) {
@@ -161,12 +163,16 @@ async function finishPreparedMovieImports(batch, log, reportError) {
                             throw new Error('目标同名冲突：' + item.destination);
                         const conflict = await mediaDestinationConflict(item, rootId, children, check);
                         if (conflict?.file && item.node.id === item.videoId && entry.newlyImported) {
-                            recycled = await recycleDuplicateMovieImport(
-                                entry,
-                                rootId,
-                                conflict.file.id,
-                                log
-                            );
+                            try {
+                                recycled = await recycleDuplicateMovieImport(
+                                    entry,
+                                    rootId,
+                                    conflict.file.id,
+                                    log
+                                );
+                            } finally {
+                                directoryCache.clear();
+                            }
                             if (recycled) break;
                         }
                         if (conflict) throw new Error('目标同名冲突：' + item.destination);
@@ -188,7 +194,7 @@ async function finishPreparedMovieImports(batch, log, reportError) {
                     '正在改名和移动到 /' + [rootPath, entry.items[0].destination].filter(Boolean).join('/'),
                     'organizing'
                 );
-            await writer.prepare(units.flat(), check);
+            await writer.prepare(units.flat(), check, undefined, children);
             await writer.validate();
             const errors = new Map();
             const entries = new Map(accepted.map((entry) => [entry.row.node.id, entry]));
@@ -386,11 +392,9 @@ function createMovieImportProcessor(settings, service, log) {
         await Promise.all(
             groupBatch(entries, ({ row }) => String(row.node.parentId || '0')).map((batch) =>
                 enqueueByKey(subtitleWriteQueues, String(batch[0].row.node.parentId || '0'), async () => {
-                    let reading;
+                    const readPending = sharePendingDirectoryReads();
                     const readDirectory = (read) =>
-                        (reading ??= read().finally(() => {
-                            reading = undefined;
-                        }));
+                        readPending(String(batch[0].row.node.parentId || '0'), read);
                     await Promise.all(
                         batch.map(async (entry) => {
                             const { item, row } = entry;
@@ -424,10 +428,20 @@ function createMovieImportProcessor(settings, service, log) {
         const pausedDownloads = new Set();
         const directories = new Map();
         const destinations = new Map();
+        const histories = new Map();
         const checked = await Promise.all(
             entries.map(async ({ job, task }) => {
                 try {
-                    return await inspect(job, task, config, log, drives, directories, destinations);
+                    return await inspect(
+                        job,
+                        task,
+                        config,
+                        log,
+                        drives,
+                        directories,
+                        destinations,
+                        histories
+                    );
                 } catch (error) {
                     reportError(job, error);
                 }
