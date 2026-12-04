@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      2.0.11
+// @version      2.0.12
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
   'use strict';
-  const VERSION = '2.0.11';
+  const VERSION = '2.0.12';
   const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
   const nativeFetch = page.fetch.bind(page);
   const capture = { token: '' };
@@ -9892,6 +9892,16 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
   function subtitleCovered(row) {
     return row.complete || row.embedded?.chinese;
   }
+  function subtitleCoveredForLanguage(row, language) {
+    if (row.complete) return true;
+    if (language === 'zh-cn,zh-tw,zh') return !!row.embedded?.chinese;
+    return !!row.embedded?.tracks?.some(({ enabled, languageBCP47, language: tag, name }) => {
+      if (!enabled) return false;
+      const trackLanguage = languageBCP47 || tag || '';
+      if (language === 'en') return /^(?:en|eng)(?:[-_]|$)/i.test(trackLanguage);
+      return subtitleFileInfo(name + ' ' + trackLanguage).language === language;
+    });
+  }
   function subtitleCoverageState(row) {
     if (subtitleCovered(row)) return 'complete';
     return row.writeBlocked || row.coverageUnconfirmed || row.embedded?.unconfirmed
@@ -12321,31 +12331,47 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
       return '本批剧集存在同目录同名字幕';
     return '';
   }
-  async function prepareSeasonSubtitleWrites(entries, source, read, check, log) {
+  async function prepareSeasonSubtitleWrites(entries, source, read, check, log, onEntryFailure) {
     const children = cachedDriveChildren(source, /* @__PURE__ */ new Map(), check);
     const directoryLinks = /* @__PURE__ */ new Map();
     const prepared = /* @__PURE__ */ new Map();
+    const conflicts = /* @__PURE__ */ new Set();
+    if (onEntryFailure) {
+      for (const group of groupBatch(entries, subtitleWriteDestination))
+        if (group.length > 1) for (const entry of group) conflicts.add(entry);
+    }
     let totalBytes = 0;
     await batchStage(
       entries,
       '剧集写入前核对',
       log,
-      async (entry, verify) => {
-        const bytes = await read(entry, verify);
-        const nodes = await children(entry.row.node.parentId);
-        verify();
-        const { row } = entry;
-        const { parentId } = row.node;
-        checkSubtitleWriteDirectory(row, entry.name, nodes, () => {
-          if (!directoryLinks.has(parentId)) directoryLinks.set(parentId, /* @__PURE__ */ new Map());
-          const byHistory = directoryLinks.get(parentId);
-          if (!byHistory.has(row.history))
-            byHistory.set(row.history, mediaSubtitleLinks(nodes, parentId, row.history).linked);
-          return byHistory.get(row.history);
-        });
-        totalBytes += bytes.length;
-        if (totalBytes > SUBTITLE_BATCH_LIMIT) throw new Error('整批剧集字幕超过 64 MiB，请缩小选区');
-        prepared.set(entry, bytes);
+      async (entry, verify, _index, observe) => {
+        try {
+          if (conflicts.has(entry)) throw new Error('本批存在同目录同名字幕');
+          const bytes = await read(entry, verify);
+          const nodes = await children(entry.row.node.parentId);
+          verify();
+          const { row } = entry;
+          const { parentId } = row.node;
+          checkSubtitleWriteDirectory(row, entry.name, nodes, () => {
+            if (!directoryLinks.has(parentId)) directoryLinks.set(parentId, /* @__PURE__ */ new Map());
+            const byHistory = directoryLinks.get(parentId);
+            if (!byHistory.has(row.history))
+              byHistory.set(row.history, mediaSubtitleLinks(nodes, parentId, row.history).linked);
+            return byHistory.get(row.history);
+          });
+          if (totalBytes + bytes.length > SUBTITLE_BATCH_LIMIT)
+            throw new Error('整批剧集字幕超过 64 MiB，请缩小选区');
+          totalBytes += bytes.length;
+          prepared.set(entry, bytes);
+        } catch (error) {
+          if (!onEntryFailure || isFatalDriveError(error) || error.selectionChanged || error.accountChanged)
+            throw error;
+          verify();
+          observe(error);
+          onEntryFailure(entry, error);
+          return 'failed';
+        }
       },
       check,
       4
@@ -13432,32 +13458,15 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
     return groups.flatMap((group) => {
       const targets = group.filter(ready2);
       if (!group[0].parsed.tv) return targets;
-      if (group[0].parsed.season == null) return [];
-      if (!targets.length) return [];
-      const episodes = new Set(targets.map((row) => row.parsed.episode));
-      if (
-        !targets.every(
-          (row) => !row.selectedCandidate.hardMismatch && row.autoCandidates?.includes(row.selectedCandidate)
-        )
-      )
-        return [];
-      const directFiles = targets.filter((row) => !isSubtitleArchive(row.selectedCandidate.ext));
-      const names = new Set(
-        directFiles.map((row) =>
-          JSON.stringify([
-            row.node.parentId,
-            subtitleCandidateUploadName(
-              row,
-              row.selectedCandidate,
-              row.selectedCandidate.name,
-              row.selectedCandidate.ext
-            ).toLowerCase(),
-          ])
-        )
+      const reliable = targets.filter(
+        (row) =>
+          subtitleTargetHasEpisode(row) &&
+          !row.selectedCandidate.hardMismatch &&
+          row.autoCandidates?.includes(row.selectedCandidate)
       );
-      if (names.size !== directFiles.length) return [];
-      if (episodes.has(null) || episodes.has(void 0) || episodes.size !== targets.length) return [];
-      return targets;
+      return groupBatch(reliable, (row) => row.parsed.episode)
+        .filter((episode) => episode.length === 1)
+        .map(([row]) => row);
     });
   }
   function initMergedMedia() {
@@ -13635,6 +13644,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
     };
     const awaitingCheck = (row) => row.checkState && row.checkState !== 'done';
     const covered = (row) => !awaitingCheck(row) && subtitleCovered(row);
+    const coveredForSearch = (row) => subtitleCoveredForLanguage(row, settings().language);
     const searchLabels = { ...subtitleSearchLabels, blocked: '已找到候选，暂不可补齐' };
     const readyToFill = (row) =>
       searching &&
@@ -13647,10 +13657,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
       !row.selectedCandidate.downloadFailed &&
       !row.selectedCandidate.opaque &&
       !subtitleCandidateNameIssue(row, row.selectedCandidate);
-    const eligibleFill = (rows) => {
-      const available = new Set(mergedSubtitleFillTargets(inventory, readyToFill));
-      return rows.filter((row) => available.has(row));
-    };
+    const eligibleFill = (rows) => mergedSubtitleFillTargets(rows, readyToFill);
     const fillSearchState = (row, canFill) => {
       const state = subtitleSearchState(row);
       return state === 'ready' && !canFill ? 'blocked' : state;
@@ -14243,8 +14250,31 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
           if (checkedScope !== null) {
             const actionRows = rows.filter(
               (row) =>
-                !row.organized && !row.organizePending && !awaitingCheck(row) && subtitleCanSupplement(row)
+                !row.organized &&
+                !row.organizePending &&
+                !awaitingCheck(row) &&
+                subtitleCanSupplement(row) &&
+                !coveredForSearch(row)
             );
+            const alternate = rows.filter(
+              (row) => states.get(String(row.node.id))?.canSearch && coveredForSearch(row)
+            );
+            if (alternate.length) {
+              const picker2 = alternate.length > 1 ? document.createElement('select') : null;
+              if (picker2) {
+                picker2.setAttribute('aria-label', '选择要另找字幕的视频');
+                picker2.disabled = busy;
+                for (const row of alternate) picker2.add(new Option(row.node.name, String(row.node.id)));
+                trackFocus(picker2, JSON.stringify(['alternate-video', key]));
+                footer.append(picker2);
+              }
+              addButton(footer, '另找字幕', JSON.stringify(['alternate-subtitle', key]), () => {
+                const target = picker2
+                  ? alternate.find((row) => String(row.node.id) === picker2.value)
+                  : alternate[0];
+                if (target) runSubtitleSearch(target);
+              });
+            }
             const unconfirmed = rows.filter(
               (row) =>
                 !row.organized &&
@@ -14544,9 +14574,10 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
         return;
       }
       importDraft = null;
-      meter(0, targets.length);
+      const total = draft.online ? plan.length : targets.length;
+      meter(0, total);
       let done = 0,
-        failed = 0,
+        failed = draft.online ? total - targets.length : 0,
         pending = 0,
         interrupted = '';
       const verify = () => {
@@ -14558,7 +14589,9 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
         const { row } = entry;
         if (
           !inventory.includes(row) ||
-          (covered(row) && (!draft.online || !entry.hadCoverage)) ||
+          (draft.online
+            ? subtitleCoveredForLanguage(row, draft.language) && !draft.allowCovered
+            : covered(row)) ||
           row.writeBlocked ||
           row.organized ||
           row.organizePending ||
@@ -14632,7 +14665,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
               );
               if (cancelled || isFatalDriveError(error)) throw error;
             } finally {
-              meter(done + failed + pending, targets.length);
+              meter(done + failed + pending, total);
               flow.requestRender();
             }
             if (!outcome && !entry.target) await resolveSubtitleWork(row, verify2);
@@ -14650,24 +14683,23 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             await writeEntries(entries);
             continue;
           }
-          let prepared;
-          try {
-            prepared = await prepareSeasonSubtitleWrites(
-              entries,
-              subtitleContext.source,
-              readPrepared,
-              verify,
-              batchLog
-            );
-          } catch (error) {
-            verify();
-            if (isFatalDriveError(error)) throw error;
-            failed += entries.length;
-            for (const { row } of entries) row.error = error.message;
-            diag('整批暂缓', error.message);
-            continue;
-          }
-          await writeEntries(entries, prepared);
+          const prepared = await prepareSeasonSubtitleWrites(
+            entries,
+            subtitleContext.source,
+            readPrepared,
+            verify,
+            batchLog,
+            ({ row }, error) => {
+              failed++;
+              row.error = error.message;
+              diag('补齐未完成', row.path + ' · ' + error.message);
+            }
+          );
+          await requireCheckedSelection();
+          await writeEntries(
+            entries.filter((entry) => prepared.has(entry)),
+            prepared
+          );
         }
       } catch (error) {
         interrupted = error.message;
@@ -14676,7 +14708,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
         '已处理 ' +
         (done + failed + pending) +
         '/' +
-        targets.length +
+        total +
         ' · 已' +
         action +
         ' ' +
@@ -14686,7 +14718,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
         ' · 待对账 ' +
         pending +
         (interrupted ? ' · ' + interrupted : '');
-      meter(done + failed + pending, targets.length);
+      meter(done + failed + pending, total);
       status(action + (interrupted ? '中断 · ' : '结束 · ') + summary);
       diag(action + '结果', summary);
     };
@@ -14982,6 +15014,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
           (unconfirmed.length ? ' · 同组字幕写入或关联待核对 ' + unconfirmed.length + ' 项，请查看日志' : '');
         status('查找结束 · ' + message);
         diag('查找结束', message);
+        return true;
       } catch (error) {
         const message = '已处理 ' + done + '/' + rows.length + ' · ' + error.message;
         status((cancelled ? '查找已停止 · ' : '查找中断 · ') + message);
@@ -15187,7 +15220,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
       }
       return checkedScope !== null;
     };
-    ui.get('readSubtitles').onclick = () =>
+    const runSubtitleSearch = (target) =>
       flow.run(async () => {
         try {
           await flow.requireScope();
@@ -15199,7 +15232,13 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
         importPicker = null;
         seasonView = null;
         searching = true;
-        const rows = inventory.filter((row) => videoState(row).canSearch);
+        const rows = inventory.filter(
+          (row) => videoState(row).canSearch && (target ? row === target : !coveredForSearch(row))
+        );
+        if (!rows.length) {
+          status(target ? '此视频暂不可查找字幕。' : '当前没有需要查找字幕的视频。');
+          return;
+        }
         for (const row of rows)
           Object.assign(row, {
             cardSearched: true,
@@ -15208,9 +15247,9 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             selectedCandidate: null,
             sources: [],
           });
-        await searchRows(rows);
-        if (!cancelled) await fillSearchedSubtitles(eligibleFill(rows));
+        if ((await searchRows(rows)) && !cancelled) await fillSearchedSubtitles(eligibleFill(rows), !!target);
       }, true);
+    ui.get('readSubtitles').onclick = () => runSubtitleSearch();
     const scopeKey = (context) =>
       JSON.stringify([
         context.session.parent,
@@ -15495,7 +15534,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
           );
         }
       }, true);
-    const fillSearchedSubtitles = async (targets) => {
+    const fillSearchedSubtitles = async (targets, allowCovered) => {
       if (!targets.length) return;
       const config = { ...settings(), preparedCandidates, reviewCandidates };
       const groups = groupBatch(targets, (row) => (row.parsed.tv ? row.groupKey : null));
@@ -15527,12 +15566,11 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                 row,
                 label: payload.candidate.source + ' · ' + payload.name,
                 context: subtitleVerificationContext(row),
-                hadCoverage: covered(row),
                 state: 'ready',
               };
             } catch (error) {
               observe(error);
-              if (cancelled || error.stop || error.phase === 'drive-auth') throw error;
+              if (cancelled || isFatalDriveError(error)) throw error;
               row.error = error.message;
               plan[index] = {
                 row,
@@ -15548,18 +15586,11 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
           },
           check
         );
-        if (!rows[0].parsed.tv) return plan;
-        const staged = plan.filter((entry) => entry.state === 'ready');
-        const reason = seasonSubtitleBatchIssue(staged, rows.length);
-        if (reason) {
-          for (const entry of staged) Object.assign(entry, { state: 'invalid', reason });
-          diag('整批暂缓', reason);
-        }
         return plan;
       };
       try {
         await requireCheckedSelection();
-        const draft = { online: true, scan, drive, language: config.language, config };
+        const draft = { online: true, scan, drive, language: config.language, config, allowCovered };
         const plan = [];
         for (const rows of groups) plan.push(...(await fillGroup(rows)));
         check();

@@ -534,33 +534,15 @@ function mergedSubtitleFillTargets(rows, ready) {
     return groups.flatMap((group) => {
         const targets = group.filter(ready);
         if (!group[0].parsed.tv) return targets;
-        if (group[0].parsed.season == null) return [];
-        if (!targets.length) return [];
-        const episodes = new Set(targets.map((row) => row.parsed.episode));
-        if (
-            !targets.every(
-                (row) =>
-                    !row.selectedCandidate.hardMismatch && row.autoCandidates?.includes(row.selectedCandidate)
-            )
-        )
-            return [];
-        const directFiles = targets.filter((row) => !isSubtitleArchive(row.selectedCandidate.ext));
-        const names = new Set(
-            directFiles.map((row) =>
-                JSON.stringify([
-                    row.node.parentId,
-                    subtitleCandidateUploadName(
-                        row,
-                        row.selectedCandidate,
-                        row.selectedCandidate.name,
-                        row.selectedCandidate.ext
-                    ).toLowerCase(),
-                ])
-            )
+        const reliable = targets.filter(
+            (row) =>
+                subtitleTargetHasEpisode(row) &&
+                !row.selectedCandidate.hardMismatch &&
+                row.autoCandidates?.includes(row.selectedCandidate)
         );
-        if (names.size !== directFiles.length) return [];
-        if (episodes.has(null) || episodes.has(undefined) || episodes.size !== targets.length) return [];
-        return targets;
+        return groupBatch(reliable, (row) => row.parsed.episode)
+            .filter((episode) => episode.length === 1)
+            .map(([row]) => row);
     });
 }
 function initMergedMedia() {
@@ -739,6 +721,7 @@ function initSubtitles(flow) {
     };
     const awaitingCheck = (row) => row.checkState && row.checkState !== 'done';
     const covered = (row) => !awaitingCheck(row) && subtitleCovered(row);
+    const coveredForSearch = (row) => subtitleCoveredForLanguage(row, settings().language);
     const searchLabels = { ...subtitleSearchLabels, blocked: '已找到候选，暂不可补齐' };
     const readyToFill = (row) =>
         searching &&
@@ -751,10 +734,7 @@ function initSubtitles(flow) {
         !row.selectedCandidate.downloadFailed &&
         !row.selectedCandidate.opaque &&
         !subtitleCandidateNameIssue(row, row.selectedCandidate);
-    const eligibleFill = (rows) => {
-        const available = new Set(mergedSubtitleFillTargets(inventory, readyToFill));
-        return rows.filter((row) => available.has(row));
-    };
+    const eligibleFill = (rows) => mergedSubtitleFillTargets(rows, readyToFill);
     /** Reports whether a selected candidate passes the current fill checks. */
     const fillSearchState = (row, canFill) => {
         const state = subtitleSearchState(row);
@@ -1376,8 +1356,29 @@ function initSubtitles(flow) {
                             !row.organized &&
                             !row.organizePending &&
                             !awaitingCheck(row) &&
-                            subtitleCanSupplement(row)
+                            subtitleCanSupplement(row) &&
+                            !coveredForSearch(row)
                     );
+                    const alternate = rows.filter(
+                        (row) => states.get(String(row.node.id))?.canSearch && coveredForSearch(row)
+                    );
+                    if (alternate.length) {
+                        const picker = alternate.length > 1 ? document.createElement('select') : null;
+                        if (picker) {
+                            picker.setAttribute('aria-label', '选择要另找字幕的视频');
+                            picker.disabled = busy;
+                            for (const row of alternate)
+                                picker.add(new Option(row.node.name, String(row.node.id)));
+                            trackFocus(picker, JSON.stringify(['alternate-video', key]));
+                            footer.append(picker);
+                        }
+                        addButton(footer, '另找字幕', JSON.stringify(['alternate-subtitle', key]), () => {
+                            const target = picker
+                                ? alternate.find((row) => String(row.node.id) === picker.value)
+                                : alternate[0];
+                            if (target) runSubtitleSearch(target);
+                        });
+                    }
                     const unconfirmed = rows.filter(
                         (row) =>
                             !row.organized &&
@@ -1686,9 +1687,10 @@ function initSubtitles(flow) {
             return;
         }
         importDraft = null;
-        meter(0, targets.length);
+        const total = draft.online ? plan.length : targets.length;
+        meter(0, total);
         let done = 0,
-            failed = 0,
+            failed = draft.online ? total - targets.length : 0,
             pending = 0,
             interrupted = '';
         const verify = () => {
@@ -1700,7 +1702,9 @@ function initSubtitles(flow) {
             const { row } = entry;
             if (
                 !inventory.includes(row) ||
-                (covered(row) && (!draft.online || !entry.hadCoverage)) ||
+                (draft.online
+                    ? subtitleCoveredForLanguage(row, draft.language) && !draft.allowCovered
+                    : covered(row)) ||
                 row.writeBlocked ||
                 row.organized ||
                 row.organizePending ||
@@ -1774,7 +1778,7 @@ function initSubtitles(flow) {
                         );
                         if (cancelled || isFatalDriveError(error)) throw error;
                     } finally {
-                        meter(done + failed + pending, targets.length);
+                        meter(done + failed + pending, total);
                         flow.requestRender();
                     }
                     if (!outcome && !entry.target) await resolveSubtitleWork(row, verify);
@@ -1792,24 +1796,23 @@ function initSubtitles(flow) {
                     await writeEntries(entries);
                     continue;
                 }
-                let prepared;
-                try {
-                    prepared = await prepareSeasonSubtitleWrites(
-                        entries,
-                        subtitleContext.source,
-                        readPrepared,
-                        verify,
-                        batchLog
-                    );
-                } catch (error) {
-                    verify();
-                    if (isFatalDriveError(error)) throw error;
-                    failed += entries.length;
-                    for (const { row } of entries) row.error = error.message;
-                    diag('整批暂缓', error.message);
-                    continue;
-                }
-                await writeEntries(entries, prepared);
+                const prepared = await prepareSeasonSubtitleWrites(
+                    entries,
+                    subtitleContext.source,
+                    readPrepared,
+                    verify,
+                    batchLog,
+                    ({ row }, error) => {
+                        failed++;
+                        row.error = error.message;
+                        diag('补齐未完成', row.path + ' · ' + error.message);
+                    }
+                );
+                await requireCheckedSelection();
+                await writeEntries(
+                    entries.filter((entry) => prepared.has(entry)),
+                    prepared
+                );
             }
         } catch (error) {
             interrupted = error.message;
@@ -1818,7 +1821,7 @@ function initSubtitles(flow) {
             '已处理 ' +
             (done + failed + pending) +
             '/' +
-            targets.length +
+            total +
             ' · 已' +
             action +
             ' ' +
@@ -1828,7 +1831,7 @@ function initSubtitles(flow) {
             ' · 待对账 ' +
             pending +
             (interrupted ? ' · ' + interrupted : '');
-        meter(done + failed + pending, targets.length);
+        meter(done + failed + pending, total);
         status(action + (interrupted ? '中断 · ' : '结束 · ') + summary);
         diag(action + '结果', summary);
     };
@@ -2139,6 +2142,7 @@ function initSubtitles(flow) {
                     : '');
             status('查找结束 · ' + message);
             diag('查找结束', message);
+            return true;
         } catch (error) {
             const message = '已处理 ' + done + '/' + rows.length + ' · ' + error.message;
             status((cancelled ? '查找已停止 · ' : '查找中断 · ') + message);
@@ -2345,7 +2349,7 @@ function initSubtitles(flow) {
         }
         return checkedScope !== null;
     };
-    ui.get('readSubtitles').onclick = () =>
+    const runSubtitleSearch = (target) =>
         flow.run(async () => {
             try {
                 await flow.requireScope();
@@ -2357,7 +2361,13 @@ function initSubtitles(flow) {
             importPicker = null;
             seasonView = null;
             searching = true;
-            const rows = inventory.filter((row) => videoState(row).canSearch);
+            const rows = inventory.filter(
+                (row) => videoState(row).canSearch && (target ? row === target : !coveredForSearch(row))
+            );
+            if (!rows.length) {
+                status(target ? '此视频暂不可查找字幕。' : '当前没有需要查找字幕的视频。');
+                return;
+            }
             for (const row of rows)
                 Object.assign(row, {
                     cardSearched: true,
@@ -2366,9 +2376,10 @@ function initSubtitles(flow) {
                     selectedCandidate: null,
                     sources: [],
                 });
-            await searchRows(rows);
-            if (!cancelled) await fillSearchedSubtitles(eligibleFill(rows));
+            if ((await searchRows(rows)) && !cancelled)
+                await fillSearchedSubtitles(eligibleFill(rows), !!target);
         }, true);
+    ui.get('readSubtitles').onclick = () => runSubtitleSearch();
     const scopeKey = (context) =>
         JSON.stringify([
             context.session.parent,
@@ -2669,7 +2680,7 @@ function initSubtitles(flow) {
                 );
             }
         }, true);
-    const fillSearchedSubtitles = async (targets) => {
+    const fillSearchedSubtitles = async (targets, allowCovered) => {
         if (!targets.length) return;
         const config = { ...settings(), preparedCandidates, reviewCandidates };
         const groups = groupBatch(targets, (row) => (row.parsed.tv ? row.groupKey : null));
@@ -2701,12 +2712,11 @@ function initSubtitles(flow) {
                             row,
                             label: payload.candidate.source + ' · ' + payload.name,
                             context: subtitleVerificationContext(row),
-                            hadCoverage: covered(row),
                             state: 'ready',
                         };
                     } catch (error) {
                         observe(error);
-                        if (cancelled || error.stop || error.phase === 'drive-auth') throw error;
+                        if (cancelled || isFatalDriveError(error)) throw error;
                         row.error = error.message;
                         plan[index] = {
                             row,
@@ -2722,18 +2732,11 @@ function initSubtitles(flow) {
                 },
                 check
             );
-            if (!rows[0].parsed.tv) return plan;
-            const staged = plan.filter((entry) => entry.state === 'ready');
-            const reason = seasonSubtitleBatchIssue(staged, rows.length);
-            if (reason) {
-                for (const entry of staged) Object.assign(entry, { state: 'invalid', reason });
-                diag('整批暂缓', reason);
-            }
             return plan;
         };
         try {
             await requireCheckedSelection();
-            const draft = { online: true, scan, drive, language: config.language, config };
+            const draft = { online: true, scan, drive, language: config.language, config, allowCovered };
             const plan = [];
             for (const rows of groups) plan.push(...(await fillGroup(rows)));
             check();

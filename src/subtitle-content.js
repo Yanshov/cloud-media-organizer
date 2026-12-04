@@ -850,6 +850,18 @@ function createSubtitleBodyReviewer(ai, log = () => {}, check = () => {}) {
 function subtitleCovered(row) {
     return row.complete || row.embedded?.chinese;
 }
+
+function subtitleCoveredForLanguage(row, language) {
+    if (row.complete) return true;
+    if (language === 'zh-cn,zh-tw,zh') return !!row.embedded?.chinese;
+    return !!row.embedded?.tracks?.some(({ enabled, languageBCP47, language: tag, name }) => {
+        if (!enabled) return false;
+        const trackLanguage = languageBCP47 || tag || '';
+        if (language === 'en') return /^(?:en|eng)(?:[-_]|$)/i.test(trackLanguage);
+        return subtitleFileInfo(name + ' ' + trackLanguage).language === language;
+    });
+}
+
 function subtitleCoverageState(row) {
     if (subtitleCovered(row)) return 'complete';
     return row.writeBlocked || row.coverageUnconfirmed || row.embedded?.unconfirmed

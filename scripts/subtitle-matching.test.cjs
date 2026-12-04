@@ -16,7 +16,7 @@ function loadMatcher(storage = new Map(), fetchRequest = fetch, binaryRequest, e
     const matcher = vm.runInNewContext(
         '(() => {\n' +
             body +
-            '\nreturn { createMovieImportQueue, createMovieImportProcessor,  subtitle3dIssue, subtitleCandidateFilter, subtitleAICandidate, subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaCoversSelectedSeason, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, cachedDriveChildren, sharePendingDirectoryReads, mediaClassificationRoot, mediaDestinationConflict, prepareSeasonSubtitleWrites, mediaOrganizerWriter, executeMediaRenameWave, mediaSubtitleLinks, mediaFileHistory, mediaRecords, inspectExistingSubtitles, subtitleCoverageState, subtitleCanSupplement, subtitleOrganizeHints, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, searchImportWorks, initMovieSearch, selectMovieRelease, importMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
+            '\nreturn { createMovieImportQueue, createMovieImportProcessor,  subtitle3dIssue, subtitleCandidateFilter, subtitleAICandidate, subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaCoversSelectedSeason, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, cachedDriveChildren, sharePendingDirectoryReads, mediaClassificationRoot, mediaDestinationConflict, prepareSeasonSubtitleWrites, mediaOrganizerWriter, executeMediaRenameWave, mediaSubtitleLinks, mediaFileHistory, mediaRecords, inspectExistingSubtitles, subtitleCoverageState, subtitleCoveredForLanguage, subtitleCanSupplement, subtitleOrganizeHints, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, searchImportWorks, initMovieSearch, selectMovieRelease, importMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
         {
             window: { fetch: fetchRequest },
             AbortController,
@@ -2559,6 +2559,64 @@ test('season subtitle preflight pairs files once per directory and history', asy
         /已有同名/
     );
     assert.equal(reads, 2);
+});
+
+test('season subtitle preflight can keep valid episodes while reporting individual failures', async () => {
+    const { prepareSeasonSubtitleWrites } = loadMatcher();
+    const nodes = [1, 2, 3].map((id) => ({ id: String(id), parentId: '42', name: 'E0' + id + '.mkv' }));
+    const entries = nodes.map((node) => ({
+        name: node.name.replace('.mkv', '.srt'),
+        row: { node, subtitles: [] },
+    }));
+    const source = { children: async () => [...nodes, { id: '4', name: entries[2].name }] };
+    const rejected = new Map();
+    const reportFailure = (entry, error) => rejected.set(entry, error.message);
+    const prepared = await prepareSeasonSubtitleWrites(
+        entries,
+        source,
+        (entry) => {
+            if (entry === entries[1]) throw new Error('候选正文为 HTML');
+            return new Uint8Array([1]);
+        },
+        () => {},
+        undefined,
+        reportFailure
+    );
+    assert.deepEqual([...prepared.keys()], [entries[0]]);
+    assert.match(rejected.get(entries[1]), /HTML/);
+    assert.match(rejected.get(entries[2]), /已有同名/);
+    rejected.clear();
+    await assert.rejects(
+        prepareSeasonSubtitleWrites(
+            [entries[0]],
+            source,
+            () => {
+                throw Object.assign(new Error('账号失效'), { status: 401 });
+            },
+            () => {},
+            undefined,
+            reportFailure
+        ),
+        /账号失效/
+    );
+    assert.equal(rejected.size, 0);
+});
+
+test('bulk subtitle search distinguishes enabled subtitle tracks by the requested language', () => {
+    const { subtitleCoveredForLanguage } = loadMatcher();
+    const chinese = { embedded: { chinese: true, tracks: [{ enabled: true, languageBCP47: 'zh-Hant' }] } };
+    const english = { embedded: { chinese: false, tracks: [{ enabled: true, language: 'eng' }] } };
+    assert.equal(subtitleCoveredForLanguage(chinese, 'zh-cn,zh-tw,zh'), true);
+    assert.equal(subtitleCoveredForLanguage(chinese, 'zh-tw'), true);
+    assert.equal(subtitleCoveredForLanguage(chinese, 'zh-cn'), false);
+    assert.equal(subtitleCoveredForLanguage(chinese, 'en'), false);
+    assert.equal(subtitleCoveredForLanguage(english, 'en'), true);
+    assert.equal(subtitleCoveredForLanguage(english, 'zh-cn,zh-tw,zh'), false);
+    assert.equal(subtitleCoveredForLanguage({ complete: true }, 'en'), true);
+    assert.equal(
+        subtitleCoveredForLanguage({ embedded: { tracks: [{ enabled: false, language: 'eng' }] } }, 'en'),
+        false
+    );
 });
 
 test('confirmed in-place video renames share one directory readback per batch', async () => {

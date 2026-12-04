@@ -2,7 +2,7 @@
 
 在光鸭网盘的桌面网页中搜索影视、整理网盘文件和管理字幕。
 
-**当前版本 v2.0.11** · [安装完整脚本](https://raw.githubusercontent.com/Yanshov/cloud-media-organizer/main/cloud-media-organizer-v3.user.js) · [2.0 发布说明](https://github.com/Yanshov/cloud-media-organizer/releases/tag/v2.0.0)
+**当前版本 v2.0.12** · [安装完整脚本](https://raw.githubusercontent.com/Yanshov/cloud-media-organizer/main/cloud-media-organizer-v3.user.js) · [2.0 发布说明](https://github.com/Yanshov/cloud-media-organizer/releases/tag/v2.0.0)
 
 ## 安装
 
@@ -30,7 +30,7 @@
 
 ## 字幕
 
-- 「查找并补齐字幕」默认使用迅雷，可选配射手网和 OpenSubtitles。脚本会核验准备上传的字幕。
+- 「查找并补齐字幕」只查缺少目标语言字幕的视频，通过核验的集数可先上传。有字幕的视频可在作品卡片中点「另找字幕」。默认使用迅雷，可选配射手网和 OpenSubtitles。
 - 在「作品与字幕」下方拖放字幕或点击选择文件。支持 SRT、ASS、SSA、VTT、ZIP 和 RAR。核对匹配目标后即可导入。
 - 可以勾选需要移除的外挂字幕，通过「删除字幕」预览清单，再确认移入回收站。
 

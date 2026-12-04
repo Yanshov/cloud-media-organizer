@@ -45,31 +45,51 @@ function seasonSubtitleBatchIssue(entries, expectedCount) {
 }
 
 /** Checks current directory contents and prepares all bytes for a season upload. */
-async function prepareSeasonSubtitleWrites(entries, source, read, check, log) {
+async function prepareSeasonSubtitleWrites(entries, source, read, check, log, onEntryFailure) {
     const children = cachedDriveChildren(source, new Map(), check);
     const directoryLinks = new Map();
     const prepared = new Map();
+    const conflicts = new Set();
+    if (onEntryFailure)
+        for (const group of groupBatch(entries, subtitleWriteDestination))
+            if (group.length > 1) for (const entry of group) conflicts.add(entry);
     let totalBytes = 0;
     await batchStage(
         entries,
         '剧集写入前核对',
         log,
-        async (entry, verify) => {
-            const bytes = await read(entry, verify);
-            const nodes = await children(entry.row.node.parentId);
-            verify();
-            const { row } = entry;
-            const { parentId } = row.node;
-            checkSubtitleWriteDirectory(row, entry.name, nodes, () => {
-                if (!directoryLinks.has(parentId)) directoryLinks.set(parentId, new Map());
-                const byHistory = directoryLinks.get(parentId);
-                if (!byHistory.has(row.history))
-                    byHistory.set(row.history, mediaSubtitleLinks(nodes, parentId, row.history).linked);
-                return byHistory.get(row.history);
-            });
-            totalBytes += bytes.length;
-            if (totalBytes > SUBTITLE_BATCH_LIMIT) throw new Error('整批剧集字幕超过 64 MiB，请缩小选区');
-            prepared.set(entry, bytes);
+        async (entry, verify, _index, observe) => {
+            try {
+                if (conflicts.has(entry)) throw new Error('本批存在同目录同名字幕');
+                const bytes = await read(entry, verify);
+                const nodes = await children(entry.row.node.parentId);
+                verify();
+                const { row } = entry;
+                const { parentId } = row.node;
+                checkSubtitleWriteDirectory(row, entry.name, nodes, () => {
+                    if (!directoryLinks.has(parentId)) directoryLinks.set(parentId, new Map());
+                    const byHistory = directoryLinks.get(parentId);
+                    if (!byHistory.has(row.history))
+                        byHistory.set(row.history, mediaSubtitleLinks(nodes, parentId, row.history).linked);
+                    return byHistory.get(row.history);
+                });
+                if (totalBytes + bytes.length > SUBTITLE_BATCH_LIMIT)
+                    throw new Error('整批剧集字幕超过 64 MiB，请缩小选区');
+                totalBytes += bytes.length;
+                prepared.set(entry, bytes);
+            } catch (error) {
+                if (
+                    !onEntryFailure ||
+                    isFatalDriveError(error) ||
+                    error.selectionChanged ||
+                    error.accountChanged
+                )
+                    throw error;
+                verify();
+                observe(error);
+                onEntryFailure(entry, error);
+                return 'failed';
+            }
         },
         check,
         4
