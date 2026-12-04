@@ -1135,8 +1135,6 @@ test('season search and batch import use only verified members of a nested seaso
     assert.equal(first.selection.checked, true);
     assert.equal(second.selection.checked, true);
     assert.equal(nextBatch.disabled, false);
-    selectAll.checked = false;
-    selectAll.onchange();
     series.importName.value = 'Invalid/Name';
     await batch.onclick();
     assert.match(summary.textContent, /不允许的字符/);
@@ -1149,20 +1147,32 @@ test('season search and batch import use only verified members of a nested seaso
     assert.equal(submitted.length, 1);
     assert.deepEqual(submitted[0].fileIndexes, [5]);
     assert.equal(selectAll.disabled, false);
+    assert.equal(first.selection.checked, true);
+    assert.equal(second.selection.checked, false);
+    assert.match(series.progressText.textContent, /失败 1/);
+    await nextBatch.onclick();
+    assert.match(summary.textContent, /已切换 1\/1 集/);
+    assert.equal(first.filename.textContent, 'Example.S01E01.720p.mkv');
+    assert.equal(second.filename.textContent, filename(2));
+    first.previous.onclick();
     second.selection.checked = true;
+    second.selection.onchange();
+    assert.equal(second.selection.checked, true);
     selectAll.checked = true;
     selectAll.onchange();
     assert.equal(first.selection.checked, true);
     assert.equal(second.selection.checked, false);
-    selectAll.checked = false;
-    selectAll.onchange();
-    assert.equal(first.selection.checked, false);
-    assert.equal(nextBatch.disabled, true);
     wrongIndex = false;
     await search();
     assert.equal(entries.rows[0], first);
     await first.button.onclick();
     assert.equal(submitted.length, 2);
+    assert.equal(first.selection.checked, false);
+    assert.equal(second.selection.checked, false);
+    assert.equal(nextBatch.disabled, true);
+    assert.equal(selectAll.checked, true);
+    selectAll.checked = false;
+    selectAll.onchange();
     assert.deepEqual(folders.created, [
         { id: '100', parentId: '42', dirName: 'Example Custom' },
         { id: '101', parentId: '100', dirName: 'Season 01' },

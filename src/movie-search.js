@@ -963,7 +963,7 @@ function initMovieSearch(ui, log, processImport) {
             selection.disabled = busy || !candidate;
             onChange();
         };
-        selection.onchange = onChange;
+        selection.onchange = () => onChange(true);
         const checkCurrent = () => {
             if (!isCurrent()) throw new Error('搜索已更新');
         };
@@ -1268,24 +1268,30 @@ function initMovieSearch(ui, log, processImport) {
         const seasonImportContext = () => importContext(importName.value);
         let seasonRows = [],
             loaded = false,
-            busy = false;
+            busy = false,
+            autoSelectFailures = false;
         const selectableRows = () => seasonRows.filter(({ selection }) => !selection.disabled);
         const failedRows = () => selectableRows().filter((row) => row.importStage() === 'failed');
-        const updateControls = () => {
+        const updateControls = (manualSelection = false) => {
+            if (manualSelection) autoSelectFailures = false;
             searchButton.disabled = busy;
             batchButton.disabled = busy || !seasonRows.some((row) => row.canBatchImport());
             const failed = failedRows();
+            if (autoSelectFailures) {
+                const selected = new Set(failed);
+                for (const row of seasonRows) row.selection.checked = selected.has(row);
+            }
             const selectedFailures = failed.filter(({ selection }) => selection.checked).length;
-            selectAll.disabled = busy || !failed.length;
-            selectAll.checked = selectedFailures > 0 && selectedFailures === failed.length;
+            selectAll.disabled = busy || (!autoSelectFailures && !failed.length);
+            selectAll.checked =
+                autoSelectFailures || (selectedFailures > 0 && selectedFailures === failed.length);
             selectAll.indeterminate = selectedFailures > 0 && selectedFailures < failed.length;
             nextBatchButton.disabled = busy || !selectableRows().some(({ selection }) => selection.checked);
             if (progress) {
                 const stages = seasonRows.map((row) => row.importStage()).filter(Boolean);
                 const complete = stages.filter((stage) => stage === 'complete').length;
-                const attention = stages.filter(
-                    (stage) => stage === 'attention' || stage === 'failed'
-                ).length;
+                const failureCount = stages.filter((stage) => stage === 'failed').length;
+                const attention = stages.filter((stage) => stage === 'attention').length;
                 const waiting = stages.filter((stage) => ['waiting', 'submitted'].includes(stage)).length;
                 progress.hidden = progressText.hidden = !stages.length;
                 progress.max = seasonRows.length || 1;
@@ -1293,9 +1299,10 @@ function initMovieSearch(ui, log, processImport) {
                 progressText.textContent = [
                     '已整理 ' + complete + '/' + seasonRows.length + ' 集',
                     waiting && '等待云添加 ' + waiting,
-                    stages.length > complete + attention + waiting &&
-                        '处理中 ' + (stages.length - complete - attention - waiting),
-                    attention && '待处理 ' + attention,
+                    stages.length > complete + failureCount + attention + waiting &&
+                        '处理中 ' + (stages.length - complete - failureCount - attention - waiting),
+                    failureCount && '失败 ' + failureCount,
+                    attention && '待核对 ' + attention,
                 ]
                     .filter(Boolean)
                     .join(' · ');
@@ -1303,10 +1310,8 @@ function initMovieSearch(ui, log, processImport) {
         };
         selectAll.onchange = () => {
             if (selectAll.disabled) return;
-            for (const row of selectableRows()) {
-                if (row.importStage() === 'failed') row.selection.checked = selectAll.checked;
-                else if (selectAll.checked) row.selection.checked = false;
-            }
+            autoSelectFailures = selectAll.checked;
+            if (!autoSelectFailures) for (const row of failedRows()) row.selection.checked = false;
             updateControls();
         };
         nextBatchButton.onclick = async () => {
