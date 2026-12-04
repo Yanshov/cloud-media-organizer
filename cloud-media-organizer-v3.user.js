@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      2.0.13
+// @version      2.0.14
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
   'use strict';
-  const VERSION = '2.0.13';
+  const VERSION = '2.0.14';
   const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
   const nativeFetch = page.fetch.bind(page);
   const capture = { token: '' };
@@ -1014,7 +1014,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                     <div class="movie-episode-results"></div>
                 </article></template>
                 <template id="movieSearchSeason"><article class="movie-card movie-season">
-                    <div class="movie-card-heading"><h4></h4><span class="movie-card-meta"></span><button class="movie-season-toggle" type="button" aria-expanded="false" hidden>收起</button></div>
+                    <div class="movie-card-heading"><h4></h4><span class="movie-card-meta"></span><button class="movie-season-toggle" type="button" aria-expanded="false" hidden>展开</button></div>
                     <form class="movie-card-episode" aria-label="查找本季资源">
                         <div class="movie-season-actions">
                             <button type="submit">查找整季</button>
@@ -5554,6 +5554,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         toggleEpisodes.textContent = open ? '收起' : '展开';
         toggleEpisodes.setAttribute('aria-expanded', String(open));
       };
+      showEpisodes(false);
       toggleEpisodes.onclick = () => showEpisodes(entries.hidden);
       card.querySelector('h4').textContent = match.title + ' · ' + seasonName;
       card.querySelector('.movie-card-meta').textContent = [
@@ -5636,7 +5637,6 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
       episodeForm.onsubmit = async (event) => {
         event.preventDefault();
         if (busy || !isCurrent()) return;
-        if (seasonRows.length) showEpisodes(true);
         busy = true;
         updateControls();
         status.textContent = '正在查找第 ' + season + ' 季…';
@@ -5661,7 +5661,6 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             loaded = true;
             entries.replaceChildren(...seasonRows.map(({ row }) => row));
             toggleEpisodes.hidden = !seasonRows.length;
-            if (seasonRows.length) showEpisodes(true);
           }
           await forEachConcurrent(
             seasonRows.filter((row) => !row.hasCandidate()),

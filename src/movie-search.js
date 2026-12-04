@@ -1252,6 +1252,7 @@ function initMovieSearch(ui, log, processImport) {
             toggleEpisodes.textContent = open ? '收起' : '展开';
             toggleEpisodes.setAttribute('aria-expanded', String(open));
         };
+        showEpisodes(false);
         toggleEpisodes.onclick = () => showEpisodes(entries.hidden);
         card.querySelector('h4').textContent = match.title + ' · ' + seasonName;
         card.querySelector('.movie-card-meta').textContent = [
@@ -1334,7 +1335,6 @@ function initMovieSearch(ui, log, processImport) {
         episodeForm.onsubmit = async (event) => {
             event.preventDefault();
             if (busy || !isCurrent()) return;
-            if (seasonRows.length) showEpisodes(true);
             busy = true;
             updateControls();
             status.textContent = '正在查找第 ' + season + ' 季…';
@@ -1359,7 +1359,6 @@ function initMovieSearch(ui, log, processImport) {
                     loaded = true;
                     entries.replaceChildren(...seasonRows.map(({ row }) => row));
                     toggleEpisodes.hidden = !seasonRows.length;
-                    if (seasonRows.length) showEpisodes(true);
                 }
                 await forEachConcurrent(
                     seasonRows.filter((row) => !row.hasCandidate()),

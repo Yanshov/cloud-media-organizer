@@ -466,7 +466,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                     <div class="movie-episode-results"></div>
                 </article></template>
                 <template id="movieSearchSeason"><article class="movie-card movie-season">
-                    <div class="movie-card-heading"><h4></h4><span class="movie-card-meta"></span><button class="movie-season-toggle" type="button" aria-expanded="false" hidden>收起</button></div>
+                    <div class="movie-card-heading"><h4></h4><span class="movie-card-meta"></span><button class="movie-season-toggle" type="button" aria-expanded="false" hidden>展开</button></div>
                     <form class="movie-card-episode" aria-label="查找本季资源">
                         <div class="movie-season-actions">
                             <button type="submit">查找整季</button>
