@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      2.0.4
+// @version      2.0.5
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
     'use strict';
-    const VERSION = '2.0.4';
+    const VERSION = '2.0.5';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
     const nativeFetch = page.fetch.bind(page);
     const capture = { token: '' };
@@ -8004,90 +8004,6 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                 flow.finishOrganizing(organized, uncertain);
             }, true);
     }
-    function subtitleRemoteJson(url, options = {}) {
-        const timeout = options.timeout || 3e4;
-        const hostname = new URL(url).hostname;
-        if (!['api.opensubtitles.com', 'api-shoulei-ssl.xunlei.com', 'api.assrt.net'].includes(hostname))
-            throw new Error('不支持的字幕接口地址');
-        if (typeof GM_xmlhttpRequest !== 'function')
-            throw new Error('需要 Tampermonkey 的跨域请求权限，请更新并保存完整脚本');
-        return new Promise((resolve, reject) =>
-            GM_xmlhttpRequest({
-                url,
-                method: options.method || 'GET',
-                headers: options.headers || {},
-                data: options.body,
-                anonymous: true,
-                timeout,
-                onload: (response) => {
-                    let data;
-                    const text = response.responseText || '';
-                    try {
-                        data = text.trim() ? JSON.parse(text) : null;
-                    } catch {}
-                    if (response.status < 200 || response.status >= 300) {
-                        const error = subtitleSourceError(
-                            'HTTP ' +
-                                response.status +
-                                (typeof data?.message === 'string' ? '：' + data.message.slice(0, 180) : '')
-                        );
-                        error.status = response.status;
-                        const retry = String(response.responseHeaders || '')
-                            .match(/^retry-after:\s*(.+)$/im)?.[1]
-                            ?.trim();
-                        error.retryAfterMs = retry
-                            ? Math.max(
-                                  0,
-                                  /^\d+$/.test(retry) ? Number(retry) * 1e3 : Date.parse(retry) - Date.now()
-                              ) || 0
-                            : 0;
-                        reject(error);
-                        return;
-                    }
-                    if (data === void 0) {
-                        reject(subtitleSourceError('字幕接口未返回 JSON（HTTP ' + response.status + '）'));
-                        return;
-                    }
-                    resolve(data);
-                },
-                onerror: () => reject(subtitleSourceError('无法连接字幕来源，请检查网络或脚本跨域授权')),
-                ontimeout: () => reject(subtitleSourceError(`字幕来源请求超时（${timeout / 1e3} 秒）`)),
-                onabort: () => reject(subtitleSourceError('字幕请求已取消')),
-            })
-        );
-    }
-    function subtitleMd5(bytes) {
-        const hash = createMd5();
-        hash.update(bytes);
-        return hash.digest();
-    }
-    function subtitleDownloadUrl(value, { allowHttp = false, base } = {}) {
-        let url;
-        try {
-            url = new URL(value, base);
-        } catch {
-            throw new Error('字幕来源未返回有效下载地址');
-        }
-        if (
-            !(url.protocol === 'https:' || (allowHttp && url.protocol === 'http:')) ||
-            url.username ||
-            url.password
-        )
-            throw new Error('字幕来源返回了不支持的下载地址协议或内嵌账号');
-        return url.href;
-    }
-    function subtitleSourceError(message, fields) {
-        return Object.assign(new Error(message), { phase: 'subtitle-source', ...fields });
-    }
-    function isSubtitleSourceError(error) {
-        return (
-            error?.phase === 'subtitle-source' ||
-            (!error?.phase && Number.isInteger(error?.status) && error.status >= 400)
-        );
-    }
-    function subtitleSourcePaused(error) {
-        return [429, 509].includes(error.status);
-    }
     function subtitleFileInfo(name, fallback = '') {
         const value = String(name).normalize('NFKC').toLowerCase();
         const tag = (code) =>
@@ -8659,6 +8575,779 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             }
         }
     }
+    function subtitleSearchNames(parsed) {
+        const names = [parsed.query, ...(parsed.aliases || [])]
+            .map((name) => subtitleQueryTitle(name, parsed.year))
+            .filter(Boolean);
+        const unique = names.filter(
+            (name, index) => names.findIndex((other) => titleKey(other) === titleKey(name)) === index
+        );
+        const japanese = unique.find((name) => /[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(name));
+        const latin = unique.find(
+            (name) =>
+                /\p{Script=Latin}/u.test(name) &&
+                !/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(name)
+        );
+        const theatrical =
+            !parsed.tv &&
+            unique
+                .map(mediaTheatricalQuery)
+                .find((name, index) => name && titleKey(name) !== titleKey(unique[index]));
+        return [...new Set([unique[0], theatrical, japanese, latin, ...unique].filter(Boolean))].slice(0, 3);
+    }
+    function subtitleSeasonSearchNames(parsed) {
+        const names = [...new Set(subtitleSeasonTitles(parsed))];
+        const first = names[0];
+        const other = names.find(
+            (name) => name !== first && /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Latin}]/u.test(name)
+        );
+        return [first, other].filter(Boolean);
+    }
+    function subtitleEpisodeName(name, parsed) {
+        const stem = String(name || '')
+            .normalize('NFKC')
+            .replace(/[【】]/g, (value) => (value === '【' ? '[' : ']'))
+            .replace(/\.(?:srt|ass|ssa|vtt|zip|rar)$/i, '');
+        const named = parseMediaName(stem + '.srt');
+        const markers = [
+            ...stem.matchAll(
+                /(?:^|[^a-z0-9])SE?(\d{1,2})(?:[ ._-]*E[ ._-]*|[ ._-]+(?:EP?[ ._-]*)?)(\d{1,3})(?!\d)/gi
+            ),
+            ...stem.matchAll(/(?:^|[^a-z0-9])(\d{1,2})x(\d{1,3})(?!\d)/gi),
+        ];
+        const numbering = stem.split(
+            new RegExp(
+                MEDIA_RESOLUTION_BOUNDARY +
+                    '|(?:^|[ ._\\[(-])(?:BluRay|BDRip|WEB[ ._-]?(?:DL|Rip)|REMUX|HDTV|x26[45]|h[ ._-]?26[45]|HEVC|AVC|DTS|AAC|AC3)(?=$|[ ._\\])&+-])',
+                'i'
+            )
+        )[0];
+        const numbered =
+            stem.match(/第\s*(\d{1,3})\s*[集话話]/) ||
+            stem.match(/(?:^|[ ._\[\]-])(?:EP?|Episode)[ ._-]*(\d{1,3})(?:v\d+)?(?=$|[ ._\]「『(])/i) ||
+            stem.match(/\[(\d{1,3})(?:v\d+)?(?:[ ._-]+end)?\]/i) ||
+            [...numbering.matchAll(/(?:^|[ ._-]+)(\d{1,3})(?:v\d+)?(?=$|[ ._\]「『(])/gi)].at(-1);
+        const marker = markers[0];
+        const sourceSeason = marker ? Number(marker[1]) : named.season;
+        let season = sourceSeason;
+        const episode = marker ? Number(marker[2]) : numbered ? Number(numbered[1]) : named.episode;
+        let title = marker ? stem.slice(0, marker.index) : numbered ? stem.slice(0, numbered.index) : '';
+        const withoutGroup = title.replace(/^\s*\[[^\]]+\][ ._-]*/, '').trim();
+        if (withoutGroup && !withoutGroup.startsWith('[')) title = withoutGroup;
+        else if (title.includes('[')) title = named.query;
+        title = title
+            .replace(
+                /(?:[ ._-]*(?:S\d{1,2}|Season[ ._-]*\d{1,2}|第\s*[零〇一二两三四五六七八九十\d]+\s*季))[ ._-]*$/i,
+                ''
+            )
+            .replace(/^[ ._\[\]-]+|[ ._\[\]-]+$/g, '')
+            .trim();
+        const seriesTitle = mediaSeriesSearchTitle(title);
+        if (seriesTitle?.season === season) title = seriesTitle.query;
+        const aliases = new Set(
+            [parsed.query, ...(parsed.aliases || [])].filter(Boolean).map(subtitleTitleKey)
+        );
+        const seasons = (parsed.seasons || []).filter((item) => item.season_number > 0);
+        if (season == null && episode != null && parsed.workResolved && title) {
+            const releaseTitle = subtitleTitleKey(subtitleReleaseChapter(parsed));
+            const subtitleTitle = subtitleTitleKey(title);
+            const titleSeasons = seasons.filter((item) =>
+                subtitleSeasonTitles(parsed, item.season_number).some(
+                    (name2) => subtitleTitleKey(name2) === subtitleTitle
+                )
+            );
+            if (titleSeasons.length === 1) season = titleSeasons[0].season_number;
+            if (season == null && releaseTitle && releaseTitle === subtitleTitle) season = parsed.season;
+            const suffix = title.match(/^(.*?)[ ._-]*(\d{1,2}|VIII|VII|VI|IV|IX|III|II|V|X|I)$/i);
+            const roman = { I: 1, II: 2, III: 3, IV: 4, V: 5, VI: 6, VII: 7, VIII: 8, IX: 9, X: 10 };
+            const number =
+                suffix && (/^\d+$/.test(suffix[2]) ? Number(suffix[2]) : roman[suffix[2].toUpperCase()]);
+            if (
+                season == null &&
+                !aliases.has(subtitleTitleKey(title)) &&
+                suffix &&
+                aliases.has(subtitleTitleKey(suffix[1])) &&
+                seasons.some((item) => item.season_number === number)
+            ) {
+                season = number;
+                title = suffix[1].trim();
+            } else if (season == null) {
+                const matches = seasons.filter((item) => {
+                    const label = subtitleTitleKey(item.name);
+                    if (!label || /^(?:season\d+|第[零〇一二两三四五六七八九十\d]+季)$/i.test(label))
+                        return false;
+                    return aliases.has(subtitleTitleKey(title))
+                        ? seasons.length === 1
+                        : [...aliases].some((alias) => subtitleTitleKey(title) === alias + label);
+                });
+                if (matches.length === 1) season = matches[0].season_number;
+                if (season == null && seasons.length === 1 && aliases.has(subtitleTitleKey(title)))
+                    season = seasons[0].season_number;
+            }
+        }
+        const episodeAt = marker
+            ? marker.index + marker[0].lastIndexOf(marker[2])
+            : numbered
+              ? numbered.index + numbered[0].indexOf(numbered[1])
+              : -1;
+        const pattern =
+            episodeAt < 0
+                ? stem
+                : stem.slice(0, episodeAt) +
+                  '{episode}' +
+                  stem
+                      .slice(episodeAt + (marker ? marker[2] : numbered[1]).length)
+                      .replace(/「[^」]*」|『[^』]*』/g, '{episodeTitle}');
+        return { stem, named, markers, sourceSeason, season, episode, title, pattern };
+    }
+    function subtitleEpisodeRange(parsed) {
+        if (!parsed || parsed.episode == null) return null;
+        const start = Number(parsed.episode),
+            end = Number(parsed.endEpisode ?? parsed.episode);
+        if (!Number.isInteger(start) || !Number.isInteger(end) || end < start) return null;
+        return { start, end };
+    }
+    function subtitleEpisodeMappingKey(detail, parsed) {
+        if (
+            !parsed.tv ||
+            !parsed.workResolved ||
+            !parsed.tmdbId ||
+            detail.sourceSeason != null ||
+            !detail.title
+        )
+            return null;
+        return JSON.stringify([String(parsed.tmdbId), detail.stem.toLowerCase()]);
+    }
+    function rememberSubtitleEpisodeMapping(name, parsed) {
+        const detail = subtitleEpisodeName(name, parsed);
+        const key = subtitleEpisodeMappingKey(detail, parsed);
+        const range = subtitleEpisodeRange(parsed);
+        if (
+            !key ||
+            parsed.season == null ||
+            !range ||
+            range.start !== range.end ||
+            detail.episode == null ||
+            !subtitleWorkIdentity(parsed, [], name).titleMatched ||
+            subtitleEpisodeIdentity(name, parsed).matched
+        )
+            return;
+        const mappings = new Map(GM_getValue(SUBTITLE_EPISODE_MAPPING_KEY, []));
+        mappings.delete(key);
+        mappings.set(key, [parsed.season, range.start]);
+        evict(mappings, 300);
+        GM_setValue(SUBTITLE_EPISODE_MAPPING_KEY, [...mappings]);
+    }
+    function subtitleEpisodeIdentity(name, parsed, seasonContext = null) {
+        return resolveSubtitleEpisode(subtitleEpisodeName(name, parsed), parsed, seasonContext);
+    }
+    function resolveSubtitleEpisode(detail, parsed, seasonContext) {
+        const { stem, named, markers, title, pattern, sourceSeason, episode: sourceEpisode } = detail;
+        let season = sourceSeason ?? seasonContext ?? detail.season,
+            episode = sourceEpisode,
+            evidence = sourceSeason != null ? 'filename' : seasonContext != null ? 'context' : 'inferred';
+        const targetRange = subtitleEpisodeRange(parsed),
+            sourceEndEpisode = named.endEpisode ?? sourceEpisode,
+            exactRange =
+                !!targetRange && episode === targetRange.start && sourceEndEpisode === targetRange.end;
+        const multiple =
+            markers.some(
+                (mark) =>
+                    Number(mark[1]) !== season ||
+                    Number(mark[2]) !== episode ||
+                    (!exactRange &&
+                        /^(?:[ ._-]*E\d|[ ._-]*[-~][ ._-]*(?:EP?)?\d)/i.test(
+                            stem.slice(mark.index + mark[0].length)
+                        ))
+            ) ||
+            (!exactRange && /(?:^|[ ._\[(])\d{1,3}[ ._]*[-~][ ._]*(?:EP?)?\d{1,3}(?!\d)/i.test(stem)) ||
+            (named.endEpisode != null && named.endEpisode !== episode && !exactRange);
+        const seasonTags = mediaSeasonNumbers(stem);
+        const result = (matched2, conflict) => ({
+            matched: matched2,
+            conflict,
+            season,
+            episode,
+            endEpisode: sourceEndEpisode == null ? null : sourceEndEpisode + (episode - sourceEpisode),
+            sourceSeason,
+            sourceEpisode,
+            evidence,
+            title,
+            pattern,
+        });
+        if (
+            multiple ||
+            seasonTags.size > 1 ||
+            [...seasonTags].some((number) => season != null && number !== season) ||
+            (parsed.tv && parsed.season > 0 && named.standalone && !markers.length)
+        )
+            return result(false, true);
+        if (sourceSeason != null && seasonContext != null && sourceSeason !== seasonContext)
+            return result(false, true);
+        const mappingKey =
+            sourceEpisode != null &&
+            sourceEndEpisode === sourceEpisode &&
+            subtitleEpisodeMappingKey(detail, parsed);
+        const known = mappingKey && SUBTITLE_RELEASE_EPISODE_MAP[parsed.tmdbId];
+        const recognized =
+            known &&
+            subtitleTitleKey(known.title) === subtitleTitleKey(title) &&
+            known.episode === sourceEpisode;
+        const mappedEpisode =
+            (recognized && known.target) ||
+            (mappingKey &&
+                GM_getValue(SUBTITLE_EPISODE_MAPPING_KEY, []).find(([key]) => key === mappingKey)?.[1]);
+        if (mappedEpisode) {
+            [season, episode] = mappedEpisode;
+            evidence = recognized ? 'release-mapping' : 'manual-mapping';
+        }
+        if (season != null && parsed.season != null && season !== parsed.season) return result(false, true);
+        if (episode == null) return result(false, false);
+        const seasons = parsed.seasons || [];
+        if (season == null) {
+            const regular = seasons
+                .filter((item) => item.season_number > 0)
+                .sort((a, b) => a.season_number - b.season_number);
+            const index = regular.findIndex((item) => item.season_number === parsed.season);
+            const complete =
+                index >= 0 &&
+                regular
+                    .slice(0, index + 1)
+                    .every(
+                        (item, position) =>
+                            item.season_number === position + 1 &&
+                            Number.isInteger(item.episode_count) &&
+                            item.episode_count > 0
+                    );
+            if (complete) {
+                const offset = regular.slice(0, index).reduce((sum, item) => sum + item.episode_count, 0);
+                if (episode <= offset || episode > offset + regular[index].episode_count)
+                    return result(false, false);
+                season = parsed.season;
+                episode -= offset;
+                evidence = 'absolute';
+            }
+        } else if (!mappedEpisode && sourceEndEpisode === sourceEpisode) {
+            const mapped = mediaMapAbsoluteSeasonEpisode(seasons, season, episode);
+            if (mapped) {
+                episode = mapped.episode;
+                evidence = 'absolute';
+            }
+        }
+        const candidateEndEpisode = sourceEndEpisode + (episode - sourceEpisode);
+        const matched =
+            parsed.tv &&
+            parsed.season != null &&
+            targetRange &&
+            season === parsed.season &&
+            episode === targetRange.start &&
+            candidateEndEpisode === targetRange.end &&
+            !multiple;
+        return result(
+            matched,
+            (season != null &&
+                parsed.season != null &&
+                (season !== parsed.season || episode !== parsed.episode)) ||
+                (!!targetRange && candidateEndEpisode !== targetRange.end)
+        );
+    }
+    function subtitleArchiveEpisodeMatch(
+        name,
+        parsed,
+        {
+            fields = [],
+            season = null,
+            path = '',
+            selectedSeason = false,
+            trustedWork = false,
+            sameVideo = false,
+        } = {}
+    ) {
+        const folders = path.replace(/\\/g, '/').split('/').slice(0, -1);
+        const folderSeasons = new Set(folders.map(mediaSeasonNumber).filter((number) => number != null));
+        const numbering = subtitleEpisodeName(name, parsed);
+        const generic =
+            !numbering.title ||
+            /^(?:subtitles?|字幕|中文|简中|繁中|chs|cht|zh(?:[-_. ]?(?:cn|tw))?)[ ._-]*$/i.test(
+                numbering.title
+            );
+        const work = subtitleWorkIdentity(parsed, generic ? fields : [], name);
+        const packageMatched =
+            trustedWork ||
+            fields.some((field) => {
+                const title = String(field)
+                    .replace(/\.(?:zip|rar)$/i, '')
+                    .replace(/(?:^|[ ._-])(?:TV[ ._-]*)?\d{1,3}\s*[-~]\s*\d{1,3}(?=$|[ ._-]).*$/i, '');
+                return subtitleWorkIdentity(parsed, [], title).titleMatched;
+            });
+        const hasWork = !work.hardMismatch && (sameVideo || work.titleMatched || (generic && packageMatched));
+        const context = folderSeasons.values().next().value ?? season;
+        const numbers = resolveSubtitleEpisode(
+            numbering,
+            parsed,
+            context ?? (generic && selectedSeason && parsed.season > 0 ? parsed.season : null)
+        );
+        const folderMismatch =
+            folderSeasons.size > 1 ||
+            (folderSeasons.size === 1 && season != null && context !== season) ||
+            folders.some(
+                (folder) =>
+                    /^(?:extras?|bonus|特典|花絮)$/i.test(folder) ||
+                    (parsed.season !== 0 && /^(?:specials?|特别篇|特別篇)$/i.test(folder))
+            );
+        const matched = !folderMismatch && numbers.matched && hasWork;
+        return {
+            ...numbers,
+            matched,
+            generic,
+            needsIdentity: !folderMismatch && numbers.matched && generic && !hasWork && !work.hardMismatch,
+            outOfScope:
+                hasWork &&
+                (folderMismatch ||
+                    (numbers.conflict &&
+                        numbers.sourceEpisode != null &&
+                        (parsed.season > 0 || numbers.evidence !== 'inferred'))),
+            workReason: work.hardMismatch ? work.matchReason : !generic && !hasWork ? work.matchReason : '',
+        };
+    }
+    function exactSubtitleEpisode(name, parsed) {
+        return subtitleEpisodeIdentity(name, parsed).matched;
+    }
+    function subtitleReleaseEpisodeMatch(node, parsed, name) {
+        const targetRange = subtitleEpisodeRange(parsed);
+        if (!parsed.tv || parsed.season == null || !targetRange) return false;
+        for (const video of [node?.originalName, node?.name]) {
+            if (!video || !/^\s*\[[^\]]+\]\s*\[[^\]]+\]\s*\[\d{1,3}(?:v\d+)?\]/i.test(video)) continue;
+            if (mediaSubtitleSuffix(video, name) === null) continue;
+            const source = parseMediaName(video);
+            const sourceRange = subtitleEpisodeRange(source);
+            if (
+                source.query &&
+                sourceRange?.start === targetRange.start &&
+                sourceRange.end === targetRange.end &&
+                (source.season == null || source.season === parsed.season) &&
+                (!source.year || !parsed.year || source.year === String(parsed.year))
+            )
+                return true;
+        }
+        return false;
+    }
+    function subtitleCandidateUploadName(row, candidate, name, ext) {
+        try {
+            return subtitleUploadName(name, ext);
+        } catch (error) {
+            if (
+                candidate.source !== '迅雷' ||
+                !candidate.titleMatched ||
+                candidate.hardMismatch ||
+                candidate.opaque ||
+                !['srt', 'ass', 'ssa', 'vtt'].includes(ext) ||
+                candidate.ext !== ext
+            )
+                throw error;
+            if (row.parsed?.tv) {
+                if (!exactSubtitleEpisode(candidate.embeddedVideoName || candidate.name, row.parsed))
+                    throw error;
+            } else if (
+                !row.parsed?.workResolved ||
+                name !== candidate.name ||
+                typeof name !== 'string' ||
+                !name.replace(/[.\s]+$/, '') ||
+                (name.includes('.') && !name.trimEnd().endsWith('.'))
+            ) {
+                throw error;
+            }
+            return subtitleUploadName(mediaStem(row.node.name) + '.' + ext, ext);
+        }
+    }
+    function subtitleUploadName(name, ext) {
+        if (typeof name !== 'string' || !name.trim()) throw new Error('来源未提供字幕原名，待处理');
+        if (
+            name !== name.trim() ||
+            name.length >= 256 ||
+            /[\\\/:*?"<>|\x00-\x1f\x7f]/.test(name) ||
+            /^\.+|^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])\s*\./i.test(name) ||
+            !/\.(?:srt|ass|ssa|vtt)$/i.test(name) ||
+            name.split('.').at(-1).toLowerCase() !== ext
+        )
+            throw new Error('字幕原名不可用或扩展名与正文格式不符，待处理');
+        return name;
+    }
+    function subtitleCandidateNameIssue(row, candidate) {
+        const formatIssue = subtitleCandidate3dIssue(candidate);
+        if (formatIssue) return formatIssue;
+        if (!candidate || isSubtitleArchive(candidate.ext)) return '';
+        try {
+            const name = subtitleCandidateUploadName(row, candidate, candidate.name, candidate.ext);
+            return row.siblingNames?.has(name.toLowerCase()) ? '目标目录已有同名项目，待处理：' + name : '';
+        } catch (error) {
+            return error.message;
+        }
+    }
+    function subtitleLanguageMatch(name, wanted) {
+        const info = subtitleFileInfo(name);
+        return wanted
+            .split(',')
+            .some((language) =>
+                language === 'en'
+                    ? info.language === 'en' || info.bilingual
+                    : language === 'zh'
+                      ? info.language.startsWith('zh')
+                      : info.language === language
+            );
+    }
+    function subtitleReleaseMatches(row, name) {
+        const tokens = (value) =>
+            new Set(
+                (
+                    String(value)
+                        .toLowerCase()
+                        .match(/2160p|1080p|720p|bluray|bdrip|webrip|web[ ._-]?dl|remux|hdtv|x26[45]/g) || []
+                ).map((v) => v.replace(/[ ._-]/g, ''))
+            );
+        const original = row.node.originalName || row.node.name;
+        const candidate = tokens(name);
+        const group = (value) =>
+            (
+                /^\[([a-z\d][a-z\d._ -]*)\]/i.exec(value)?.[1] ||
+                /(?:\bx26[45]|\b[HA]EVC|\bAVC|\bFLAC[\d.]*|\bAAC[\d.]*)-([a-z][a-z\d]+)(?:\.[^.]+)*$/i.exec(
+                    value
+                )?.[1] ||
+                ''
+            ).toLowerCase();
+        const releaseGroup = group(original);
+        return (
+            [...tokens(original)].filter((token) => candidate.has(token)).length +
+            (releaseGroup && group(name) === releaseGroup ? 2 : 0)
+        );
+    }
+    function selectSubtitleCandidate(row, language) {
+        const wanted = language.split(',');
+        const scored = (row.candidates || [])
+            .filter((candidate) => !subtitleCandidate3dIssue(candidate))
+            .map((candidate) => {
+                const editionMismatch =
+                    row.parsed &&
+                    subtitleNetworkEditionMismatch(row.parsed, [candidate.name, candidate.release]);
+                const overlaps = Math.max(
+                    subtitleReleaseMatches(row, candidate.name || ''),
+                    subtitleReleaseMatches(row, candidate.release || '')
+                );
+                const lang =
+                    wanted.includes(candidate.language) ||
+                    wanted.some((value) => subtitleLanguageMatch(candidate.name, value));
+                const identity = candidate.identityMatched || candidate.titleMatched || candidate.aiAccepted;
+                const reliable =
+                    !candidate.downloadFailed &&
+                    !candidate.hardMismatch &&
+                    !!identity &&
+                    lang &&
+                    !editionMismatch;
+                const preference = wanted.indexOf(candidate.language);
+                return {
+                    candidate,
+                    reliable,
+                    preference: subtitlePreference(candidate, language),
+                    score:
+                        (candidate.identityMatched ? 100 : 0) +
+                        (candidate.titleMatched ? 50 : 0) +
+                        (candidate.seasonPackVerified ? 20 : 0) +
+                        overlaps * 10 +
+                        (lang ? 5 : 0) +
+                        (preference < 0 ? 0 : (wanted.length - preference) / 10),
+                };
+            })
+            .sort(
+                (a, b) =>
+                    Number(!!a.candidate.opaque) - Number(!!b.candidate.opaque) ||
+                    Number(b.reliable) - Number(a.reliable) ||
+                    b.preference - a.preference ||
+                    b.score - a.score
+            );
+        row.candidates = scored.map((item) => item.candidate);
+        row.autoCandidates = scored.filter((item) => item.reliable).map((item) => item.candidate);
+        row.selectedCandidate =
+            row.autoCandidates.find(
+                (candidate) => !candidate.opaque && !subtitleCandidateNameIssue(row, candidate)
+            ) ||
+            row.autoCandidates[0] ||
+            null;
+        row.aiSuggested = !!row.selectedCandidate?.aiAccepted;
+    }
+    function subtitleAICandidate(result, row, language, onReject = () => {}) {
+        const deny = (reason) => {
+            onReject(reason);
+            return null;
+        };
+        if (
+            !Number.isInteger(result?.index) ||
+            !Number.isFinite(result.confidence) ||
+            result.confidence < 0.9 ||
+            result.confidence > 1
+        )
+            return deny('未指定候选或置信度不足 90%');
+        const candidate = row.candidates?.[result.index];
+        if (!candidate) return deny('候选编号不在列表中');
+        const formatIssue = subtitleCandidate3dIssue(candidate);
+        if (formatIssue) return deny(formatIssue);
+        if (candidate.hardMismatch || candidate.downloadFailed) return deny('候选已有冲突或下载失败');
+        if (candidate.mainTitleFallback || candidate.opaque)
+            return deny('仅主名搜索或来源文件名不含可识别片名，需要手动确认');
+        const parsed = row.parsed,
+            identity = candidate.workIdentity,
+            targetRange = subtitleEpisodeRange(parsed);
+        const match = subtitleWorkIdentity(parsed, [candidate.release], candidate.name || '');
+        if (match.hardMismatch) return deny(match.matchReason || '作品信息冲突');
+        if (subtitleNetworkEditionMismatch(parsed, [candidate.name, candidate.release]))
+            return deny('网络版不能作为电影版字幕');
+        if (identity) {
+            if (
+                !!identity.tv !== !!parsed.tv ||
+                (parsed.tmdbId && identity.tmdbId && String(parsed.tmdbId) !== String(identity.tmdbId))
+            )
+                return deny('类型或 TMDB 编号冲突');
+            if (!parsed.tv && parsed.year && identity.year && String(parsed.year) !== String(identity.year))
+                return deny('年份冲突');
+        }
+        const episodes = [candidate.name, candidate.release]
+            .filter(Boolean)
+            .map((name) => subtitleEpisodeIdentity(name, parsed));
+        if (parsed.tv) {
+            if (parsed.season == null || !targetRange) return deny('目标季集不完整');
+            if (
+                identity &&
+                (Number(identity.season) !== parsed.season ||
+                    ![targetRange.start, targetRange.end].includes(Number(identity.episode)))
+            )
+                return deny('接口季集冲突');
+            if (
+                (!episodes.some((episode) => episode.matched) && !identity) ||
+                episodes.some((episode) => episode.conflict)
+            )
+                return deny('字幕缺少准确季集或季集冲突');
+            const sameWorkId =
+                parsed.tmdbId && identity?.tmdbId && String(parsed.tmdbId) === String(identity.tmdbId);
+            if (
+                !sameWorkId &&
+                !match.titleMatched &&
+                !subtitleWorkIdentity(parsed, [], candidate.release).titleMatched
+            )
+                return deny('季集号相同，但缺少可核对的作品名称或编号');
+        } else if (episodes.some((episode) => episode.season != null && episode.episode != null))
+            return deny('电影候选含剧集季集编号');
+        const wanted = language.split(',');
+        const languageMatch =
+            wanted.includes(candidate.language) ||
+            (candidate.bilingual && wanted.some((value) => value.startsWith('zh'))) ||
+            wanted.some((value) => subtitleLanguageMatch(candidate.name || '', value));
+        if (!languageMatch) return deny('字幕语言未确认或不符合所选语言');
+        return candidate;
+    }
+    function createSubtitleReviewer(ai, language, log = () => {}, check = () => {}) {
+        let parseFailures = 0,
+            disabled = false;
+        const decisions = /* @__PURE__ */ new Map(),
+            pending = /* @__PURE__ */ new Map();
+        const familyKey = (row, candidate) => {
+            const parsed = row.parsed;
+            const pattern = (name) => (parsed.tv ? subtitleEpisodeIdentity(name, parsed).pattern : name);
+            return JSON.stringify([
+                parsed.tmdbId || '',
+                titleKey(parsed.query),
+                parsed.year || '',
+                !!parsed.tv,
+                parsed.season,
+                parsed.aliases || [],
+                language,
+                candidate.source,
+                pattern(candidate.name),
+                pattern(candidate.release),
+                candidate.ext,
+                candidate.language,
+                !!candidate.bilingual,
+                candidate.workIdentity || null,
+            ]);
+        };
+        const applyDecisions = (row, found) => {
+            let reused = 0;
+            const rejected = /* @__PURE__ */ new Set();
+            for (const candidate of found) {
+                const decision = decisions.get(familyKey(row, candidate));
+                if (!decision || candidate.titleMatched || candidate.identityMatched || candidate.aiAccepted)
+                    continue;
+                if (decision.state === 'rejected') {
+                    rejected.add(candidate);
+                    log('AI 排除候选', `${row.node.name} · ${candidate.name} · ${decision.reason}`);
+                } else if (decision.state === 'accepted') {
+                    const accepted = subtitleAICandidate(
+                        { index: row.candidates.indexOf(candidate), confidence: decision.confidence },
+                        row,
+                        language,
+                        (reason) => {
+                            candidate.matchReason = reason;
+                            log('AI 建议未采用', `${row.node.name} · ${candidate.name} · ${reason}`);
+                        }
+                    );
+                    if (accepted) {
+                        accepted.aiAccepted = true;
+                        accepted.matchReason = '';
+                        reused++;
+                    }
+                }
+            }
+            row.candidates = row.candidates.filter((candidate) => !rejected.has(candidate));
+            selectSubtitleCandidate(row, language);
+            return reused;
+        };
+        return async (row, found, verify = check) => {
+            verify();
+            const cached = applyDecisions(row, found);
+            if (row.selectedCandidate) {
+                if (cached)
+                    log(
+                        'AI 命名复用',
+                        `${row.node.name} · 同作品、同季、同命名格式 · ${cached} 份候选通过逐集核验`
+                    );
+                return;
+            }
+            if (disabled) return;
+            const candidates = /* @__PURE__ */ new Map();
+            for (const candidate of found) {
+                if (
+                    candidate.opaque ||
+                    candidate.hardMismatch ||
+                    candidate.detailError ||
+                    candidate.mainTitleFallback ||
+                    candidate.downloadFailed
+                )
+                    continue;
+                if (
+                    row.parsed.tv &&
+                    !subtitleAICandidate(
+                        { index: row.candidates.indexOf(candidate), confidence: 1 },
+                        row,
+                        language,
+                        (reason) => {
+                            candidate.matchReason = reason;
+                        }
+                    )
+                )
+                    continue;
+                candidates.set(familyKey(row, candidate), candidate);
+            }
+            const fresh = [...candidates].filter(([key]) => !decisions.has(key) && !pending.has(key));
+            const tasks = new Set([...candidates.keys()].map((key) => pending.get(key)).filter(Boolean));
+            for (let offset = 0; offset < fresh.length; offset += 20) {
+                const batch = fresh.slice(offset, offset + 20);
+                const task = Promise.resolve()
+                    .then(async () => {
+                        verify();
+                        if (disabled) return;
+                        log(
+                            'AI 候选判断',
+                            `${row.node.name} · 合并 ${batch.length} 种命名格式，后续同季集数复用`
+                        );
+                        try {
+                            const samples = batch.map(([, candidate], index) => {
+                                const episode = subtitleEpisodeIdentity(candidate.name, row.parsed);
+                                return {
+                                    index,
+                                    name: String(candidate.name || '').slice(0, 200),
+                                    ...(candidate.release && candidate.release !== candidate.name
+                                        ? { release: String(candidate.release).slice(0, 120) }
+                                        : {}),
+                                    ...(candidate.language ? { language: candidate.language } : {}),
+                                    ...(candidate.bilingual ? { bilingual: true } : {}),
+                                    ...(episode.season != null ? { season: episode.season } : {}),
+                                    ...(episode.episode != null ? { episode: episode.episode } : {}),
+                                };
+                            });
+                            const result = await ai.disambiguateSubtitle({
+                                work: {
+                                    title: row.parsed.query,
+                                    aliases: [...new Set(row.parsed.aliases || [])]
+                                        .filter(
+                                            (alias) =>
+                                                String(alias).normalize('NFKC').trim().toLowerCase() !==
+                                                String(row.parsed.query)
+                                                    .normalize('NFKC')
+                                                    .trim()
+                                                    .toLowerCase()
+                                        )
+                                        .slice(0, 8)
+                                        .map((alias) => String(alias).slice(0, 80)),
+                                    ...(row.parsed.year ? { year: row.parsed.year } : {}),
+                                    tv: !!row.parsed.tv,
+                                    ...(row.parsed.season != null ? { season: row.parsed.season } : {}),
+                                    ...(row.parsed.episode != null ? { episode: row.parsed.episode } : {}),
+                                },
+                                candidates: samples,
+                            });
+                            verify();
+                            parseFailures = 0;
+                            for (const [key] of batch) decisions.set(key, { state: 'unknown' });
+                            if (
+                                Number.isInteger(result?.index) &&
+                                batch[result.index] &&
+                                Number.isFinite(result.confidence) &&
+                                result.confidence >= 0.9 &&
+                                result.confidence <= 1
+                            ) {
+                                const [key] = batch[result.index];
+                                decisions.set(key, { state: 'accepted', confidence: result.confidence });
+                            }
+                            log(
+                                'AI 判断依据',
+                                `${row.node.name} · index=${result?.index ?? '无'} · confidence=${result?.confidence ?? '无'} · ${String(result?.reason || '未提供依据').slice(0, 300)}`
+                            );
+                            for (const item of Array.isArray(result?.rejected) ? result.rejected : []) {
+                                if (
+                                    !Number.isInteger(item?.index) ||
+                                    item.index === result.index ||
+                                    !batch[item.index] ||
+                                    !Number.isFinite(item.confidence) ||
+                                    item.confidence < 0.9 ||
+                                    item.confidence > 1 ||
+                                    typeof item.reason !== 'string' ||
+                                    !item.reason.trim()
+                                )
+                                    continue;
+                                const [key, excluded] = batch[item.index];
+                                if (excluded.identityMatched || excluded.titleMatched || excluded.aiAccepted)
+                                    continue;
+                                decisions.set(key, { state: 'rejected', reason: item.reason.slice(0, 200) });
+                            }
+                        } catch (error) {
+                            verify();
+                            if (error.stop) throw error;
+                            for (const [key] of batch) decisions.set(key, { state: 'unknown' });
+                            log('AI 字幕建议', `${row.node.name} · 判断失败：${error.message}；继续其他来源`);
+                            parseFailures = error.aiParse ? parseFailures + 1 : 0;
+                            if (parseFailures >= 2) {
+                                disabled = true;
+                                log('AI 字幕建议', '连续两次解析失败，本批剩余 AI 判断已停用');
+                            }
+                        }
+                    })
+                    .finally(() => {
+                        for (const [key] of batch) pending.delete(key);
+                    });
+                for (const [key] of batch) pending.set(key, task);
+                tasks.add(task);
+            }
+            const outcomes = await Promise.allSettled(tasks);
+            const failure = outcomes.find((outcome) => outcome.status === 'rejected');
+            if (failure) throw failure.reason;
+            verify();
+            const accepted = applyDecisions(row, found);
+            if (accepted) log('AI 字幕建议', `${row.node.name} · ${accepted} 份候选通过作品与季集复核`);
+        };
+    }
+    function subtitleMd5(bytes) {
+        const hash = createMd5();
+        hash.update(bytes);
+        return hash.digest();
+    }
     function subtitleTimestamp(value, ext) {
         const text = String(value ?? '').trim();
         if (/(?:^|:)-\d/.test(text)) return { issue: '负值' };
@@ -8831,33 +9520,812 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                 : 'reference';
         return { start, end, rawEnd, visualEnd, events, issues, duration, source, evidence };
     }
-    function subtitleSearchNames(parsed) {
-        const names = [parsed.query, ...(parsed.aliases || [])]
-            .map((name) => subtitleQueryTitle(name, parsed.year))
-            .filter(Boolean);
-        const unique = names.filter(
-            (name, index) => names.findIndex((other) => titleKey(other) === titleKey(name)) === index
+    const SUBTITLE_LIMIT = 16 * 1024 * 1024;
+    const SUBTITLE_BATCH_LIMIT = 64 * 1024 * 1024;
+    const subtitleRarQueue = /* @__PURE__ */ new Map();
+    const isSubtitleArchive = (ext) => ext === 'zip' || ext === 'rar';
+    async function subtitleReadArchive(bytes, ext, check = () => {}, strict = false, selectedPaths) {
+        check();
+        if (bytes.length > SUBTITLE_LIMIT) throw new Error('压缩包超过 16 MiB');
+        const rar = ext === 'rar' || [82, 97, 114, 33, 26, 7].every((byte, index) => bytes[index] === byte);
+        if (!rar) {
+            return subtitleArchiveIndex(bytes, check, strict);
+        }
+        return enqueueByKey(
+            subtitleRarQueue,
+            'rar',
+            () =>
+                new Promise((resolve, reject) => {
+                    let worker,
+                        url,
+                        timer,
+                        settled = false;
+                    const finish = (error, index) => {
+                        if (settled) return;
+                        settled = true;
+                        clearInterval(timer);
+                        worker?.terminate();
+                        if (url) URL.revokeObjectURL(url);
+                        if (error) reject(error);
+                        else resolve(index);
+                    };
+                    try {
+                        check();
+                        url = URL.createObjectURL(
+                            new Blob([SUBTITLE_RAR_WORKER], { type: 'text/javascript' })
+                        );
+                        worker = new Worker(url);
+                        const started = Date.now();
+                        timer = setInterval(() => {
+                            try {
+                                check();
+                                if (Date.now() - started > 6e4)
+                                    throw new Error('RAR 解压超时，已停止后台线程');
+                            } catch (error) {
+                                finish(error);
+                            }
+                        }, 250);
+                        worker.onerror = (event) => {
+                            event.preventDefault();
+                            finish(
+                                new Error(
+                                    'RAR 解压线程启动或运行失败，请检查浏览器的 Worker 与 WebAssembly 权限'
+                                )
+                            );
+                        };
+                        worker.onmessageerror = () => finish(new Error('RAR 解压结果读取失败'));
+                        worker.onmessage = (event) => {
+                            try {
+                                check();
+                                if (event.data.type === 'error') throw new Error(event.data.error);
+                                if (event.data.type === 'headers') {
+                                    if (!selectedPaths) finish(null, event.data.index);
+                                    else worker.postMessage({ type: 'extract', paths: selectedPaths });
+                                } else if (event.data.type === 'complete') finish(null, event.data.index);
+                            } catch (error) {
+                                finish(error);
+                            }
+                        };
+                        const data = bytes.slice().buffer;
+                        worker.postMessage(
+                            {
+                                type: 'open',
+                                bytes: data,
+                                limits: { file: SUBTITLE_LIMIT, batch: SUBTITLE_BATCH_LIMIT },
+                            },
+                            [data]
+                        );
+                    } catch (error) {
+                        finish(error);
+                    }
+                })
         );
-        const japanese = unique.find((name) => /[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(name));
-        const latin = unique.find(
-            (name) =>
-                /\p{Script=Latin}/u.test(name) &&
-                !/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(name)
-        );
-        const theatrical =
-            !parsed.tv &&
-            unique
-                .map(mediaTheatricalQuery)
-                .find((name, index) => name && titleKey(name) !== titleKey(unique[index]));
-        return [...new Set([unique[0], theatrical, japanese, latin, ...unique].filter(Boolean))].slice(0, 3);
     }
-    function subtitleSeasonSearchNames(parsed) {
-        const names = [...new Set(subtitleSeasonTitles(parsed))];
-        const first = names[0];
-        const other = names.find(
-            (name) => name !== first && /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Latin}]/u.test(name)
+    function subtitleArchiveIndex(bytes, check = () => {}, strict = false) {
+        const invalid = () => new Error('ZIP 格式不支持或数据不完整（不支持 ZIP64 及多卷）');
+        const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+        let end = bytes.length - 22;
+        for (; end >= Math.max(0, bytes.length - 65557); end--) {
+            if (
+                view.getUint32(end, true) === 101010256 &&
+                end + 22 + view.getUint16(end + 20, true) === bytes.length
+            )
+                break;
+        }
+        if (end < Math.max(0, bytes.length - 65557)) throw invalid();
+        const count = view.getUint16(end + 10, true),
+            size = view.getUint32(end + 12, true),
+            start = view.getUint32(end + 16, true);
+        if (
+            view.getUint16(end + 4, true) ||
+            view.getUint16(end + 6, true) ||
+            count !== view.getUint16(end + 8, true) ||
+            count > 2e3 ||
+            start + size !== end
+        )
+            throw invalid();
+        const files = [],
+            paths = /* @__PURE__ */ new Map(),
+            ranges = [];
+        let offset = start;
+        for (let i = 0; i < count; i++) {
+            check();
+            if (offset + 46 > end || view.getUint32(offset, true) !== 33639248) throw invalid();
+            const flags = view.getUint16(offset + 8, true),
+                method = view.getUint16(offset + 10, true),
+                crc = view.getUint32(offset + 16, true);
+            const compressed = view.getUint32(offset + 20, true),
+                length = view.getUint32(offset + 24, true),
+                local = view.getUint32(offset + 42, true);
+            const nameSize = view.getUint16(offset + 28, true),
+                next =
+                    offset +
+                    46 +
+                    nameSize +
+                    view.getUint16(offset + 30, true) +
+                    view.getUint16(offset + 32, true);
+            if (next > end || view.getUint16(offset + 34, true)) throw invalid();
+            const nameBytes = bytes.subarray(offset + 46, offset + 46 + nameSize);
+            const path = new TextDecoder(flags & 2048 ? 'utf-8' : 'gb18030', { fatal: strict }).decode(
+                nameBytes
+            );
+            const name = path.split(/[\\/]/).pop(),
+                ext = name.split('.').pop().toLowerCase();
+            if (strict) {
+                const parts = path.normalize('NFKC').replace(/\\/g, '/').replace(/\/$/, '').split('/');
+                if (
+                    parts.some(
+                        (part) =>
+                            !part ||
+                            part === '.' ||
+                            part === '..' ||
+                            /[:\x00-\x1f]/.test(part) ||
+                            /[ .]$/.test(part)
+                    )
+                )
+                    throw new Error('ZIP 包含绝对路径或不安全路径');
+                const key = parts.join('/').toLowerCase(),
+                    directory = !name;
+                if (paths.has(key)) throw new Error('ZIP 包含重复或冲突路径');
+                paths.set(key, directory);
+                if ((flags | (local + 30 <= start ? view.getUint16(local + 6, true) : 0)) & 8257)
+                    throw new Error('不支持加密 ZIP');
+                if (
+                    length === 4294967295 ||
+                    compressed === 4294967295 ||
+                    local === 4294967295 ||
+                    ![0, 8].includes(method)
+                )
+                    throw invalid();
+                const dataStart = subtitleArchiveDataOffset(
+                    view,
+                    { local, flags, method, compressed, length, crc },
+                    start,
+                    invalid
+                );
+                if (
+                    view.getUint16(local + 26, true) !== nameBytes.length ||
+                    local + 30 + nameBytes.length > dataStart ||
+                    nameBytes.some((byte, j) => byte !== bytes[local + 30 + j])
+                )
+                    throw invalid();
+                let dataEnd = dataStart + compressed;
+                if (flags & 8) {
+                    const matches = (at) =>
+                        at + 12 <= start &&
+                        view.getUint32(at, true) === crc &&
+                        view.getUint32(at + 4, true) === compressed &&
+                        view.getUint32(at + 8, true) === length;
+                    if (matches(dataEnd)) dataEnd += 12;
+                    else if (
+                        dataEnd + 4 <= start &&
+                        view.getUint32(dataEnd, true) === 134695760 &&
+                        matches(dataEnd + 4)
+                    )
+                        dataEnd += 16;
+                    else throw invalid();
+                } else if (
+                    view.getUint32(local + 14, true) !== crc ||
+                    view.getUint32(local + 18, true) !== compressed ||
+                    view.getUint32(local + 22, true) !== length
+                )
+                    throw invalid();
+                ranges.push([local, dataEnd]);
+            }
+            offset = next;
+            if (
+                !['srt', 'ass', 'ssa', 'vtt'].includes(ext) ||
+                path.startsWith('__MACOSX/') ||
+                name.startsWith('._')
+            )
+                continue;
+            if (flags & 1 || ![0, 8].includes(method) || (!strict && !length) || compressed > SUBTITLE_LIMIT)
+                continue;
+            files.push({ name, path, ext, method, crc, compressed, length, local, flags });
+        }
+        if (offset !== end) throw invalid();
+        if (strict) {
+            for (const key of paths.keys()) {
+                for (let slash = key.lastIndexOf('/'); slash >= 0; slash = key.lastIndexOf('/', slash - 1))
+                    if (paths.get(key.slice(0, slash)) === false)
+                        throw new Error('ZIP 包含文件与目录路径冲突');
+            }
+            ranges.sort((a, b) => a[0] - b[0]);
+            if (ranges.some(([at], index) => index && at < ranges[index - 1][1])) throw invalid();
+        }
+        return { files, start };
+    }
+    function subtitleArchiveChoices(index, candidate, language) {
+        const parsed = candidate.parsed;
+        if (parsed.tv && (parsed.season == null || parsed.episode == null)) return [];
+        const files = [];
+        for (const file of index.files) {
+            if (!file.length || file.length > SUBTITLE_LIMIT) continue;
+            const { name } = file;
+            if (subtitle3dIssue(name, file.path)) continue;
+            let identityName = name;
+            if (parsed.tv) {
+                const match2 = subtitleArchiveEpisodeMatch(name, parsed, {
+                    fields: candidate.archiveFields,
+                    season: candidate.archiveSeason,
+                    path: file.path,
+                    trustedWork: candidate.titleMatched,
+                });
+                if (!match2.matched) continue;
+                if (match2.generic) {
+                    identityName =
+                        parsed.query +
+                        '.S' +
+                        String(parsed.season).padStart(2, '0') +
+                        'E' +
+                        String(parsed.episode).padStart(2, '0') +
+                        '.' +
+                        file.ext;
+                }
+            }
+            const match = subtitleCandidateFilter(parsed, candidate.archiveFields || [], identityName);
+            const info = subtitleFileInfo(name, candidate.language);
+            if (
+                match.excluded ||
+                !match.titleMatched ||
+                (!subtitleLanguageMatch(name, language) &&
+                    !language
+                        .split(',')
+                        .some(
+                            (wanted) =>
+                                wanted === info.language ||
+                                (wanted.startsWith('zh') && info.language.startsWith('zh'))
+                        ))
+            )
+                continue;
+            files.push({ ...file, score: subtitlePreference({ ...info, name }, language) });
+        }
+        return files.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
+    }
+    async function subtitleCandidateArchive(bytes, candidate, language, check = () => {}, index) {
+        check();
+        index || (index = await subtitleReadArchive(bytes, candidate.ext, check));
+        const files = subtitleArchiveChoices(index, candidate, language);
+        if (!files.length) throw new Error('压缩包没有通过片名、年份、季集及语言检查的文本字幕');
+        return subtitleArchiveExtract(bytes, index, files[0], check);
+    }
+    function subtitleArchiveDataOffset(view, file, start, invalid) {
+        const { local } = file;
+        if (
+            local + 30 > start ||
+            view.getUint32(local, true) !== 67324752 ||
+            view.getUint16(local + 6, true) !== file.flags ||
+            view.getUint16(local + 8, true) !== file.method
+        )
+            throw invalid();
+        const dataStart = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
+        if (dataStart + file.compressed > start) throw invalid();
+        if (file.method === 0 && file.compressed !== file.length) throw invalid();
+        return dataStart;
+    }
+    async function subtitleArchiveExtract(bytes, index, file, check) {
+        check();
+        if (file.length > SUBTITLE_LIMIT) throw new Error('字幕「' + file.name + '」超过 16 MiB');
+        if (index.format === 'rar') {
+            const extracted = await subtitleReadArchive(bytes, 'rar', check, false, [file.originalPath]);
+            check();
+            const selected = extracted.files.find((entry) => entry.originalPath === file.originalPath);
+            if (!selected || selected.length !== file.length) throw new Error('RAR 所选字幕与目录记录不符');
+            return { name: selected.name, ext: selected.ext, bytes: selected.bytes };
+        }
+        const invalid = () => new Error('ZIP 格式不支持或数据不完整');
+        const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+        const dataStart = subtitleArchiveDataOffset(view, file, index.start, invalid);
+        let payload = bytes.subarray(dataStart, dataStart + file.compressed);
+        if (file.method === 8) {
+            let inflater;
+            try {
+                inflater = new DecompressionStream('deflate-raw');
+            } catch {
+                throw new Error('当前浏览器不支持 ZIP 解压，请更新浏览器或选择其他来源的单文件字幕');
+            }
+            const reader = new Blob([payload]).stream().pipeThrough(inflater).getReader(),
+                chunks = [];
+            let total = 0;
+            try {
+                for (;;) {
+                    check();
+                    const { done, value } = await reader.read();
+                    check();
+                    if (done) break;
+                    total += value.length;
+                    if (total > file.length || total > SUBTITLE_LIMIT) throw invalid();
+                    chunks.push(value);
+                }
+            } catch (error) {
+                check();
+                if (error.name === 'TypeError') throw invalid();
+                throw error;
+            } finally {
+                await reader.cancel().catch(() => {});
+            }
+            payload = new Uint8Array(total);
+            let at = 0;
+            for (const chunk of chunks) {
+                payload.set(chunk, at);
+                at += chunk.length;
+            }
+        }
+        check();
+        let crc = 4294967295;
+        for (const byte of payload) {
+            crc ^= byte;
+            for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (crc & 1 ? 3988292384 : 0);
+        }
+        if (payload.length !== file.length || (crc ^ 4294967295) >>> 0 !== file.crc) throw invalid();
+        return { name: file.name, ext: file.ext, bytes: payload };
+    }
+    function subtitleBinary(
+        url,
+        { method = 'GET', headers = {}, bytes, range, limit = SUBTITLE_LIMIT, allowHttp = false } = {}
+    ) {
+        url = subtitleDownloadUrl(url, {
+            allowHttp: allowHttp && method === 'GET' && !bytes && !Object.keys(headers).length,
+        });
+        return new Promise((resolve, reject) => {
+            let request,
+                rejected = false;
+            const fail = (message) => {
+                rejected = true;
+                reject(new Error(message));
+                request?.abort();
+            };
+            request = GM_xmlhttpRequest({
+                url,
+                method,
+                headers,
+                data: bytes && new Blob([bytes]),
+                anonymous: true,
+                responseType: 'arraybuffer',
+                timeout: range ? 8e3 : 6e4,
+                onreadystatechange: (response) => {
+                    if (range && response.readyState === 2 && response.status && response.status !== 206)
+                        fail('网盘未提供分段读取，已停止取样，不下载完整视频');
+                },
+                onprogress: (event) => {
+                    if (event.loaded > limit || (event.lengthComputable && event.total > limit))
+                        fail('响应超过大小限制，已停止读取');
+                },
+                onload: (response) => {
+                    if (rejected) return;
+                    if (response.status < 200 || response.status >= 300) {
+                        let payload;
+                        try {
+                            payload = JSON.parse(
+                                new TextDecoder().decode(
+                                    new Uint8Array(response.response || new ArrayBuffer(0)).subarray(0, 8192)
+                                )
+                            );
+                        } catch {}
+                        const code = typeof payload?.error === 'string' ? payload.error : payload?.code;
+                        const reason =
+                            /* @__PURE__ */ new Map([
+                                ['daily_limit', '当日下载额度已用完'],
+                                ['api_download_limit_exceeded', '账号下载额度已用完'],
+                                ['rate_limit', '请求过频'],
+                                ['service_busy', '来源服务繁忙'],
+                            ]).get(code) ||
+                            ([429, 509].includes(response.status)
+                                ? '来源限制，具体频率或额度原因未返回'
+                                : '');
+                        const retry = String(response.responseHeaders || '')
+                            .match(/^retry-after:\s*(.+)$/im)?.[1]
+                            ?.trim();
+                        const retryAfterMs = retry
+                            ? Math.max(
+                                  0,
+                                  /^\d+$/.test(retry) ? Number(retry) * 1e3 : Date.parse(retry) - Date.now()
+                              ) || 0
+                            : 0;
+                        reject(
+                            Object.assign(
+                                new Error(
+                                    '文件传输失败（HTTP ' +
+                                        response.status +
+                                        '）' +
+                                        (reason ? '：' + reason : '') +
+                                        (retryAfterMs
+                                            ? '，服务要求等待 ' + Math.ceil(retryAfterMs / 1e3) + ' 秒'
+                                            : '')
+                                ),
+                                { status: response.status, phase: 'transfer', retryAfterMs }
+                            )
+                        );
+                        return;
+                    }
+                    const data = new Uint8Array(response.response || new ArrayBuffer(0));
+                    if (data.length > limit) {
+                        reject(new Error('响应超过大小限制'));
+                        return;
+                    }
+                    if (range) {
+                        const contentRange = String(response.responseHeaders || '').match(
+                            /^content-range:\s*bytes\s+(\d+)-(\d+)\/(\d+)/im
+                        );
+                        if (
+                            response.status !== 206 ||
+                            !contentRange ||
+                            Number(contentRange[1]) !== range[0] ||
+                            Number(contentRange[2]) !== range[1] ||
+                            Number(contentRange[3]) !== range[2] ||
+                            data.length !== range[1] - range[0] + 1
+                        ) {
+                            reject(new Error('网盘返回的视频片段范围不正确'));
+                            return;
+                        }
+                    }
+                    resolve(data);
+                },
+                onerror: () =>
+                    reject(
+                        Object.assign(new Error('文件传输连接失败'), { phase: 'transfer', retryable: true })
+                    ),
+                ontimeout: () =>
+                    reject(
+                        Object.assign(new Error('文件传输超时，请重试'), {
+                            phase: 'transfer',
+                            retryable: true,
+                        })
+                    ),
+                onabort: () => reject(new Error('文件传输已停止')),
+            });
+        });
+    }
+    function subtitleDecode(bytes) {
+        const decode = (encoding) => ({
+            text: new TextDecoder(encoding, { fatal: true }).decode(bytes),
+            encoding,
+        });
+        if (bytes[0] === 255 && bytes[1] === 254) return decode('utf-16le');
+        if (bytes[0] === 254 && bytes[1] === 255) return decode('utf-16be');
+        const pairs = Math.floor(Math.min(bytes.length, 2048) / 2);
+        let evenZero = 0,
+            oddZero = 0;
+        for (let i = 0; i < pairs * 2; i += 2) {
+            if (bytes[i] === 0) evenZero++;
+            if (bytes[i + 1] === 0) oddZero++;
+        }
+        if (pairs >= 8 && oddZero / pairs > 0.3 && evenZero / pairs < 0.1) return decode('utf-16le');
+        if (pairs >= 8 && evenZero / pairs > 0.3 && oddZero / pairs < 0.1) return decode('utf-16be');
+        try {
+            return decode('utf-8');
+        } catch {
+            return decode('gb18030');
+        }
+    }
+    function subtitleDialogue(text, ext) {
+        return subtitleTimeline(text, ext).dialogue.join('\n');
+    }
+    function subtitleProjectVideo(text) {
+        let section = '';
+        const names = /* @__PURE__ */ new Set();
+        for (const line of text.replace(/^\uFEFF/, '').split(/\r?\n/)) {
+            const heading = line.match(/^\s*\[([^\]]+)\]\s*$/);
+            if (heading) section = heading[1].toLowerCase();
+            if (!['script info', 'aegisub project garbage'].includes(section)) continue;
+            const video = line.match(/^\s*Video File\s*:\s*(.+?)\s*$/i);
+            const name = video?.[1].replace(/^"|"$/g, '').split(/[\\/]/).at(-1);
+            if (name && MEDIA_VIDEO.test(name)) names.add(name);
+        }
+        return names.size === 1 ? [...names][0] : '';
+    }
+    function subtitleValidateContent(row, bytes, ext, language, log = () => {}) {
+        if (!bytes.length || bytes.length > SUBTITLE_LIMIT || !['srt', 'ass', 'ssa', 'vtt'].includes(ext))
+            throw new Error('仅支持单个 SRT、ASS、SSA、VTT 字幕，不导入压缩包或不完整字幕对');
+        let decoded;
+        try {
+            decoded = subtitleDecode(bytes);
+        } catch {
+            throw new Error('字幕文本解码失败（UTF-8 / UTF-16 / GB18030），未上传');
+        }
+        const { text, encoding } = decoded;
+        const description = `编码 ${encoding.toUpperCase()}，${bytes.length} 字节`;
+        log('字幕解码', description);
+        if (
+            /^\s*(?:<!doctype\s+html|<html|\{"(?:error|message)")/i.test(text) ||
+            !/-->|\[Events\][\s\S]*Dialogue\s*:/i.test(text)
+        )
+            throw new Error(
+                '下载内容不是可识别的字幕文本（' +
+                    encoding.toUpperCase() +
+                    '，' +
+                    bytes.length +
+                    ' 字节，' +
+                    (/<!doctype\s+html|<html|<body/i.test(text.slice(0, 1024))
+                        ? '返回了 HTML 页面'
+                        : '缺少字幕时间轴或 Dialogue') +
+                    '）'
+            );
+        const timeline = subtitleTimeline(text, ext);
+        const timing = subtitleCheckDuration(row, timeline, log);
+        const dialogue = timeline.dialogue.join('\n');
+        if (language !== 'en' && !/[\u3400-\u9fff]/.test(dialogue))
+            throw Object.assign(new Error('字幕正文未检测到中文，未上传'), {
+                subtitleLanguageMismatch: true,
+            });
+        if (language === 'en' && !/[a-z]{2}/i.test(dialogue))
+            throw Object.assign(new Error('字幕正文未检测到英文，未上传'), {
+                subtitleLanguageMismatch: true,
+            });
+        return {
+            text,
+            encoding: description,
+            ...timing,
+            projectVideoName: /^(?:ass|ssa)$/.test(ext) ? subtitleProjectVideo(text) : '',
+            work: { status: 'unconfirmed', reason: '正文格式和语言通过，作品归属未确认' },
+        };
+    }
+    function subtitleVerificationMessage(result) {
+        const timing =
+            {
+                file: '对白范围与视频文件时长相符',
+                unknown: '无时长参考',
+                reference: 'TMDB 仅作作品时长参考',
+                'reference-difference': '与 TMDB 作品时长参考有差异',
+            }[result.evidence] || '时长证据待确认';
+        const identity =
+            {
+                manual: '已手动配对',
+                matched: '依据片名或作品编号配对',
+                supported: 'AI 支持作品归属（非实证）',
+            }[result.work?.status] || '作品归属未确认';
+        return `格式/语言通过；${timing}；${identity}；未核对音画同步`;
+    }
+    function prepareSubtitleWrite(row, { bytes, ext, originalName, candidate, work }, language, log) {
+        const { text, ...verification } = subtitleValidateContent(row, bytes, ext, language, log);
+        const formatIssue = subtitleCandidate3dIssue(candidate, originalName, verification.projectVideoName);
+        if (formatIssue) throw new Error(formatIssue);
+        if (work) verification.work = work;
+        const name = candidate
+            ? subtitleCandidateUploadName(row, candidate, originalName, ext)
+            : subtitleUploadName(originalName, ext);
+        const marked = subtitleFileInfo(name).language;
+        if (!candidate && ['zh-cn', 'zh-tw'].includes(language) && marked !== language)
+            throw new Error('字幕文件未标注当前设置要求的简繁语言');
+        return {
+            bytes,
+            name,
+            digest: subtitleMd5(bytes),
+            verification,
+            candidate,
+            language: candidate
+                ? marked || candidate.language || (language === 'en' ? 'en' : 'zh')
+                : language === 'en'
+                  ? 'en'
+                  : marked.startsWith('zh')
+                    ? marked
+                    : 'zh',
+        };
+    }
+    async function prepareOnlineSubtitle(row, candidate, config, service, log, check, reuse = false) {
+        const formatIssue = subtitleCandidate3dIssue(candidate);
+        if (formatIssue) throw new Error(formatIssue);
+        const cache = config.preparedCandidates;
+        const context = subtitleVerificationContext(row);
+        const cached = cache?.get(candidate);
+        const content =
+            cached?.context === context && cached.language === config.language ? cached.content : null;
+        check();
+        if (content) {
+            log('正文校验', row.node.name + ' · 复用已核验的字幕正文');
+            return content;
+        }
+        const { result, bytes } = await service.fetchFile(candidate, config, log, check);
+        check();
+        const sourceName = result.fileName ?? (isSubtitleArchive(candidate.ext) ? void 0 : candidate.name);
+        const work =
+            candidate.titleMatched || candidate.identityMatched
+                ? { status: 'matched', reason: '候选片名或作品编号已匹配' }
+                : candidate.aiAccepted
+                  ? { status: 'supported', reason: 'AI 候选判断支持作品归属' }
+                  : void 0;
+        const prepared = prepareSubtitleWrite(
+            row,
+            { bytes, ext: result.ext, originalName: sourceName, candidate, work },
+            config.language,
+            log
         );
-        return [first, other].filter(Boolean);
+        if (reuse && cache) {
+            cache.delete(candidate);
+            cache.set(candidate, { context, language: config.language, content: prepared });
+            let retained = [...cache.values()].reduce((sum, entry) => sum + entry.content.bytes.length, 0);
+            for (const [key, entry] of cache) {
+                if (retained <= SUBTITLE_LIMIT && cache.size <= 16) break;
+                retained -= entry.content.bytes.length;
+                cache.delete(key);
+            }
+        }
+        return prepared;
+    }
+    function createSubtitleBodyReviewer(ai, log = () => {}, check = () => {}) {
+        let parseFailures = 0;
+        return paced(0, async (row, text, ext, verify = check) => {
+            const check2 = verify;
+            check2();
+            const unknown = (reason) => ({ status: 'unconfirmed', reason });
+            if (parseFailures >= 2) return unknown('本批 AI 正文复查已停用');
+            const dialogue = subtitleDialogue(text, ext).trim();
+            const starts = [
+                0,
+                Math.max(0, Math.floor(dialogue.length / 2) - 1e3),
+                Math.max(0, dialogue.length - 2e3),
+            ];
+            const excerpts = [
+                ...new Set(starts.map((start) => dialogue.slice(start, start + 2e3)).filter(Boolean)),
+            ];
+            try {
+                check2();
+                const result = await ai.reviewSubtitleBody({ work: row.parsed || {}, excerpts });
+                check2();
+                const evidence = typeof result?.evidence === 'string' ? result.evidence.trim() : '';
+                if (
+                    !result ||
+                    !['same', 'different', 'uncertain'].includes(result.verdict) ||
+                    typeof result.confidence !== 'number' ||
+                    !Number.isFinite(result.confidence) ||
+                    result.confidence < 0 ||
+                    result.confidence > 1 ||
+                    typeof result.reason !== 'string'
+                )
+                    throw Object.assign(new Error('正文复查返回字段无效'), { aiParse: true });
+                parseFailures = 0;
+                if (
+                    result.verdict === 'uncertain' ||
+                    result.confidence < 0.95 ||
+                    evidence.length < 4 ||
+                    evidence.length > 160 ||
+                    !excerpts.some((excerpt) => excerpt.includes(evidence)) ||
+                    !result.reason.trim()
+                )
+                    return unknown('正文证据不足，未确认作品归属');
+                const work = {
+                    status: result.verdict === 'same' ? 'supported' : 'mismatch',
+                    reason: result.reason.slice(0, 200),
+                };
+                log(
+                    'AI 正文复查',
+                    `${row.node.name} · ${work.status === 'mismatch' ? '疑似其他作品，暂停自动补齐' : '支持作品归属，但不代表音画同步'} · ${work.reason}`
+                );
+                return work;
+            } catch (error) {
+                check2();
+                if (error.stop) throw error;
+                if (error.aiParse && ++parseFailures >= 2)
+                    log('AI 正文复查', '连续两次解析失败，本批剩余正文复查停用');
+                log('AI 正文复查失败', `${row.node.name} · ${error.message}`);
+                return unknown('AI 复查未完成');
+            }
+        });
+    }
+    function subtitleCovered(row) {
+        return row.complete || row.embedded?.chinese;
+    }
+    function subtitleCoverageState(row) {
+        if (subtitleCovered(row)) return 'complete';
+        return row.writeBlocked || row.coverageUnconfirmed || row.embedded?.unconfirmed
+            ? 'unconfirmed'
+            : 'missing';
+    }
+    function subtitleCanSupplement(row) {
+        return (
+            !row.writeBlocked &&
+            !row.identityRecheck &&
+            (!row.media?.numberedMovie || row.parsed.workResolved)
+        );
+    }
+    function subtitleCheckIncomplete(row) {
+        return !!(
+            row.writeBlocked ||
+            row.coverageUnconfirmed ||
+            (row.embedded?.unconfirmed && !row.embedded.metadataUnconfirmed && !row.embedded.unsupported)
+        );
+    }
+    function subtitleVerificationContext(row) {
+        if (!row) return '';
+        const node = row.node,
+            parsed = row.parsed || {};
+        return JSON.stringify([
+            4,
+            String(node.id),
+            String(node.parentId ?? ''),
+            node.name,
+            node.size,
+            (node.md5 || '').toLowerCase(),
+            parsed.query,
+            parsed.year,
+            !!parsed.tv,
+            parsed.tmdbId,
+            parsed.season,
+            parsed.episode,
+            parsed.endEpisode,
+            node.durationSeconds,
+            parsed.runtimeSeconds,
+            !!parsed.standalone,
+        ]);
+    }
+    function subtitleRemoteJson(url, options = {}) {
+        const timeout = options.timeout || 3e4;
+        const hostname = new URL(url).hostname;
+        if (!['api.opensubtitles.com', 'api-shoulei-ssl.xunlei.com', 'api.assrt.net'].includes(hostname))
+            throw new Error('不支持的字幕接口地址');
+        if (typeof GM_xmlhttpRequest !== 'function')
+            throw new Error('需要 Tampermonkey 的跨域请求权限，请更新并保存完整脚本');
+        return new Promise((resolve, reject) =>
+            GM_xmlhttpRequest({
+                url,
+                method: options.method || 'GET',
+                headers: options.headers || {},
+                data: options.body,
+                anonymous: true,
+                timeout,
+                onload: (response) => {
+                    let data;
+                    const text = response.responseText || '';
+                    try {
+                        data = text.trim() ? JSON.parse(text) : null;
+                    } catch {}
+                    if (response.status < 200 || response.status >= 300) {
+                        const error = subtitleSourceError(
+                            'HTTP ' +
+                                response.status +
+                                (typeof data?.message === 'string' ? '：' + data.message.slice(0, 180) : '')
+                        );
+                        error.status = response.status;
+                        const retry = String(response.responseHeaders || '')
+                            .match(/^retry-after:\s*(.+)$/im)?.[1]
+                            ?.trim();
+                        error.retryAfterMs = retry
+                            ? Math.max(
+                                  0,
+                                  /^\d+$/.test(retry) ? Number(retry) * 1e3 : Date.parse(retry) - Date.now()
+                              ) || 0
+                            : 0;
+                        reject(error);
+                        return;
+                    }
+                    if (data === void 0) {
+                        reject(subtitleSourceError('字幕接口未返回 JSON（HTTP ' + response.status + '）'));
+                        return;
+                    }
+                    resolve(data);
+                },
+                onerror: () => reject(subtitleSourceError('无法连接字幕来源，请检查网络或脚本跨域授权')),
+                ontimeout: () => reject(subtitleSourceError(`字幕来源请求超时（${timeout / 1e3} 秒）`)),
+                onabort: () => reject(subtitleSourceError('字幕请求已取消')),
+            })
+        );
+    }
+    function subtitleDownloadUrl(value, { allowHttp = false, base } = {}) {
+        let url;
+        try {
+            url = new URL(value, base);
+        } catch {
+            throw new Error('字幕来源未返回有效下载地址');
+        }
+        if (
+            !(url.protocol === 'https:' || (allowHttp && url.protocol === 'http:')) ||
+            url.username ||
+            url.password
+        )
+            throw new Error('字幕来源返回了不支持的下载地址协议或内嵌账号');
+        return url.href;
+    }
+    function subtitleSourceError(message, fields) {
+        return Object.assign(new Error(message), { phase: 'subtitle-source', ...fields });
+    }
+    function isSubtitleSourceError(error) {
+        return (
+            error?.phase === 'subtitle-source' ||
+            (!error?.phase && Number.isInteger(error?.status) && error.status >= 400)
+        );
+    }
+    function subtitleSourcePaused(error) {
+        return [429, 509].includes(error.status);
     }
     function subtitleRequestPool(interval, limit, request) {
         let queue = Promise.resolve(),
@@ -9965,1182 +11433,6 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             },
         };
     }
-    const SUBTITLE_LIMIT = 16 * 1024 * 1024;
-    const SUBTITLE_BATCH_LIMIT = 64 * 1024 * 1024;
-    const subtitleRarQueue = /* @__PURE__ */ new Map();
-    const isSubtitleArchive = (ext) => ext === 'zip' || ext === 'rar';
-    async function subtitleReadArchive(bytes, ext, check = () => {}, strict = false, selectedPaths) {
-        check();
-        if (bytes.length > SUBTITLE_LIMIT) throw new Error('压缩包超过 16 MiB');
-        const rar = ext === 'rar' || [82, 97, 114, 33, 26, 7].every((byte, index) => bytes[index] === byte);
-        if (!rar) {
-            return subtitleArchiveIndex(bytes, check, strict);
-        }
-        return enqueueByKey(
-            subtitleRarQueue,
-            'rar',
-            () =>
-                new Promise((resolve, reject) => {
-                    let worker,
-                        url,
-                        timer,
-                        settled = false;
-                    const finish = (error, index) => {
-                        if (settled) return;
-                        settled = true;
-                        clearInterval(timer);
-                        worker?.terminate();
-                        if (url) URL.revokeObjectURL(url);
-                        if (error) reject(error);
-                        else resolve(index);
-                    };
-                    try {
-                        check();
-                        url = URL.createObjectURL(
-                            new Blob([SUBTITLE_RAR_WORKER], { type: 'text/javascript' })
-                        );
-                        worker = new Worker(url);
-                        const started = Date.now();
-                        timer = setInterval(() => {
-                            try {
-                                check();
-                                if (Date.now() - started > 6e4)
-                                    throw new Error('RAR 解压超时，已停止后台线程');
-                            } catch (error) {
-                                finish(error);
-                            }
-                        }, 250);
-                        worker.onerror = (event) => {
-                            event.preventDefault();
-                            finish(
-                                new Error(
-                                    'RAR 解压线程启动或运行失败，请检查浏览器的 Worker 与 WebAssembly 权限'
-                                )
-                            );
-                        };
-                        worker.onmessageerror = () => finish(new Error('RAR 解压结果读取失败'));
-                        worker.onmessage = (event) => {
-                            try {
-                                check();
-                                if (event.data.type === 'error') throw new Error(event.data.error);
-                                if (event.data.type === 'headers') {
-                                    if (!selectedPaths) finish(null, event.data.index);
-                                    else worker.postMessage({ type: 'extract', paths: selectedPaths });
-                                } else if (event.data.type === 'complete') finish(null, event.data.index);
-                            } catch (error) {
-                                finish(error);
-                            }
-                        };
-                        const data = bytes.slice().buffer;
-                        worker.postMessage(
-                            {
-                                type: 'open',
-                                bytes: data,
-                                limits: { file: SUBTITLE_LIMIT, batch: SUBTITLE_BATCH_LIMIT },
-                            },
-                            [data]
-                        );
-                    } catch (error) {
-                        finish(error);
-                    }
-                })
-        );
-    }
-    function subtitleArchiveIndex(bytes, check = () => {}, strict = false) {
-        const invalid = () => new Error('ZIP 格式不支持或数据不完整（不支持 ZIP64 及多卷）');
-        const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-        let end = bytes.length - 22;
-        for (; end >= Math.max(0, bytes.length - 65557); end--) {
-            if (
-                view.getUint32(end, true) === 101010256 &&
-                end + 22 + view.getUint16(end + 20, true) === bytes.length
-            )
-                break;
-        }
-        if (end < Math.max(0, bytes.length - 65557)) throw invalid();
-        const count = view.getUint16(end + 10, true),
-            size = view.getUint32(end + 12, true),
-            start = view.getUint32(end + 16, true);
-        if (
-            view.getUint16(end + 4, true) ||
-            view.getUint16(end + 6, true) ||
-            count !== view.getUint16(end + 8, true) ||
-            count > 2e3 ||
-            start + size !== end
-        )
-            throw invalid();
-        const files = [],
-            paths = /* @__PURE__ */ new Map(),
-            ranges = [];
-        let offset = start;
-        for (let i = 0; i < count; i++) {
-            check();
-            if (offset + 46 > end || view.getUint32(offset, true) !== 33639248) throw invalid();
-            const flags = view.getUint16(offset + 8, true),
-                method = view.getUint16(offset + 10, true),
-                crc = view.getUint32(offset + 16, true);
-            const compressed = view.getUint32(offset + 20, true),
-                length = view.getUint32(offset + 24, true),
-                local = view.getUint32(offset + 42, true);
-            const nameSize = view.getUint16(offset + 28, true),
-                next =
-                    offset +
-                    46 +
-                    nameSize +
-                    view.getUint16(offset + 30, true) +
-                    view.getUint16(offset + 32, true);
-            if (next > end || view.getUint16(offset + 34, true)) throw invalid();
-            const nameBytes = bytes.subarray(offset + 46, offset + 46 + nameSize);
-            const path = new TextDecoder(flags & 2048 ? 'utf-8' : 'gb18030', { fatal: strict }).decode(
-                nameBytes
-            );
-            const name = path.split(/[\\/]/).pop(),
-                ext = name.split('.').pop().toLowerCase();
-            if (strict) {
-                const parts = path.normalize('NFKC').replace(/\\/g, '/').replace(/\/$/, '').split('/');
-                if (
-                    parts.some(
-                        (part) =>
-                            !part ||
-                            part === '.' ||
-                            part === '..' ||
-                            /[:\x00-\x1f]/.test(part) ||
-                            /[ .]$/.test(part)
-                    )
-                )
-                    throw new Error('ZIP 包含绝对路径或不安全路径');
-                const key = parts.join('/').toLowerCase(),
-                    directory = !name;
-                if (paths.has(key)) throw new Error('ZIP 包含重复或冲突路径');
-                paths.set(key, directory);
-                if ((flags | (local + 30 <= start ? view.getUint16(local + 6, true) : 0)) & 8257)
-                    throw new Error('不支持加密 ZIP');
-                if (
-                    length === 4294967295 ||
-                    compressed === 4294967295 ||
-                    local === 4294967295 ||
-                    ![0, 8].includes(method)
-                )
-                    throw invalid();
-                const dataStart = subtitleArchiveDataOffset(
-                    view,
-                    { local, flags, method, compressed, length, crc },
-                    start,
-                    invalid
-                );
-                if (
-                    view.getUint16(local + 26, true) !== nameBytes.length ||
-                    local + 30 + nameBytes.length > dataStart ||
-                    nameBytes.some((byte, j) => byte !== bytes[local + 30 + j])
-                )
-                    throw invalid();
-                let dataEnd = dataStart + compressed;
-                if (flags & 8) {
-                    const matches = (at) =>
-                        at + 12 <= start &&
-                        view.getUint32(at, true) === crc &&
-                        view.getUint32(at + 4, true) === compressed &&
-                        view.getUint32(at + 8, true) === length;
-                    if (matches(dataEnd)) dataEnd += 12;
-                    else if (
-                        dataEnd + 4 <= start &&
-                        view.getUint32(dataEnd, true) === 134695760 &&
-                        matches(dataEnd + 4)
-                    )
-                        dataEnd += 16;
-                    else throw invalid();
-                } else if (
-                    view.getUint32(local + 14, true) !== crc ||
-                    view.getUint32(local + 18, true) !== compressed ||
-                    view.getUint32(local + 22, true) !== length
-                )
-                    throw invalid();
-                ranges.push([local, dataEnd]);
-            }
-            offset = next;
-            if (
-                !['srt', 'ass', 'ssa', 'vtt'].includes(ext) ||
-                path.startsWith('__MACOSX/') ||
-                name.startsWith('._')
-            )
-                continue;
-            if (flags & 1 || ![0, 8].includes(method) || (!strict && !length) || compressed > SUBTITLE_LIMIT)
-                continue;
-            files.push({ name, path, ext, method, crc, compressed, length, local, flags });
-        }
-        if (offset !== end) throw invalid();
-        if (strict) {
-            for (const key of paths.keys()) {
-                for (let slash = key.lastIndexOf('/'); slash >= 0; slash = key.lastIndexOf('/', slash - 1))
-                    if (paths.get(key.slice(0, slash)) === false)
-                        throw new Error('ZIP 包含文件与目录路径冲突');
-            }
-            ranges.sort((a, b) => a[0] - b[0]);
-            if (ranges.some(([at], index) => index && at < ranges[index - 1][1])) throw invalid();
-        }
-        return { files, start };
-    }
-    function subtitleArchiveChoices(index, candidate, language) {
-        const parsed = candidate.parsed;
-        if (parsed.tv && (parsed.season == null || parsed.episode == null)) return [];
-        const files = [];
-        for (const file of index.files) {
-            if (!file.length || file.length > SUBTITLE_LIMIT) continue;
-            const { name } = file;
-            if (subtitle3dIssue(name, file.path)) continue;
-            let identityName = name;
-            if (parsed.tv) {
-                const match2 = subtitleArchiveEpisodeMatch(name, parsed, {
-                    fields: candidate.archiveFields,
-                    season: candidate.archiveSeason,
-                    path: file.path,
-                    trustedWork: candidate.titleMatched,
-                });
-                if (!match2.matched) continue;
-                if (match2.generic) {
-                    identityName =
-                        parsed.query +
-                        '.S' +
-                        String(parsed.season).padStart(2, '0') +
-                        'E' +
-                        String(parsed.episode).padStart(2, '0') +
-                        '.' +
-                        file.ext;
-                }
-            }
-            const match = subtitleCandidateFilter(parsed, candidate.archiveFields || [], identityName);
-            const info = subtitleFileInfo(name, candidate.language);
-            if (
-                match.excluded ||
-                !match.titleMatched ||
-                (!subtitleLanguageMatch(name, language) &&
-                    !language
-                        .split(',')
-                        .some(
-                            (wanted) =>
-                                wanted === info.language ||
-                                (wanted.startsWith('zh') && info.language.startsWith('zh'))
-                        ))
-            )
-                continue;
-            files.push({ ...file, score: subtitlePreference({ ...info, name }, language) });
-        }
-        return files.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
-    }
-    async function subtitleCandidateArchive(bytes, candidate, language, check = () => {}, index) {
-        check();
-        index || (index = await subtitleReadArchive(bytes, candidate.ext, check));
-        const files = subtitleArchiveChoices(index, candidate, language);
-        if (!files.length) throw new Error('压缩包没有通过片名、年份、季集及语言检查的文本字幕');
-        return subtitleArchiveExtract(bytes, index, files[0], check);
-    }
-    function subtitleArchiveDataOffset(view, file, start, invalid) {
-        const { local } = file;
-        if (
-            local + 30 > start ||
-            view.getUint32(local, true) !== 67324752 ||
-            view.getUint16(local + 6, true) !== file.flags ||
-            view.getUint16(local + 8, true) !== file.method
-        )
-            throw invalid();
-        const dataStart = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
-        if (dataStart + file.compressed > start) throw invalid();
-        if (file.method === 0 && file.compressed !== file.length) throw invalid();
-        return dataStart;
-    }
-    async function subtitleArchiveExtract(bytes, index, file, check) {
-        check();
-        if (file.length > SUBTITLE_LIMIT) throw new Error('字幕「' + file.name + '」超过 16 MiB');
-        if (index.format === 'rar') {
-            const extracted = await subtitleReadArchive(bytes, 'rar', check, false, [file.originalPath]);
-            check();
-            const selected = extracted.files.find((entry) => entry.originalPath === file.originalPath);
-            if (!selected || selected.length !== file.length) throw new Error('RAR 所选字幕与目录记录不符');
-            return { name: selected.name, ext: selected.ext, bytes: selected.bytes };
-        }
-        const invalid = () => new Error('ZIP 格式不支持或数据不完整');
-        const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-        const dataStart = subtitleArchiveDataOffset(view, file, index.start, invalid);
-        let payload = bytes.subarray(dataStart, dataStart + file.compressed);
-        if (file.method === 8) {
-            let inflater;
-            try {
-                inflater = new DecompressionStream('deflate-raw');
-            } catch {
-                throw new Error('当前浏览器不支持 ZIP 解压，请更新浏览器或选择其他来源的单文件字幕');
-            }
-            const reader = new Blob([payload]).stream().pipeThrough(inflater).getReader(),
-                chunks = [];
-            let total = 0;
-            try {
-                for (;;) {
-                    check();
-                    const { done, value } = await reader.read();
-                    check();
-                    if (done) break;
-                    total += value.length;
-                    if (total > file.length || total > SUBTITLE_LIMIT) throw invalid();
-                    chunks.push(value);
-                }
-            } catch (error) {
-                check();
-                if (error.name === 'TypeError') throw invalid();
-                throw error;
-            } finally {
-                await reader.cancel().catch(() => {});
-            }
-            payload = new Uint8Array(total);
-            let at = 0;
-            for (const chunk of chunks) {
-                payload.set(chunk, at);
-                at += chunk.length;
-            }
-        }
-        check();
-        let crc = 4294967295;
-        for (const byte of payload) {
-            crc ^= byte;
-            for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (crc & 1 ? 3988292384 : 0);
-        }
-        if (payload.length !== file.length || (crc ^ 4294967295) >>> 0 !== file.crc) throw invalid();
-        return { name: file.name, ext: file.ext, bytes: payload };
-    }
-    function subtitleBinary(
-        url,
-        { method = 'GET', headers = {}, bytes, range, limit = SUBTITLE_LIMIT, allowHttp = false } = {}
-    ) {
-        url = subtitleDownloadUrl(url, {
-            allowHttp: allowHttp && method === 'GET' && !bytes && !Object.keys(headers).length,
-        });
-        return new Promise((resolve, reject) => {
-            let request,
-                rejected = false;
-            const fail = (message) => {
-                rejected = true;
-                reject(new Error(message));
-                request?.abort();
-            };
-            request = GM_xmlhttpRequest({
-                url,
-                method,
-                headers,
-                data: bytes && new Blob([bytes]),
-                anonymous: true,
-                responseType: 'arraybuffer',
-                timeout: range ? 8e3 : 6e4,
-                onreadystatechange: (response) => {
-                    if (range && response.readyState === 2 && response.status && response.status !== 206)
-                        fail('网盘未提供分段读取，已停止取样，不下载完整视频');
-                },
-                onprogress: (event) => {
-                    if (event.loaded > limit || (event.lengthComputable && event.total > limit))
-                        fail('响应超过大小限制，已停止读取');
-                },
-                onload: (response) => {
-                    if (rejected) return;
-                    if (response.status < 200 || response.status >= 300) {
-                        let payload;
-                        try {
-                            payload = JSON.parse(
-                                new TextDecoder().decode(
-                                    new Uint8Array(response.response || new ArrayBuffer(0)).subarray(0, 8192)
-                                )
-                            );
-                        } catch {}
-                        const code = typeof payload?.error === 'string' ? payload.error : payload?.code;
-                        const reason =
-                            /* @__PURE__ */ new Map([
-                                ['daily_limit', '当日下载额度已用完'],
-                                ['api_download_limit_exceeded', '账号下载额度已用完'],
-                                ['rate_limit', '请求过频'],
-                                ['service_busy', '来源服务繁忙'],
-                            ]).get(code) ||
-                            ([429, 509].includes(response.status)
-                                ? '来源限制，具体频率或额度原因未返回'
-                                : '');
-                        const retry = String(response.responseHeaders || '')
-                            .match(/^retry-after:\s*(.+)$/im)?.[1]
-                            ?.trim();
-                        const retryAfterMs = retry
-                            ? Math.max(
-                                  0,
-                                  /^\d+$/.test(retry) ? Number(retry) * 1e3 : Date.parse(retry) - Date.now()
-                              ) || 0
-                            : 0;
-                        reject(
-                            Object.assign(
-                                new Error(
-                                    '文件传输失败（HTTP ' +
-                                        response.status +
-                                        '）' +
-                                        (reason ? '：' + reason : '') +
-                                        (retryAfterMs
-                                            ? '，服务要求等待 ' + Math.ceil(retryAfterMs / 1e3) + ' 秒'
-                                            : '')
-                                ),
-                                { status: response.status, phase: 'transfer', retryAfterMs }
-                            )
-                        );
-                        return;
-                    }
-                    const data = new Uint8Array(response.response || new ArrayBuffer(0));
-                    if (data.length > limit) {
-                        reject(new Error('响应超过大小限制'));
-                        return;
-                    }
-                    if (range) {
-                        const contentRange = String(response.responseHeaders || '').match(
-                            /^content-range:\s*bytes\s+(\d+)-(\d+)\/(\d+)/im
-                        );
-                        if (
-                            response.status !== 206 ||
-                            !contentRange ||
-                            Number(contentRange[1]) !== range[0] ||
-                            Number(contentRange[2]) !== range[1] ||
-                            Number(contentRange[3]) !== range[2] ||
-                            data.length !== range[1] - range[0] + 1
-                        ) {
-                            reject(new Error('网盘返回的视频片段范围不正确'));
-                            return;
-                        }
-                    }
-                    resolve(data);
-                },
-                onerror: () =>
-                    reject(
-                        Object.assign(new Error('文件传输连接失败'), { phase: 'transfer', retryable: true })
-                    ),
-                ontimeout: () =>
-                    reject(
-                        Object.assign(new Error('文件传输超时，请重试'), {
-                            phase: 'transfer',
-                            retryable: true,
-                        })
-                    ),
-                onabort: () => reject(new Error('文件传输已停止')),
-            });
-        });
-    }
-    function subtitleDecode(bytes) {
-        const decode = (encoding) => ({
-            text: new TextDecoder(encoding, { fatal: true }).decode(bytes),
-            encoding,
-        });
-        if (bytes[0] === 255 && bytes[1] === 254) return decode('utf-16le');
-        if (bytes[0] === 254 && bytes[1] === 255) return decode('utf-16be');
-        const pairs = Math.floor(Math.min(bytes.length, 2048) / 2);
-        let evenZero = 0,
-            oddZero = 0;
-        for (let i = 0; i < pairs * 2; i += 2) {
-            if (bytes[i] === 0) evenZero++;
-            if (bytes[i + 1] === 0) oddZero++;
-        }
-        if (pairs >= 8 && oddZero / pairs > 0.3 && evenZero / pairs < 0.1) return decode('utf-16le');
-        if (pairs >= 8 && evenZero / pairs > 0.3 && oddZero / pairs < 0.1) return decode('utf-16be');
-        try {
-            return decode('utf-8');
-        } catch {
-            return decode('gb18030');
-        }
-    }
-    function subtitleDialogue(text, ext) {
-        return subtitleTimeline(text, ext).dialogue.join('\n');
-    }
-    function subtitleProjectVideo(text) {
-        let section = '';
-        const names = /* @__PURE__ */ new Set();
-        for (const line of text.replace(/^\uFEFF/, '').split(/\r?\n/)) {
-            const heading = line.match(/^\s*\[([^\]]+)\]\s*$/);
-            if (heading) section = heading[1].toLowerCase();
-            if (!['script info', 'aegisub project garbage'].includes(section)) continue;
-            const video = line.match(/^\s*Video File\s*:\s*(.+?)\s*$/i);
-            const name = video?.[1].replace(/^"|"$/g, '').split(/[\\/]/).at(-1);
-            if (name && MEDIA_VIDEO.test(name)) names.add(name);
-        }
-        return names.size === 1 ? [...names][0] : '';
-    }
-    function subtitleValidateContent(row, bytes, ext, language, log = () => {}) {
-        if (!bytes.length || bytes.length > SUBTITLE_LIMIT || !['srt', 'ass', 'ssa', 'vtt'].includes(ext))
-            throw new Error('仅支持单个 SRT、ASS、SSA、VTT 字幕，不导入压缩包或不完整字幕对');
-        let decoded;
-        try {
-            decoded = subtitleDecode(bytes);
-        } catch {
-            throw new Error('字幕文本解码失败（UTF-8 / UTF-16 / GB18030），未上传');
-        }
-        const { text, encoding } = decoded;
-        const description = `编码 ${encoding.toUpperCase()}，${bytes.length} 字节`;
-        log('字幕解码', description);
-        if (
-            /^\s*(?:<!doctype\s+html|<html|\{"(?:error|message)")/i.test(text) ||
-            !/-->|\[Events\][\s\S]*Dialogue\s*:/i.test(text)
-        )
-            throw new Error(
-                '下载内容不是可识别的字幕文本（' +
-                    encoding.toUpperCase() +
-                    '，' +
-                    bytes.length +
-                    ' 字节，' +
-                    (/<!doctype\s+html|<html|<body/i.test(text.slice(0, 1024))
-                        ? '返回了 HTML 页面'
-                        : '缺少字幕时间轴或 Dialogue') +
-                    '）'
-            );
-        const timeline = subtitleTimeline(text, ext);
-        const timing = subtitleCheckDuration(row, timeline, log);
-        const dialogue = timeline.dialogue.join('\n');
-        if (language !== 'en' && !/[\u3400-\u9fff]/.test(dialogue))
-            throw Object.assign(new Error('字幕正文未检测到中文，未上传'), {
-                subtitleLanguageMismatch: true,
-            });
-        if (language === 'en' && !/[a-z]{2}/i.test(dialogue))
-            throw Object.assign(new Error('字幕正文未检测到英文，未上传'), {
-                subtitleLanguageMismatch: true,
-            });
-        return {
-            text,
-            encoding: description,
-            ...timing,
-            projectVideoName: /^(?:ass|ssa)$/.test(ext) ? subtitleProjectVideo(text) : '',
-            work: { status: 'unconfirmed', reason: '正文格式和语言通过，作品归属未确认' },
-        };
-    }
-    function subtitleVerificationMessage(result) {
-        const timing =
-            {
-                file: '对白范围与视频文件时长相符',
-                unknown: '无时长参考',
-                reference: 'TMDB 仅作作品时长参考',
-                'reference-difference': '与 TMDB 作品时长参考有差异',
-            }[result.evidence] || '时长证据待确认';
-        const identity =
-            {
-                manual: '已手动配对',
-                matched: '依据片名或作品编号配对',
-                supported: 'AI 支持作品归属（非实证）',
-            }[result.work?.status] || '作品归属未确认';
-        return `格式/语言通过；${timing}；${identity}；未核对音画同步`;
-    }
-    function prepareSubtitleWrite(row, { bytes, ext, originalName, candidate, work }, language, log) {
-        const { text, ...verification } = subtitleValidateContent(row, bytes, ext, language, log);
-        const formatIssue = subtitleCandidate3dIssue(candidate, originalName, verification.projectVideoName);
-        if (formatIssue) throw new Error(formatIssue);
-        if (work) verification.work = work;
-        const name = candidate
-            ? subtitleCandidateUploadName(row, candidate, originalName, ext)
-            : subtitleUploadName(originalName, ext);
-        const marked = subtitleFileInfo(name).language;
-        if (!candidate && ['zh-cn', 'zh-tw'].includes(language) && marked !== language)
-            throw new Error('字幕文件未标注当前设置要求的简繁语言');
-        return {
-            bytes,
-            name,
-            digest: subtitleMd5(bytes),
-            verification,
-            candidate,
-            language: candidate
-                ? marked || candidate.language || (language === 'en' ? 'en' : 'zh')
-                : language === 'en'
-                  ? 'en'
-                  : marked.startsWith('zh')
-                    ? marked
-                    : 'zh',
-        };
-    }
-    async function prepareOnlineSubtitle(row, candidate, config, service, log, check, reuse = false) {
-        const formatIssue = subtitleCandidate3dIssue(candidate);
-        if (formatIssue) throw new Error(formatIssue);
-        const cache = config.preparedCandidates;
-        const context = subtitleVerificationContext(row);
-        const cached = cache?.get(candidate);
-        const content =
-            cached?.context === context && cached.language === config.language ? cached.content : null;
-        check();
-        if (content) {
-            log('正文校验', row.node.name + ' · 复用已核验的字幕正文');
-            return content;
-        }
-        const { result, bytes } = await service.fetchFile(candidate, config, log, check);
-        check();
-        const sourceName = result.fileName ?? (isSubtitleArchive(candidate.ext) ? void 0 : candidate.name);
-        const work =
-            candidate.titleMatched || candidate.identityMatched
-                ? { status: 'matched', reason: '候选片名或作品编号已匹配' }
-                : candidate.aiAccepted
-                  ? { status: 'supported', reason: 'AI 候选判断支持作品归属' }
-                  : void 0;
-        const prepared = prepareSubtitleWrite(
-            row,
-            { bytes, ext: result.ext, originalName: sourceName, candidate, work },
-            config.language,
-            log
-        );
-        if (reuse && cache) {
-            cache.delete(candidate);
-            cache.set(candidate, { context, language: config.language, content: prepared });
-            let retained = [...cache.values()].reduce((sum, entry) => sum + entry.content.bytes.length, 0);
-            for (const [key, entry] of cache) {
-                if (retained <= SUBTITLE_LIMIT && cache.size <= 16) break;
-                retained -= entry.content.bytes.length;
-                cache.delete(key);
-            }
-        }
-        return prepared;
-    }
-    function subtitleEpisodeName(name, parsed) {
-        const stem = String(name || '')
-            .normalize('NFKC')
-            .replace(/[【】]/g, (value) => (value === '【' ? '[' : ']'))
-            .replace(/\.(?:srt|ass|ssa|vtt|zip|rar)$/i, '');
-        const named = parseMediaName(stem + '.srt');
-        const markers = [
-            ...stem.matchAll(
-                /(?:^|[^a-z0-9])SE?(\d{1,2})(?:[ ._-]*E[ ._-]*|[ ._-]+(?:EP?[ ._-]*)?)(\d{1,3})(?!\d)/gi
-            ),
-            ...stem.matchAll(/(?:^|[^a-z0-9])(\d{1,2})x(\d{1,3})(?!\d)/gi),
-        ];
-        const numbering = stem.split(
-            new RegExp(
-                MEDIA_RESOLUTION_BOUNDARY +
-                    '|(?:^|[ ._\\[(-])(?:BluRay|BDRip|WEB[ ._-]?(?:DL|Rip)|REMUX|HDTV|x26[45]|h[ ._-]?26[45]|HEVC|AVC|DTS|AAC|AC3)(?=$|[ ._\\])&+-])',
-                'i'
-            )
-        )[0];
-        const numbered =
-            stem.match(/第\s*(\d{1,3})\s*[集话話]/) ||
-            stem.match(/(?:^|[ ._\[\]-])(?:EP?|Episode)[ ._-]*(\d{1,3})(?:v\d+)?(?=$|[ ._\]「『(])/i) ||
-            stem.match(/\[(\d{1,3})(?:v\d+)?(?:[ ._-]+end)?\]/i) ||
-            [...numbering.matchAll(/(?:^|[ ._-]+)(\d{1,3})(?:v\d+)?(?=$|[ ._\]「『(])/gi)].at(-1);
-        const marker = markers[0];
-        const sourceSeason = marker ? Number(marker[1]) : named.season;
-        let season = sourceSeason;
-        const episode = marker ? Number(marker[2]) : numbered ? Number(numbered[1]) : named.episode;
-        let title = marker ? stem.slice(0, marker.index) : numbered ? stem.slice(0, numbered.index) : '';
-        const withoutGroup = title.replace(/^\s*\[[^\]]+\][ ._-]*/, '').trim();
-        if (withoutGroup && !withoutGroup.startsWith('[')) title = withoutGroup;
-        else if (title.includes('[')) title = named.query;
-        title = title
-            .replace(
-                /(?:[ ._-]*(?:S\d{1,2}|Season[ ._-]*\d{1,2}|第\s*[零〇一二两三四五六七八九十\d]+\s*季))[ ._-]*$/i,
-                ''
-            )
-            .replace(/^[ ._\[\]-]+|[ ._\[\]-]+$/g, '')
-            .trim();
-        const seriesTitle = mediaSeriesSearchTitle(title);
-        if (seriesTitle?.season === season) title = seriesTitle.query;
-        const aliases = new Set(
-            [parsed.query, ...(parsed.aliases || [])].filter(Boolean).map(subtitleTitleKey)
-        );
-        const seasons = (parsed.seasons || []).filter((item) => item.season_number > 0);
-        if (season == null && episode != null && parsed.workResolved && title) {
-            const releaseTitle = subtitleTitleKey(subtitleReleaseChapter(parsed));
-            const subtitleTitle = subtitleTitleKey(title);
-            const titleSeasons = seasons.filter((item) =>
-                subtitleSeasonTitles(parsed, item.season_number).some(
-                    (name2) => subtitleTitleKey(name2) === subtitleTitle
-                )
-            );
-            if (titleSeasons.length === 1) season = titleSeasons[0].season_number;
-            if (season == null && releaseTitle && releaseTitle === subtitleTitle) season = parsed.season;
-            const suffix = title.match(/^(.*?)[ ._-]*(\d{1,2}|VIII|VII|VI|IV|IX|III|II|V|X|I)$/i);
-            const roman = { I: 1, II: 2, III: 3, IV: 4, V: 5, VI: 6, VII: 7, VIII: 8, IX: 9, X: 10 };
-            const number =
-                suffix && (/^\d+$/.test(suffix[2]) ? Number(suffix[2]) : roman[suffix[2].toUpperCase()]);
-            if (
-                season == null &&
-                !aliases.has(subtitleTitleKey(title)) &&
-                suffix &&
-                aliases.has(subtitleTitleKey(suffix[1])) &&
-                seasons.some((item) => item.season_number === number)
-            ) {
-                season = number;
-                title = suffix[1].trim();
-            } else if (season == null) {
-                const matches = seasons.filter((item) => {
-                    const label = subtitleTitleKey(item.name);
-                    if (!label || /^(?:season\d+|第[零〇一二两三四五六七八九十\d]+季)$/i.test(label))
-                        return false;
-                    return aliases.has(subtitleTitleKey(title))
-                        ? seasons.length === 1
-                        : [...aliases].some((alias) => subtitleTitleKey(title) === alias + label);
-                });
-                if (matches.length === 1) season = matches[0].season_number;
-                if (season == null && seasons.length === 1 && aliases.has(subtitleTitleKey(title)))
-                    season = seasons[0].season_number;
-            }
-        }
-        const episodeAt = marker
-            ? marker.index + marker[0].lastIndexOf(marker[2])
-            : numbered
-              ? numbered.index + numbered[0].indexOf(numbered[1])
-              : -1;
-        const pattern =
-            episodeAt < 0
-                ? stem
-                : stem.slice(0, episodeAt) +
-                  '{episode}' +
-                  stem
-                      .slice(episodeAt + (marker ? marker[2] : numbered[1]).length)
-                      .replace(/「[^」]*」|『[^』]*』/g, '{episodeTitle}');
-        return { stem, named, markers, sourceSeason, season, episode, title, pattern };
-    }
-    function subtitleEpisodeRange(parsed) {
-        if (!parsed || parsed.episode == null) return null;
-        const start = Number(parsed.episode),
-            end = Number(parsed.endEpisode ?? parsed.episode);
-        if (!Number.isInteger(start) || !Number.isInteger(end) || end < start) return null;
-        return { start, end };
-    }
-    function subtitleEpisodeMappingKey(detail, parsed) {
-        if (
-            !parsed.tv ||
-            !parsed.workResolved ||
-            !parsed.tmdbId ||
-            detail.sourceSeason != null ||
-            !detail.title
-        )
-            return null;
-        return JSON.stringify([String(parsed.tmdbId), detail.stem.toLowerCase()]);
-    }
-    function rememberSubtitleEpisodeMapping(name, parsed) {
-        const detail = subtitleEpisodeName(name, parsed);
-        const key = subtitleEpisodeMappingKey(detail, parsed);
-        const range = subtitleEpisodeRange(parsed);
-        if (
-            !key ||
-            parsed.season == null ||
-            !range ||
-            range.start !== range.end ||
-            detail.episode == null ||
-            !subtitleWorkIdentity(parsed, [], name).titleMatched ||
-            subtitleEpisodeIdentity(name, parsed).matched
-        )
-            return;
-        const mappings = new Map(GM_getValue(SUBTITLE_EPISODE_MAPPING_KEY, []));
-        mappings.delete(key);
-        mappings.set(key, [parsed.season, range.start]);
-        evict(mappings, 300);
-        GM_setValue(SUBTITLE_EPISODE_MAPPING_KEY, [...mappings]);
-    }
-    function subtitleEpisodeIdentity(name, parsed, seasonContext = null) {
-        return resolveSubtitleEpisode(subtitleEpisodeName(name, parsed), parsed, seasonContext);
-    }
-    function resolveSubtitleEpisode(detail, parsed, seasonContext) {
-        const { stem, named, markers, title, pattern, sourceSeason, episode: sourceEpisode } = detail;
-        let season = sourceSeason ?? seasonContext ?? detail.season,
-            episode = sourceEpisode,
-            evidence = sourceSeason != null ? 'filename' : seasonContext != null ? 'context' : 'inferred';
-        const targetRange = subtitleEpisodeRange(parsed),
-            sourceEndEpisode = named.endEpisode ?? sourceEpisode,
-            exactRange =
-                !!targetRange && episode === targetRange.start && sourceEndEpisode === targetRange.end;
-        const multiple =
-            markers.some(
-                (mark) =>
-                    Number(mark[1]) !== season ||
-                    Number(mark[2]) !== episode ||
-                    (!exactRange &&
-                        /^(?:[ ._-]*E\d|[ ._-]*[-~][ ._-]*(?:EP?)?\d)/i.test(
-                            stem.slice(mark.index + mark[0].length)
-                        ))
-            ) ||
-            (!exactRange && /(?:^|[ ._\[(])\d{1,3}[ ._]*[-~][ ._]*(?:EP?)?\d{1,3}(?!\d)/i.test(stem)) ||
-            (named.endEpisode != null && named.endEpisode !== episode && !exactRange);
-        const seasonTags = mediaSeasonNumbers(stem);
-        const result = (matched2, conflict) => ({
-            matched: matched2,
-            conflict,
-            season,
-            episode,
-            endEpisode: sourceEndEpisode == null ? null : sourceEndEpisode + (episode - sourceEpisode),
-            sourceSeason,
-            sourceEpisode,
-            evidence,
-            title,
-            pattern,
-        });
-        if (
-            multiple ||
-            seasonTags.size > 1 ||
-            [...seasonTags].some((number) => season != null && number !== season) ||
-            (parsed.tv && parsed.season > 0 && named.standalone && !markers.length)
-        )
-            return result(false, true);
-        if (sourceSeason != null && seasonContext != null && sourceSeason !== seasonContext)
-            return result(false, true);
-        const mappingKey =
-            sourceEpisode != null &&
-            sourceEndEpisode === sourceEpisode &&
-            subtitleEpisodeMappingKey(detail, parsed);
-        const known = mappingKey && SUBTITLE_RELEASE_EPISODE_MAP[parsed.tmdbId];
-        const recognized =
-            known &&
-            subtitleTitleKey(known.title) === subtitleTitleKey(title) &&
-            known.episode === sourceEpisode;
-        const mappedEpisode =
-            (recognized && known.target) ||
-            (mappingKey &&
-                GM_getValue(SUBTITLE_EPISODE_MAPPING_KEY, []).find(([key]) => key === mappingKey)?.[1]);
-        if (mappedEpisode) {
-            [season, episode] = mappedEpisode;
-            evidence = recognized ? 'release-mapping' : 'manual-mapping';
-        }
-        if (season != null && parsed.season != null && season !== parsed.season) return result(false, true);
-        if (episode == null) return result(false, false);
-        const seasons = parsed.seasons || [];
-        if (season == null) {
-            const regular = seasons
-                .filter((item) => item.season_number > 0)
-                .sort((a, b) => a.season_number - b.season_number);
-            const index = regular.findIndex((item) => item.season_number === parsed.season);
-            const complete =
-                index >= 0 &&
-                regular
-                    .slice(0, index + 1)
-                    .every(
-                        (item, position) =>
-                            item.season_number === position + 1 &&
-                            Number.isInteger(item.episode_count) &&
-                            item.episode_count > 0
-                    );
-            if (complete) {
-                const offset = regular.slice(0, index).reduce((sum, item) => sum + item.episode_count, 0);
-                if (episode <= offset || episode > offset + regular[index].episode_count)
-                    return result(false, false);
-                season = parsed.season;
-                episode -= offset;
-                evidence = 'absolute';
-            }
-        } else if (!mappedEpisode && sourceEndEpisode === sourceEpisode) {
-            const mapped = mediaMapAbsoluteSeasonEpisode(seasons, season, episode);
-            if (mapped) {
-                episode = mapped.episode;
-                evidence = 'absolute';
-            }
-        }
-        const candidateEndEpisode = sourceEndEpisode + (episode - sourceEpisode);
-        const matched =
-            parsed.tv &&
-            parsed.season != null &&
-            targetRange &&
-            season === parsed.season &&
-            episode === targetRange.start &&
-            candidateEndEpisode === targetRange.end &&
-            !multiple;
-        return result(
-            matched,
-            (season != null &&
-                parsed.season != null &&
-                (season !== parsed.season || episode !== parsed.episode)) ||
-                (!!targetRange && candidateEndEpisode !== targetRange.end)
-        );
-    }
-    function subtitleArchiveEpisodeMatch(
-        name,
-        parsed,
-        {
-            fields = [],
-            season = null,
-            path = '',
-            selectedSeason = false,
-            trustedWork = false,
-            sameVideo = false,
-        } = {}
-    ) {
-        const folders = path.replace(/\\/g, '/').split('/').slice(0, -1);
-        const folderSeasons = new Set(folders.map(mediaSeasonNumber).filter((number) => number != null));
-        const numbering = subtitleEpisodeName(name, parsed);
-        const generic =
-            !numbering.title ||
-            /^(?:subtitles?|字幕|中文|简中|繁中|chs|cht|zh(?:[-_. ]?(?:cn|tw))?)[ ._-]*$/i.test(
-                numbering.title
-            );
-        const work = subtitleWorkIdentity(parsed, generic ? fields : [], name);
-        const packageMatched =
-            trustedWork ||
-            fields.some((field) => {
-                const title = String(field)
-                    .replace(/\.(?:zip|rar)$/i, '')
-                    .replace(/(?:^|[ ._-])(?:TV[ ._-]*)?\d{1,3}\s*[-~]\s*\d{1,3}(?=$|[ ._-]).*$/i, '');
-                return subtitleWorkIdentity(parsed, [], title).titleMatched;
-            });
-        const hasWork = !work.hardMismatch && (sameVideo || work.titleMatched || (generic && packageMatched));
-        const context = folderSeasons.values().next().value ?? season;
-        const numbers = resolveSubtitleEpisode(
-            numbering,
-            parsed,
-            context ?? (generic && selectedSeason && parsed.season > 0 ? parsed.season : null)
-        );
-        const folderMismatch =
-            folderSeasons.size > 1 ||
-            (folderSeasons.size === 1 && season != null && context !== season) ||
-            folders.some(
-                (folder) =>
-                    /^(?:extras?|bonus|特典|花絮)$/i.test(folder) ||
-                    (parsed.season !== 0 && /^(?:specials?|特别篇|特別篇)$/i.test(folder))
-            );
-        const matched = !folderMismatch && numbers.matched && hasWork;
-        return {
-            ...numbers,
-            matched,
-            generic,
-            needsIdentity: !folderMismatch && numbers.matched && generic && !hasWork && !work.hardMismatch,
-            outOfScope:
-                hasWork &&
-                (folderMismatch ||
-                    (numbers.conflict &&
-                        numbers.sourceEpisode != null &&
-                        (parsed.season > 0 || numbers.evidence !== 'inferred'))),
-            workReason: work.hardMismatch ? work.matchReason : !generic && !hasWork ? work.matchReason : '',
-        };
-    }
-    function exactSubtitleEpisode(name, parsed) {
-        return subtitleEpisodeIdentity(name, parsed).matched;
-    }
-    function subtitleReleaseEpisodeMatch(node, parsed, name) {
-        const targetRange = subtitleEpisodeRange(parsed);
-        if (!parsed.tv || parsed.season == null || !targetRange) return false;
-        for (const video of [node?.originalName, node?.name]) {
-            if (!video || !/^\s*\[[^\]]+\]\s*\[[^\]]+\]\s*\[\d{1,3}(?:v\d+)?\]/i.test(video)) continue;
-            if (mediaSubtitleSuffix(video, name) === null) continue;
-            const source = parseMediaName(video);
-            const sourceRange = subtitleEpisodeRange(source);
-            if (
-                source.query &&
-                sourceRange?.start === targetRange.start &&
-                sourceRange.end === targetRange.end &&
-                (source.season == null || source.season === parsed.season) &&
-                (!source.year || !parsed.year || source.year === String(parsed.year))
-            )
-                return true;
-        }
-        return false;
-    }
-    function subtitleCandidateUploadName(row, candidate, name, ext) {
-        try {
-            return subtitleUploadName(name, ext);
-        } catch (error) {
-            if (
-                candidate.source !== '迅雷' ||
-                !candidate.titleMatched ||
-                candidate.hardMismatch ||
-                candidate.opaque ||
-                !['srt', 'ass', 'ssa', 'vtt'].includes(ext) ||
-                candidate.ext !== ext
-            )
-                throw error;
-            if (row.parsed?.tv) {
-                if (!exactSubtitleEpisode(candidate.embeddedVideoName || candidate.name, row.parsed))
-                    throw error;
-            } else if (
-                !row.parsed?.workResolved ||
-                name !== candidate.name ||
-                typeof name !== 'string' ||
-                !name.replace(/[.\s]+$/, '') ||
-                (name.includes('.') && !name.trimEnd().endsWith('.'))
-            ) {
-                throw error;
-            }
-            return subtitleUploadName(mediaStem(row.node.name) + '.' + ext, ext);
-        }
-    }
-    function subtitleUploadName(name, ext) {
-        if (typeof name !== 'string' || !name.trim()) throw new Error('来源未提供字幕原名，待处理');
-        if (
-            name !== name.trim() ||
-            name.length >= 256 ||
-            /[\\\/:*?"<>|\x00-\x1f\x7f]/.test(name) ||
-            /^\.+|^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])\s*\./i.test(name) ||
-            !/\.(?:srt|ass|ssa|vtt)$/i.test(name) ||
-            name.split('.').at(-1).toLowerCase() !== ext
-        )
-            throw new Error('字幕原名不可用或扩展名与正文格式不符，待处理');
-        return name;
-    }
-    function subtitleCandidateNameIssue(row, candidate) {
-        const formatIssue = subtitleCandidate3dIssue(candidate);
-        if (formatIssue) return formatIssue;
-        if (!candidate || isSubtitleArchive(candidate.ext)) return '';
-        try {
-            const name = subtitleCandidateUploadName(row, candidate, candidate.name, candidate.ext);
-            return row.siblingNames?.has(name.toLowerCase()) ? '目标目录已有同名项目，待处理：' + name : '';
-        } catch (error) {
-            return error.message;
-        }
-    }
-    function createSubtitleBodyReviewer(ai, log = () => {}, check = () => {}) {
-        let parseFailures = 0;
-        return paced(0, async (row, text, ext, verify = check) => {
-            const check2 = verify;
-            check2();
-            const unknown = (reason) => ({ status: 'unconfirmed', reason });
-            if (parseFailures >= 2) return unknown('本批 AI 正文复查已停用');
-            const dialogue = subtitleDialogue(text, ext).trim();
-            const starts = [
-                0,
-                Math.max(0, Math.floor(dialogue.length / 2) - 1e3),
-                Math.max(0, dialogue.length - 2e3),
-            ];
-            const excerpts = [
-                ...new Set(starts.map((start) => dialogue.slice(start, start + 2e3)).filter(Boolean)),
-            ];
-            try {
-                check2();
-                const result = await ai.reviewSubtitleBody({ work: row.parsed || {}, excerpts });
-                check2();
-                const evidence = typeof result?.evidence === 'string' ? result.evidence.trim() : '';
-                if (
-                    !result ||
-                    !['same', 'different', 'uncertain'].includes(result.verdict) ||
-                    typeof result.confidence !== 'number' ||
-                    !Number.isFinite(result.confidence) ||
-                    result.confidence < 0 ||
-                    result.confidence > 1 ||
-                    typeof result.reason !== 'string'
-                )
-                    throw Object.assign(new Error('正文复查返回字段无效'), { aiParse: true });
-                parseFailures = 0;
-                if (
-                    result.verdict === 'uncertain' ||
-                    result.confidence < 0.95 ||
-                    evidence.length < 4 ||
-                    evidence.length > 160 ||
-                    !excerpts.some((excerpt) => excerpt.includes(evidence)) ||
-                    !result.reason.trim()
-                )
-                    return unknown('正文证据不足，未确认作品归属');
-                const work = {
-                    status: result.verdict === 'same' ? 'supported' : 'mismatch',
-                    reason: result.reason.slice(0, 200),
-                };
-                log(
-                    'AI 正文复查',
-                    `${row.node.name} · ${work.status === 'mismatch' ? '疑似其他作品，暂停自动补齐' : '支持作品归属，但不代表音画同步'} · ${work.reason}`
-                );
-                return work;
-            } catch (error) {
-                check2();
-                if (error.stop) throw error;
-                if (error.aiParse && ++parseFailures >= 2)
-                    log('AI 正文复查', '连续两次解析失败，本批剩余正文复查停用');
-                log('AI 正文复查失败', `${row.node.name} · ${error.message}`);
-                return unknown('AI 复查未完成');
-            }
-        });
-    }
-    function subtitleLanguageMatch(name, wanted) {
-        const info = subtitleFileInfo(name);
-        return wanted
-            .split(',')
-            .some((language) =>
-                language === 'en'
-                    ? info.language === 'en' || info.bilingual
-                    : language === 'zh'
-                      ? info.language.startsWith('zh')
-                      : info.language === language
-            );
-    }
-    function subtitleReleaseMatches(row, name) {
-        const tokens = (value) =>
-            new Set(
-                (
-                    String(value)
-                        .toLowerCase()
-                        .match(/2160p|1080p|720p|bluray|bdrip|webrip|web[ ._-]?dl|remux|hdtv|x26[45]/g) || []
-                ).map((v) => v.replace(/[ ._-]/g, ''))
-            );
-        const original = row.node.originalName || row.node.name;
-        const candidate = tokens(name);
-        const group = (value) =>
-            (
-                /^\[([a-z\d][a-z\d._ -]*)\]/i.exec(value)?.[1] ||
-                /(?:\bx26[45]|\b[HA]EVC|\bAVC|\bFLAC[\d.]*|\bAAC[\d.]*)-([a-z][a-z\d]+)(?:\.[^.]+)*$/i.exec(
-                    value
-                )?.[1] ||
-                ''
-            ).toLowerCase();
-        const releaseGroup = group(original);
-        return (
-            [...tokens(original)].filter((token) => candidate.has(token)).length +
-            (releaseGroup && group(name) === releaseGroup ? 2 : 0)
-        );
-    }
-    function selectSubtitleCandidate(row, language) {
-        const wanted = language.split(',');
-        const scored = (row.candidates || [])
-            .filter((candidate) => !subtitleCandidate3dIssue(candidate))
-            .map((candidate) => {
-                const editionMismatch =
-                    row.parsed &&
-                    subtitleNetworkEditionMismatch(row.parsed, [candidate.name, candidate.release]);
-                const overlaps = Math.max(
-                    subtitleReleaseMatches(row, candidate.name || ''),
-                    subtitleReleaseMatches(row, candidate.release || '')
-                );
-                const lang =
-                    wanted.includes(candidate.language) ||
-                    wanted.some((value) => subtitleLanguageMatch(candidate.name, value));
-                const identity = candidate.identityMatched || candidate.titleMatched || candidate.aiAccepted;
-                const reliable =
-                    !candidate.downloadFailed &&
-                    !candidate.hardMismatch &&
-                    !!identity &&
-                    lang &&
-                    !editionMismatch;
-                const preference = wanted.indexOf(candidate.language);
-                return {
-                    candidate,
-                    reliable,
-                    preference: subtitlePreference(candidate, language),
-                    score:
-                        (candidate.identityMatched ? 100 : 0) +
-                        (candidate.titleMatched ? 50 : 0) +
-                        (candidate.seasonPackVerified ? 20 : 0) +
-                        overlaps * 10 +
-                        (lang ? 5 : 0) +
-                        (preference < 0 ? 0 : (wanted.length - preference) / 10),
-                };
-            })
-            .sort(
-                (a, b) =>
-                    Number(!!a.candidate.opaque) - Number(!!b.candidate.opaque) ||
-                    Number(b.reliable) - Number(a.reliable) ||
-                    b.preference - a.preference ||
-                    b.score - a.score
-            );
-        row.candidates = scored.map((item) => item.candidate);
-        row.autoCandidates = scored.filter((item) => item.reliable).map((item) => item.candidate);
-        row.selectedCandidate =
-            row.autoCandidates.find(
-                (candidate) => !candidate.opaque && !subtitleCandidateNameIssue(row, candidate)
-            ) ||
-            row.autoCandidates[0] ||
-            null;
-        row.aiSuggested = !!row.selectedCandidate?.aiAccepted;
-    }
-    function subtitleCovered(row) {
-        return row.complete || row.embedded?.chinese;
-    }
-    function subtitleCoverageState(row) {
-        if (subtitleCovered(row)) return 'complete';
-        return row.writeBlocked || row.coverageUnconfirmed || row.embedded?.unconfirmed
-            ? 'unconfirmed'
-            : 'missing';
-    }
-    function subtitleCanSupplement(row) {
-        return (
-            !row.writeBlocked &&
-            !row.identityRecheck &&
-            (!row.media?.numberedMovie || row.parsed.workResolved)
-        );
-    }
-    function subtitleCheckIncomplete(row) {
-        return !!(
-            row.writeBlocked ||
-            row.coverageUnconfirmed ||
-            (row.embedded?.unconfirmed && !row.embedded.metadataUnconfirmed && !row.embedded.unsupported)
-        );
-    }
     const subtitleSearchLabels = {
         unsearched: '尚未查找',
         ready: '待补齐',
@@ -11227,275 +11519,6 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
         ]
             .filter(Boolean)
             .join(' · ');
-    }
-    function subtitleAICandidate(result, row, language, onReject = () => {}) {
-        const deny = (reason) => {
-            onReject(reason);
-            return null;
-        };
-        if (
-            !Number.isInteger(result?.index) ||
-            !Number.isFinite(result.confidence) ||
-            result.confidence < 0.9 ||
-            result.confidence > 1
-        )
-            return deny('未指定候选或置信度不足 90%');
-        const candidate = row.candidates?.[result.index];
-        if (!candidate) return deny('候选编号不在列表中');
-        const formatIssue = subtitleCandidate3dIssue(candidate);
-        if (formatIssue) return deny(formatIssue);
-        if (candidate.hardMismatch || candidate.downloadFailed) return deny('候选已有冲突或下载失败');
-        if (candidate.mainTitleFallback || candidate.opaque)
-            return deny('仅主名搜索或来源文件名不含可识别片名，需要手动确认');
-        const parsed = row.parsed,
-            identity = candidate.workIdentity,
-            targetRange = subtitleEpisodeRange(parsed);
-        const match = subtitleWorkIdentity(parsed, [candidate.release], candidate.name || '');
-        if (match.hardMismatch) return deny(match.matchReason || '作品信息冲突');
-        if (subtitleNetworkEditionMismatch(parsed, [candidate.name, candidate.release]))
-            return deny('网络版不能作为电影版字幕');
-        if (identity) {
-            if (
-                !!identity.tv !== !!parsed.tv ||
-                (parsed.tmdbId && identity.tmdbId && String(parsed.tmdbId) !== String(identity.tmdbId))
-            )
-                return deny('类型或 TMDB 编号冲突');
-            if (!parsed.tv && parsed.year && identity.year && String(parsed.year) !== String(identity.year))
-                return deny('年份冲突');
-        }
-        const episodes = [candidate.name, candidate.release]
-            .filter(Boolean)
-            .map((name) => subtitleEpisodeIdentity(name, parsed));
-        if (parsed.tv) {
-            if (parsed.season == null || !targetRange) return deny('目标季集不完整');
-            if (
-                identity &&
-                (Number(identity.season) !== parsed.season ||
-                    ![targetRange.start, targetRange.end].includes(Number(identity.episode)))
-            )
-                return deny('接口季集冲突');
-            if (
-                (!episodes.some((episode) => episode.matched) && !identity) ||
-                episodes.some((episode) => episode.conflict)
-            )
-                return deny('字幕缺少准确季集或季集冲突');
-            const sameWorkId =
-                parsed.tmdbId && identity?.tmdbId && String(parsed.tmdbId) === String(identity.tmdbId);
-            if (
-                !sameWorkId &&
-                !match.titleMatched &&
-                !subtitleWorkIdentity(parsed, [], candidate.release).titleMatched
-            )
-                return deny('季集号相同，但缺少可核对的作品名称或编号');
-        } else if (episodes.some((episode) => episode.season != null && episode.episode != null))
-            return deny('电影候选含剧集季集编号');
-        const wanted = language.split(',');
-        const languageMatch =
-            wanted.includes(candidate.language) ||
-            (candidate.bilingual && wanted.some((value) => value.startsWith('zh'))) ||
-            wanted.some((value) => subtitleLanguageMatch(candidate.name || '', value));
-        if (!languageMatch) return deny('字幕语言未确认或不符合所选语言');
-        return candidate;
-    }
-    function createSubtitleReviewer(ai, language, log = () => {}, check = () => {}) {
-        let parseFailures = 0,
-            disabled = false;
-        const decisions = /* @__PURE__ */ new Map(),
-            pending = /* @__PURE__ */ new Map();
-        const familyKey = (row, candidate) => {
-            const parsed = row.parsed;
-            const pattern = (name) => (parsed.tv ? subtitleEpisodeIdentity(name, parsed).pattern : name);
-            return JSON.stringify([
-                parsed.tmdbId || '',
-                titleKey(parsed.query),
-                parsed.year || '',
-                !!parsed.tv,
-                parsed.season,
-                parsed.aliases || [],
-                language,
-                candidate.source,
-                pattern(candidate.name),
-                pattern(candidate.release),
-                candidate.ext,
-                candidate.language,
-                !!candidate.bilingual,
-                candidate.workIdentity || null,
-            ]);
-        };
-        const applyDecisions = (row, found) => {
-            let reused = 0;
-            const rejected = /* @__PURE__ */ new Set();
-            for (const candidate of found) {
-                const decision = decisions.get(familyKey(row, candidate));
-                if (!decision || candidate.titleMatched || candidate.identityMatched || candidate.aiAccepted)
-                    continue;
-                if (decision.state === 'rejected') {
-                    rejected.add(candidate);
-                    log('AI 排除候选', `${row.node.name} · ${candidate.name} · ${decision.reason}`);
-                } else if (decision.state === 'accepted') {
-                    const accepted = subtitleAICandidate(
-                        { index: row.candidates.indexOf(candidate), confidence: decision.confidence },
-                        row,
-                        language,
-                        (reason) => {
-                            candidate.matchReason = reason;
-                            log('AI 建议未采用', `${row.node.name} · ${candidate.name} · ${reason}`);
-                        }
-                    );
-                    if (accepted) {
-                        accepted.aiAccepted = true;
-                        accepted.matchReason = '';
-                        reused++;
-                    }
-                }
-            }
-            row.candidates = row.candidates.filter((candidate) => !rejected.has(candidate));
-            selectSubtitleCandidate(row, language);
-            return reused;
-        };
-        return async (row, found, verify = check) => {
-            verify();
-            const cached = applyDecisions(row, found);
-            if (row.selectedCandidate) {
-                if (cached)
-                    log(
-                        'AI 命名复用',
-                        `${row.node.name} · 同作品、同季、同命名格式 · ${cached} 份候选通过逐集核验`
-                    );
-                return;
-            }
-            if (disabled) return;
-            const candidates = /* @__PURE__ */ new Map();
-            for (const candidate of found) {
-                if (
-                    candidate.opaque ||
-                    candidate.hardMismatch ||
-                    candidate.detailError ||
-                    candidate.mainTitleFallback ||
-                    candidate.downloadFailed
-                )
-                    continue;
-                if (
-                    row.parsed.tv &&
-                    !subtitleAICandidate(
-                        { index: row.candidates.indexOf(candidate), confidence: 1 },
-                        row,
-                        language,
-                        (reason) => {
-                            candidate.matchReason = reason;
-                        }
-                    )
-                )
-                    continue;
-                candidates.set(familyKey(row, candidate), candidate);
-            }
-            const fresh = [...candidates].filter(([key]) => !decisions.has(key) && !pending.has(key));
-            const tasks = new Set([...candidates.keys()].map((key) => pending.get(key)).filter(Boolean));
-            for (let offset = 0; offset < fresh.length; offset += 20) {
-                const batch = fresh.slice(offset, offset + 20);
-                const task = Promise.resolve()
-                    .then(async () => {
-                        verify();
-                        if (disabled) return;
-                        log(
-                            'AI 候选判断',
-                            `${row.node.name} · 合并 ${batch.length} 种命名格式，后续同季集数复用`
-                        );
-                        try {
-                            const samples = batch.map(([, candidate], index) => {
-                                const episode = subtitleEpisodeIdentity(candidate.name, row.parsed);
-                                return {
-                                    index,
-                                    name: String(candidate.name || '').slice(0, 200),
-                                    ...(candidate.release && candidate.release !== candidate.name
-                                        ? { release: String(candidate.release).slice(0, 120) }
-                                        : {}),
-                                    ...(candidate.language ? { language: candidate.language } : {}),
-                                    ...(candidate.bilingual ? { bilingual: true } : {}),
-                                    ...(episode.season != null ? { season: episode.season } : {}),
-                                    ...(episode.episode != null ? { episode: episode.episode } : {}),
-                                };
-                            });
-                            const result = await ai.disambiguateSubtitle({
-                                work: {
-                                    title: row.parsed.query,
-                                    aliases: [...new Set(row.parsed.aliases || [])]
-                                        .filter(
-                                            (alias) =>
-                                                String(alias).normalize('NFKC').trim().toLowerCase() !==
-                                                String(row.parsed.query)
-                                                    .normalize('NFKC')
-                                                    .trim()
-                                                    .toLowerCase()
-                                        )
-                                        .slice(0, 8)
-                                        .map((alias) => String(alias).slice(0, 80)),
-                                    ...(row.parsed.year ? { year: row.parsed.year } : {}),
-                                    tv: !!row.parsed.tv,
-                                    ...(row.parsed.season != null ? { season: row.parsed.season } : {}),
-                                    ...(row.parsed.episode != null ? { episode: row.parsed.episode } : {}),
-                                },
-                                candidates: samples,
-                            });
-                            verify();
-                            parseFailures = 0;
-                            for (const [key] of batch) decisions.set(key, { state: 'unknown' });
-                            if (
-                                Number.isInteger(result?.index) &&
-                                batch[result.index] &&
-                                Number.isFinite(result.confidence) &&
-                                result.confidence >= 0.9 &&
-                                result.confidence <= 1
-                            ) {
-                                const [key] = batch[result.index];
-                                decisions.set(key, { state: 'accepted', confidence: result.confidence });
-                            }
-                            log(
-                                'AI 判断依据',
-                                `${row.node.name} · index=${result?.index ?? '无'} · confidence=${result?.confidence ?? '无'} · ${String(result?.reason || '未提供依据').slice(0, 300)}`
-                            );
-                            for (const item of Array.isArray(result?.rejected) ? result.rejected : []) {
-                                if (
-                                    !Number.isInteger(item?.index) ||
-                                    item.index === result.index ||
-                                    !batch[item.index] ||
-                                    !Number.isFinite(item.confidence) ||
-                                    item.confidence < 0.9 ||
-                                    item.confidence > 1 ||
-                                    typeof item.reason !== 'string' ||
-                                    !item.reason.trim()
-                                )
-                                    continue;
-                                const [key, excluded] = batch[item.index];
-                                if (excluded.identityMatched || excluded.titleMatched || excluded.aiAccepted)
-                                    continue;
-                                decisions.set(key, { state: 'rejected', reason: item.reason.slice(0, 200) });
-                            }
-                        } catch (error) {
-                            verify();
-                            if (error.stop) throw error;
-                            for (const [key] of batch) decisions.set(key, { state: 'unknown' });
-                            log('AI 字幕建议', `${row.node.name} · 判断失败：${error.message}；继续其他来源`);
-                            parseFailures = error.aiParse ? parseFailures + 1 : 0;
-                            if (parseFailures >= 2) {
-                                disabled = true;
-                                log('AI 字幕建议', '连续两次解析失败，本批剩余 AI 判断已停用');
-                            }
-                        }
-                    })
-                    .finally(() => {
-                        for (const [key] of batch) pending.delete(key);
-                    });
-                for (const [key] of batch) pending.set(key, task);
-                tasks.add(task);
-            }
-            const outcomes = await Promise.allSettled(tasks);
-            const failure = outcomes.find((outcome) => outcome.status === 'rejected');
-            if (failure) throw failure.reason;
-            verify();
-            const accepted = applyDecisions(row, found);
-            if (accepted) log('AI 字幕建议', `${row.node.name} · ${accepted} 份候选通过作品与季集复核`);
-        };
     }
     function subtitleSearchMessage(row) {
         const message = row.selectedCandidate
@@ -11790,163 +11813,6 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
         selectSubtitleCandidate(row, config.language);
         row.searchMessage = subtitleSearchMessage(row);
     }
-    function subtitleVerificationContext(row) {
-        if (!row) return '';
-        const node = row.node,
-            parsed = row.parsed || {};
-        return JSON.stringify([
-            4,
-            String(node.id),
-            String(node.parentId ?? ''),
-            node.name,
-            node.size,
-            (node.md5 || '').toLowerCase(),
-            parsed.query,
-            parsed.year,
-            !!parsed.tv,
-            parsed.tmdbId,
-            parsed.season,
-            parsed.episode,
-            parsed.endEpisode,
-            node.durationSeconds,
-            parsed.runtimeSeconds,
-            !!parsed.standalone,
-        ]);
-    }
-    async function inspectExistingSubtitles(
-        row,
-        drive,
-        language,
-        log = () => {},
-        check = () => {},
-        { force = false, review = null, observe = () => {} } = {}
-    ) {
-        row.complete = false;
-        row.verification = null;
-        row.verifiedSubtitle = null;
-        row.verifiedSubtitleCandidate = null;
-        row.identityClues = [];
-        row.coverageUnconfirmed = false;
-        const rejected = [];
-        for (const sub of row.subtitles) {
-            check();
-            if (!/\.(srt|ass|ssa|vtt)$/i.test(sub.name)) {
-                row.coverageUnconfirmed = true;
-                rejected.push(sub.name + '：当前格式无法核验正文');
-                continue;
-            }
-            await drive.assertReady?.();
-            if (force) drive.verified?.forget(sub);
-            const cached = !force && drive.verified?.get(sub, language, row);
-            if (cached) {
-                if (cached.result.work?.status === 'mismatch') {
-                    rejected.push(sub.name + '：疑似其他作品 · ' + cached.result.work.reason);
-                    log(
-                        '现有字幕无效',
-                        `${row.node.name} · ${sub.name} · 已记录疑似错片：${cached.result.work.reason}`
-                    );
-                    continue;
-                }
-                row.verification = cached.result;
-                row.verifiedSubtitle = sub;
-                row.complete = true;
-                row.coverageUnconfirmed = false;
-                row.error = '';
-                row.searchMessage =
-                    '已核验记录复用：' + sub.name + ' · ' + subtitleVerificationMessage(cached.result);
-                log(
-                    '已核验记录复用',
-                    `${row.node.name} · ${sub.name} · ${subtitleVerificationMessage(cached.result)}`
-                );
-                return;
-            }
-            log('正文检查', `${row.node.name} · 读取现有字幕 ${sub.name}`);
-            let bytes;
-            try {
-                bytes = await drive.read(sub, (message) => log('核验重试', message), check);
-                check();
-            } catch (error) {
-                observe(error);
-                check();
-                if (error.stop) throw error;
-                row.coverageUnconfirmed = true;
-                rejected.push(sub.name + '：读取失败 · ' + error.message);
-                log('现有字幕读取失败', `${sub.name}：${error.message}`);
-                continue;
-            }
-            try {
-                const ext = sub.name.split('.').pop().toLowerCase();
-                const { text, ...result } = subtitleValidateContent(row, bytes, ext, language, log);
-                if (
-                    language !== 'zh-cn,zh-tw,zh' &&
-                    language !== 'en' &&
-                    sub.language !== language &&
-                    !subtitleLanguageMatch(sub.name, language)
-                ) {
-                    row.coverageUnconfirmed = true;
-                    rejected.push(sub.name + '：正文含中文，但所选简繁标记未确认');
-                    continue;
-                }
-                if (review) result.work = await review(row, text, ext, check);
-                check();
-                try {
-                    drive.verified?.remember(sub, bytes, language, result.encoding, row, result);
-                } catch (error) {
-                    log('核验记录', '保存失败：' + error.message);
-                }
-                if (result.work.status === 'mismatch') {
-                    rejected.push(sub.name + '：疑似其他作品 · ' + result.work.reason);
-                    continue;
-                }
-                row.verification = result;
-                row.verifiedSubtitle = sub;
-                row.complete = true;
-                row.coverageUnconfirmed = false;
-                row.error = '';
-                row.searchMessage = '已有字幕：' + sub.name + ' · ' + subtitleVerificationMessage(result);
-                log(
-                    '现有字幕确认',
-                    `${row.node.name} · ${sub.name} · ${subtitleVerificationMessage(result)}`
-                );
-                return;
-            } catch (error) {
-                check();
-                if (error.stop) throw error;
-                drive.verified?.forget(sub);
-                if (!error.subtitleLanguageMismatch) row.coverageUnconfirmed = true;
-                if (error.timingUnconfirmed) {
-                    if (
-                        !review &&
-                        error.identityClueAllowed &&
-                        !row.parsed?.workResolved &&
-                        !row.node.durationSeconds &&
-                        !/^[a-f0-9]{40}\.(?:srt|ass|ssa|vtt)$/i.test(sub.name) &&
-                        (language === 'en' ||
-                            language === 'zh-cn,zh-tw,zh' ||
-                            sub.language === language ||
-                            subtitleLanguageMatch(sub.name, language))
-                    ) {
-                        try {
-                            subtitleValidateContent(
-                                { ...row, parsed: {} },
-                                bytes,
-                                sub.name.split('.').pop().toLowerCase(),
-                                language
-                            );
-                            row.identityClues.push(sub);
-                        } catch {}
-                    }
-                }
-                const reason = error.message.replace(/，未上传$/, '');
-                rejected.push(sub.name + '：' + reason);
-                log('现有字幕无效', `${sub.name}：${reason}`);
-            }
-        }
-        row.error = '';
-        row.searchMessage = rejected.length
-            ? '已有字幕未通过检查：' + rejected.join('；')
-            : '未发现可用外置字幕';
-    }
     function mkvChineseSubtitle(tag, name) {
         const chineseLabel =
             /中文|汉语|漢語|中英|[简簡繁][体體中英]|\b(?:chinese|mandarin|cantonese|chs|cht|zh(?:[-_](?:cn|tw|hk|hans|hant))?)\b/i;
@@ -12188,6 +12054,140 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             next = field.end;
         }
         throw new Error('在读取限制内未找到 MKV 轨道表');
+    }
+    async function inspectExistingSubtitles(
+        row,
+        drive,
+        language,
+        log = () => {},
+        check = () => {},
+        { force = false, review = null, observe = () => {} } = {}
+    ) {
+        row.complete = false;
+        row.verification = null;
+        row.verifiedSubtitle = null;
+        row.verifiedSubtitleCandidate = null;
+        row.identityClues = [];
+        row.coverageUnconfirmed = false;
+        const rejected = [];
+        for (const sub of row.subtitles) {
+            check();
+            if (!/\.(srt|ass|ssa|vtt)$/i.test(sub.name)) {
+                row.coverageUnconfirmed = true;
+                rejected.push(sub.name + '：当前格式无法核验正文');
+                continue;
+            }
+            await drive.assertReady?.();
+            if (force) drive.verified?.forget(sub);
+            const cached = !force && drive.verified?.get(sub, language, row);
+            if (cached) {
+                if (cached.result.work?.status === 'mismatch') {
+                    rejected.push(sub.name + '：疑似其他作品 · ' + cached.result.work.reason);
+                    log(
+                        '现有字幕无效',
+                        `${row.node.name} · ${sub.name} · 已记录疑似错片：${cached.result.work.reason}`
+                    );
+                    continue;
+                }
+                row.verification = cached.result;
+                row.verifiedSubtitle = sub;
+                row.complete = true;
+                row.coverageUnconfirmed = false;
+                row.error = '';
+                row.searchMessage =
+                    '已核验记录复用：' + sub.name + ' · ' + subtitleVerificationMessage(cached.result);
+                log(
+                    '已核验记录复用',
+                    `${row.node.name} · ${sub.name} · ${subtitleVerificationMessage(cached.result)}`
+                );
+                return;
+            }
+            log('正文检查', `${row.node.name} · 读取现有字幕 ${sub.name}`);
+            let bytes;
+            try {
+                bytes = await drive.read(sub, (message) => log('核验重试', message), check);
+                check();
+            } catch (error) {
+                observe(error);
+                check();
+                if (error.stop) throw error;
+                row.coverageUnconfirmed = true;
+                rejected.push(sub.name + '：读取失败 · ' + error.message);
+                log('现有字幕读取失败', `${sub.name}：${error.message}`);
+                continue;
+            }
+            try {
+                const ext = sub.name.split('.').pop().toLowerCase();
+                const { text, ...result } = subtitleValidateContent(row, bytes, ext, language, log);
+                if (
+                    language !== 'zh-cn,zh-tw,zh' &&
+                    language !== 'en' &&
+                    sub.language !== language &&
+                    !subtitleLanguageMatch(sub.name, language)
+                ) {
+                    row.coverageUnconfirmed = true;
+                    rejected.push(sub.name + '：正文含中文，但所选简繁标记未确认');
+                    continue;
+                }
+                if (review) result.work = await review(row, text, ext, check);
+                check();
+                try {
+                    drive.verified?.remember(sub, bytes, language, result.encoding, row, result);
+                } catch (error) {
+                    log('核验记录', '保存失败：' + error.message);
+                }
+                if (result.work.status === 'mismatch') {
+                    rejected.push(sub.name + '：疑似其他作品 · ' + result.work.reason);
+                    continue;
+                }
+                row.verification = result;
+                row.verifiedSubtitle = sub;
+                row.complete = true;
+                row.coverageUnconfirmed = false;
+                row.error = '';
+                row.searchMessage = '已有字幕：' + sub.name + ' · ' + subtitleVerificationMessage(result);
+                log(
+                    '现有字幕确认',
+                    `${row.node.name} · ${sub.name} · ${subtitleVerificationMessage(result)}`
+                );
+                return;
+            } catch (error) {
+                check();
+                if (error.stop) throw error;
+                drive.verified?.forget(sub);
+                if (!error.subtitleLanguageMismatch) row.coverageUnconfirmed = true;
+                if (error.timingUnconfirmed) {
+                    if (
+                        !review &&
+                        error.identityClueAllowed &&
+                        !row.parsed?.workResolved &&
+                        !row.node.durationSeconds &&
+                        !/^[a-f0-9]{40}\.(?:srt|ass|ssa|vtt)$/i.test(sub.name) &&
+                        (language === 'en' ||
+                            language === 'zh-cn,zh-tw,zh' ||
+                            sub.language === language ||
+                            subtitleLanguageMatch(sub.name, language))
+                    ) {
+                        try {
+                            subtitleValidateContent(
+                                { ...row, parsed: {} },
+                                bytes,
+                                sub.name.split('.').pop().toLowerCase(),
+                                language
+                            );
+                            row.identityClues.push(sub);
+                        } catch {}
+                    }
+                }
+                const reason = error.message.replace(/，未上传$/, '');
+                rejected.push(sub.name + '：' + reason);
+                log('现有字幕无效', `${sub.name}：${reason}`);
+            }
+        }
+        row.error = '';
+        row.searchMessage = rejected.length
+            ? '已有字幕未通过检查：' + rejected.join('；')
+            : '未发现可用外置字幕';
     }
     const embeddedSubtitleResults = /* @__PURE__ */ new Map();
     function subtitleDrive(context, wait = sleep) {
