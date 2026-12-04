@@ -687,8 +687,11 @@ function subtitleValidateContent(row, bytes, ext, language, log = () => {}) {
                 '）'
         );
     const timeline = subtitleTimeline(text, ext);
-    const timing = subtitleCheckDuration(row, timeline, log);
     const dialogue = timeline.dialogue.join('\n');
+    const replacements = dialogue.match(/\uFFFD/g)?.length || 0;
+    if (replacements >= 3 && replacements * 100 >= dialogue.length)
+        throw Object.assign(new Error('字幕正文包含大量乱码替换字符，未上传'), { subtitleCorrupt: true });
+    const timing = subtitleCheckDuration(row, timeline, log);
     if (language !== 'en' && !/[\u3400-\u9fff]/.test(dialogue))
         throw Object.assign(new Error('字幕正文未检测到中文，未上传'), { subtitleLanguageMismatch: true });
     if (language === 'en' && !/[a-z]{2}/i.test(dialogue))
@@ -887,7 +890,7 @@ function subtitleVerificationContext(row) {
     const node = row.node,
         parsed = row.parsed || {};
     return JSON.stringify([
-        4,
+        5,
         String(node.id),
         String(node.parentId ?? ''),
         node.name,

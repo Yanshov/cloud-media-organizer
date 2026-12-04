@@ -95,7 +95,7 @@ async function inspectExistingSubtitles(
             check();
             if (error.stop) throw error;
             drive.verified?.forget(sub);
-            if (!error.subtitleLanguageMismatch) row.coverageUnconfirmed = true;
+            if (!error.subtitleLanguageMismatch && !error.subtitleCorrupt) row.coverageUnconfirmed = true;
             if (error.timingUnconfirmed) {
                 if (
                     !review &&

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      2.0.14
+// @version      2.0.15
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
   'use strict';
-  const VERSION = '2.0.14';
+  const VERSION = '2.0.15';
   const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
   const nativeFetch = page.fetch.bind(page);
   const capture = { token: '' };
@@ -9750,8 +9750,11 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
           '）'
       );
     const timeline = subtitleTimeline(text, ext);
-    const timing = subtitleCheckDuration(row, timeline, log);
     const dialogue = timeline.dialogue.join('\n');
+    const replacements = dialogue.match(/\uFFFD/g)?.length || 0;
+    if (replacements >= 3 && replacements * 100 >= dialogue.length)
+      throw Object.assign(new Error('字幕正文包含大量乱码替换字符，未上传'), { subtitleCorrupt: true });
+    const timing = subtitleCheckDuration(row, timeline, log);
     if (language !== 'en' && !/[\u3400-\u9fff]/.test(dialogue))
       throw Object.assign(new Error('字幕正文未检测到中文，未上传'), { subtitleLanguageMismatch: true });
     if (language === 'en' && !/[a-z]{2}/i.test(dialogue))
@@ -9942,7 +9945,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
     const node = row.node,
       parsed = row.parsed || {};
     return JSON.stringify([
-      4,
+      5,
       String(node.id),
       String(node.parentId ?? ''),
       node.name,
@@ -11751,7 +11754,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
         check();
         if (error.stop) throw error;
         drive.verified?.forget(sub);
-        if (!error.subtitleLanguageMismatch) row.coverageUnconfirmed = true;
+        if (!error.subtitleLanguageMismatch && !error.subtitleCorrupt) row.coverageUnconfirmed = true;
         if (error.timingUnconfirmed) {
           if (
             !review &&
