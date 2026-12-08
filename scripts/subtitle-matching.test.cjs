@@ -114,6 +114,37 @@ test('import search keeps the closest titles after filtering by year', async () 
     );
 });
 
+test('import search recovers one or two missing or mistyped title characters', async () => {
+    const { searchImportWorks } = loadMatcher();
+    const work = { id: 77, media_type: 'tv', name: '圆桌派', first_air_date: '2016-01-01' };
+    const film = { id: 78, media_type: 'movie', title: '博物馆奇妙夜', release_date: '2006-01-01' };
+    const sequel = { ...film, id: 79, title: '博物馆奇妙夜2' };
+    const remake = { ...film, id: 80, release_date: '2020-01-01' };
+    const calls = [];
+    const client = {
+        async search(term, _stop, { maxPages }) {
+            calls.push([term, maxPages]);
+            if (term === '圆桌派' || term === '圆') return [work];
+            if (term === '博物' || term === '妙夜') return [sequel, remake, film];
+            return [];
+        },
+    };
+    const list = async (query) =>
+        Array.from(await searchImportWorks(client, query), ({ id, fuzzy }) => [id, fuzzy]);
+    assert.deepEqual(await list('圆桌派'), [[77, undefined]]);
+    assert.deepEqual(calls.splice(0), [['圆桌派', undefined]]);
+    for (const query of ['圆卓派', '圆派', '圆桌']) {
+        assert.deepEqual(await list(query), [[77, true]]);
+        assert.equal(calls[0][0], query);
+        assert.ok(calls.length <= 5);
+        assert.ok(calls.slice(1).every(([, limit]) => limit === 2));
+        calls.length = 0;
+    }
+    for (const query of ['博物馆奇秒野', '博物妙夜'])
+        assert.deepEqual(await list(query + ' (2006)'), [[78, true]]);
+    assert.deepEqual(await list('博物馆奇秒野 (2019)'), []);
+});
+
 test('a base film title includes numbered sequels without broadening full-title and year searches', async () => {
     const { searchImportWorks } = loadMatcher();
     const movie = (id, title, year) => ({ id, title, media_type: 'movie', release_date: year + '-01-01' });

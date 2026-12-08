@@ -1,3 +1,42 @@
+/** Counts single-character insertions, deletions and substitutions. */
+function importTitleDistance(left, right, limit) {
+    if (Math.abs(left.length - right.length) > limit) return Infinity;
+    let previous = Array.from({ length: right.length + 1 }, (_, index) => index);
+    for (let i = 0; i < left.length; i++) {
+        const current = [i + 1];
+        for (let j = 0; j < right.length; j++)
+            current.push(Math.min(previous[j + 1] + 1, current[j] + 1, previous[j] + (left[i] !== right[j])));
+        if (Math.min(...current) > limit) return Infinity;
+        previous = current;
+    }
+    return previous[right.length];
+}
+
+/** Retrieves candidates even when the complete misspelled title yields no TMDB results. */
+function importSearchFragments(title, key) {
+    const words = title.match(/\p{Script=Han}+|(?:(?!\p{Script=Han})[\p{L}\p{N}])+/gu) || [];
+    const fragments = [];
+    for (const word of words) {
+        if (/^\p{Script=Han}+$/u.test(word)) {
+            const chars = [...word];
+            const size = Math.max(2, Math.floor(chars.length / 3));
+            for (let i = 0; i + size <= chars.length; i += size)
+                fragments.push(chars.slice(i, i + size).join(''));
+            if (chars.length % size) fragments.push(chars.slice(-size).join(''));
+            if (chars.length === 4) fragments.push(chars.slice(1, 3).join(''));
+            if (chars.length <= 3) fragments.push(chars[0], chars.at(-1));
+        } else if (titleKey(word).length >= 3) fragments.push(word);
+    }
+    if (words.length === 1 && !/\p{Script=Han}/u.test(title) && key.length >= 6) {
+        const size = Math.max(3, Math.floor(key.length / 3));
+        for (let i = 0; i + size <= key.length; i += size) fragments.push(key.slice(i, i + size));
+        fragments.push(key.slice(-size));
+    }
+    return [...new Set(fragments)]
+        .filter((part) => titleKey(part) !== key && /\p{L}/u.test(part))
+        .slice(0, 4);
+}
+
 /** Returns the closest title matches and numbered sequels for a base film title. */
 async function searchImportWorks(client, input, { onExactMovie, onPage, check } = {}) {
     const query = input.normalize('NFKC').trim();
@@ -43,13 +82,45 @@ async function searchImportWorks(client, input, { onExactMovie, onPage, check } 
     const best = [];
     const sequels = [];
     const literal = [];
+    const near = new Map();
+    const queryChars = [...queryKey];
+    const shortHanTitle = /^\p{Script=Han}{2}$/u.test(queryKey);
+    const maxDistance = shortHanTitle ? 1 : queryChars.length < 3 ? 0 : queryChars.length < 5 ? 1 : 2;
+    const numbers = (title) => (title.match(/\d+/g) || []).join(',');
+    const queryNumbers = numbers(queryKey);
+    const collectNear = ({ match, names }) => {
+        if (!maxDistance || !matchesYear(match.year)) return;
+        const distance = Math.min(
+            ...names.map((name) => {
+                if (numbers(name) !== queryNumbers) return Infinity;
+                const chars = [...name];
+                if (shortHanTitle && chars.length !== 3) return Infinity;
+                const limit = queryChars.length === 4 && chars.length === 6 ? 2 : maxDistance;
+                const edits = importTitleDistance(queryChars, chars, limit);
+                return edits <= limit ? edits : Infinity;
+            })
+        );
+        const id = match.type + ':' + match.id;
+        if (distance >= (near.get(id)?.distance ?? Infinity)) return;
+        near.set(id, {
+            distance,
+            match: {
+                ...match,
+                fuzzy: true,
+                ...(match.type === 'tv' && wantedYear ? { seasonYear: wantedYear } : {}),
+            },
+        });
+    };
     let bestRank = 3;
-    for (const item of await client.search(searchTitle, null, {
-        check,
-        onPage: onExactMovie || onPage ? reportPage : undefined,
-    })) {
-        const result = readMatch(item);
-        if (!result) continue;
+    const results = (
+        await client.search(searchTitle, null, {
+            check,
+            onPage: onExactMovie || onPage ? reportPage : undefined,
+        })
+    )
+        .map(readMatch)
+        .filter(Boolean);
+    for (const result of results) {
         const { match, names } = result;
         const { type, year } = match;
         if (literalKey && names.includes(literalKey)) literal.push(match);
@@ -80,7 +151,25 @@ async function searchImportWorks(client, input, { onExactMovie, onPage, check } 
     }
     // A bare four-digit suffix may be part of the exact work title.
     if (bestRank > 0 && literal.length) return literal;
-    return bestRank === 0 && best.some((match) => match.type === 'movie') ? [...best, ...sequels] : best;
+    if (best.length)
+        return bestRank === 0 && best.some((match) => match.type === 'movie') ? [...best, ...sequels] : best;
+    for (const result of results) collectNear(result);
+    if (maxDistance && ![...near.values()].some(({ distance }) => distance === 1)) {
+        for (const fragment of importSearchFragments(searchTitle, queryKey)) {
+            check?.();
+            for (const item of await client.search(fragment, null, {
+                check,
+                onPage: onPage && ((_items, timing) => onPage(timing)),
+                maxPages: 2,
+            })) {
+                const result = readMatch(item);
+                if (result) collectNear(result);
+            }
+            if ([...near.values()].some(({ distance }) => distance <= 1)) break;
+        }
+    }
+    const closest = Math.min(...[...near.values()].map(({ distance }) => distance));
+    return [...near.values()].filter(({ distance }) => distance === closest).map(({ match }) => match);
 }
 
 /** Requires matching regular-season dates and episode counts before merging TV listings. */
@@ -1554,7 +1643,12 @@ function initMovieSearch(ui, log, processImport) {
             const matches = await deduplicateImportSeries(searchMatches, client, check, log);
             check();
             summary.textContent = matches.length
-                ? '「' + query + '」 · ' + matches.length + ' 个作品'
+                ? '「' +
+                  query +
+                  '」 · ' +
+                  matches.length +
+                  ' 个作品' +
+                  (matches.some((match) => match.fuzzy) ? ' · 模糊匹配' : '')
                 : 'TMDB 未找到与「' + query + '」匹配的作品';
             const cards = matches.map((match) =>
                 match.type === 'movie' && match.id === firstMovie?.id

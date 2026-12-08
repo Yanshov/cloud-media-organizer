@@ -1122,7 +1122,7 @@ function tmdbClient(credential) {
             cache.clear();
             return size;
         },
-        async search(query, earlyStop = null, { onPage, check = () => {} } = {}) {
+        async search(query, earlyStop = null, { onPage, check = () => {}, maxPages = 5 } = {}) {
             const candidates = new Map();
             const searchLanguage = async (language) => {
                 const params = { query, include_adult: 'false', language };
@@ -1155,7 +1155,7 @@ function tmdbClient(credential) {
                     return result;
                 };
                 const first = await loadPage(1);
-                const maxPage = Math.min(first.total_pages || 1, 5);
+                const maxPage = Math.min(first.total_pages || 1, maxPages);
                 for (let page = 2; page <= maxPage; page++) {
                     if (earlyStop && (await earlyStop([...candidates.values()]))) break;
                     await loadPage(page);
