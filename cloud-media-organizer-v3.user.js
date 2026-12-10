@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      2.0.22
+// @version      2.0.23
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
   'use strict';
-  const VERSION = '2.0.22';
+  const VERSION = '2.0.23';
   const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
   const nativeFetch = page.fetch.bind(page);
   const capture = { token: '' };
@@ -426,6 +426,14 @@ SOFTWARE.
   }
   function isFatalDriveError(error) {
     return error.stop || error.phase === 'drive-auth' || [401, 403].includes(error.status);
+  }
+  function retryAfterMilliseconds(headers) {
+    const retry = String(headers || '')
+      .match(/^retry-after:\s*(.+)$/im)?.[1]
+      ?.trim();
+    return retry
+      ? Math.max(0, /^\d+$/.test(retry) ? Number(retry) * 1e3 : Date.parse(retry) - Date.now()) || 0
+      : 0;
   }
   async function requestGuangya(session, endpoint, body, { cloud = false, timeout } = {}) {
     const token = await session.getToken();
@@ -9735,12 +9743,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                 ['service_busy', '来源服务繁忙'],
               ]).get(code) ||
               ([429, 509].includes(response.status) ? '来源限制，具体频率或额度原因未返回' : '');
-            const retry = String(response.responseHeaders || '')
-              .match(/^retry-after:\s*(.+)$/im)?.[1]
-              ?.trim();
-            const retryAfterMs = retry
-              ? Math.max(0, /^\d+$/.test(retry) ? Number(retry) * 1e3 : Date.parse(retry) - Date.now()) || 0
-              : 0;
+            const retryAfterMs = retryAfterMilliseconds(response.responseHeaders);
             reject(
               Object.assign(
                 new Error(
@@ -10093,12 +10096,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
                 (typeof data?.message === 'string' ? '：' + data.message.slice(0, 180) : '')
             );
             error.status = response.status;
-            const retry = String(response.responseHeaders || '')
-              .match(/^retry-after:\s*(.+)$/im)?.[1]
-              ?.trim();
-            error.retryAfterMs = retry
-              ? Math.max(0, /^\d+$/.test(retry) ? Number(retry) * 1e3 : Date.parse(retry) - Date.now()) || 0
-              : 0;
+            error.retryAfterMs = retryAfterMilliseconds(response.responseHeaders);
             reject(error);
             return;
           }

@@ -563,15 +563,7 @@ function subtitleBinary(
                             ['service_busy', '来源服务繁忙'],
                         ]).get(code) ||
                         ([429, 509].includes(response.status) ? '来源限制，具体频率或额度原因未返回' : '');
-                    const retry = String(response.responseHeaders || '')
-                        .match(/^retry-after:\s*(.+)$/im)?.[1]
-                        ?.trim();
-                    const retryAfterMs = retry
-                        ? Math.max(
-                              0,
-                              /^\d+$/.test(retry) ? Number(retry) * 1000 : Date.parse(retry) - Date.now()
-                          ) || 0
-                        : 0;
+                    const retryAfterMs = retryAfterMilliseconds(response.responseHeaders);
                     reject(
                         Object.assign(
                             new Error(

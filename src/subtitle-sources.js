@@ -28,15 +28,7 @@ function subtitleRemoteJson(url, options = {}) {
                             (typeof data?.message === 'string' ? '：' + data.message.slice(0, 180) : '')
                     );
                     error.status = response.status;
-                    const retry = String(response.responseHeaders || '')
-                        .match(/^retry-after:\s*(.+)$/im)?.[1]
-                        ?.trim();
-                    error.retryAfterMs = retry
-                        ? Math.max(
-                              0,
-                              /^\d+$/.test(retry) ? Number(retry) * 1000 : Date.parse(retry) - Date.now()
-                          ) || 0
-                        : 0;
+                    error.retryAfterMs = retryAfterMilliseconds(response.responseHeaders);
                     reject(error);
                     return;
                 }

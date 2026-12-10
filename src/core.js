@@ -1,4 +1,4 @@
-const VERSION = '2.0.22';
+const VERSION = '2.0.23';
 const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
 const nativeFetch = page.fetch.bind(page);
 const capture = { token: '' };
@@ -258,6 +258,14 @@ function guangyaAuthHeaders(token) {
 /** Identifies stop signals and drive authorization failures that interrupt a batch. */
 function isFatalDriveError(error) {
     return error.stop || error.phase === 'drive-auth' || [401, 403].includes(error.status);
+}
+function retryAfterMilliseconds(headers) {
+    const retry = String(headers || '')
+        .match(/^retry-after:\s*(.+)$/im)?.[1]
+        ?.trim();
+    return retry
+        ? Math.max(0, /^\d+$/.test(retry) ? Number(retry) * 1000 : Date.parse(retry) - Date.now()) || 0
+        : 0;
 }
 /** Posts JSON to Guangya with the current verified session. */
 async function requestGuangya(session, endpoint, body, { cloud = false, timeout } = {}) {
