@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      2.0.21
+// @version      2.0.22
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
   'use strict';
-  const VERSION = '2.0.21';
+  const VERSION = '2.0.22';
   const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
   const nativeFetch = page.fetch.bind(page);
   const capture = { token: '' };
@@ -6047,16 +6047,10 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
       const current = ui.get('mediaAIModel').value.trim(),
         select = ui.get('mediaAIModelSelect');
       select.replaceChildren();
-      const option = (value, label) => {
-        const item = document.createElement('option');
-        item.value = value;
-        item.textContent = label;
-        select.appendChild(item);
-      };
-      option('', '请选择模型');
-      for (const model of models) option(model, model);
-      if (current && !models.includes(current)) option(current, current + '（未验证）');
-      option('__manual__', '手动填写模型 ID');
+      select.add(new Option('请选择模型', ''));
+      for (const model of models) select.add(new Option(model, model));
+      if (current && !models.includes(current)) select.add(new Option(current + '（未验证）', current));
+      select.add(new Option('手动填写模型 ID', '__manual__'));
       select.value = current;
       ui.get('mediaAIManualModel').hidden = true;
     };
@@ -13875,9 +13869,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
         target.setAttribute?.('aria-label', '选择导入目标');
         trackFocus(target, 'import-target');
         const option = (value, label2) => {
-          const item = document.createElement('option');
-          item.value = value;
-          item.textContent = label2;
+          const item = new Option(label2, value);
           item.title = label2;
           target.append(item);
         };

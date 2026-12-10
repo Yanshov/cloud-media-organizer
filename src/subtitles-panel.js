@@ -831,9 +831,7 @@ function initSubtitles(flow) {
             target.setAttribute?.('aria-label', '选择导入目标');
             trackFocus(target, 'import-target');
             const option = (value, label) => {
-                const item = document.createElement('option');
-                item.value = value;
-                item.textContent = label;
+                const item = new Option(label, value);
                 item.title = label;
                 target.append(item);
             };

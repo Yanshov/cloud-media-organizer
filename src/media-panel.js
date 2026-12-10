@@ -72,16 +72,10 @@ function initMediaOrganizer(flow) {
         const current = ui.get('mediaAIModel').value.trim(),
             select = ui.get('mediaAIModelSelect');
         select.replaceChildren();
-        const option = (value, label) => {
-            const item = document.createElement('option');
-            item.value = value;
-            item.textContent = label;
-            select.appendChild(item);
-        };
-        option('', '请选择模型');
-        for (const model of models) option(model, model);
-        if (current && !models.includes(current)) option(current, current + '（未验证）');
-        option('__manual__', '手动填写模型 ID');
+        select.add(new Option('请选择模型', ''));
+        for (const model of models) select.add(new Option(model, model));
+        if (current && !models.includes(current)) select.add(new Option(current + '（未验证）', current));
+        select.add(new Option('手动填写模型 ID', '__manual__'));
         select.value = current;
         ui.get('mediaAIManualModel').hidden = true;
     };
