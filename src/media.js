@@ -869,6 +869,18 @@ function mediaSubtitleLinks(siblings, parentId, history) {
         records = history?.load();
     const videosById = new Map(videos.map((video) => [String(video.id), video]));
     const episodeVideos = new Map();
+    const videosBySubtitlePrefix = new Map();
+    const shortVideoNames = [];
+    for (const video of videos) {
+        const stem = mediaStem(video.name).toLowerCase();
+        if (stem.length < 8) {
+            shortVideoNames.push(video);
+            continue;
+        }
+        const prefix = stem.slice(0, 8);
+        if (!videosBySubtitlePrefix.has(prefix)) videosBySubtitlePrefix.set(prefix, []);
+        videosBySubtitlePrefix.get(prefix).push(video);
+    }
     const recognizedEpisodes =
         parentId == null
             ? []
@@ -881,11 +893,15 @@ function mediaSubtitleLinks(siblings, parentId, history) {
         const subParent = parentId ?? sub.parentId;
         const saved = history?.get(sub, subParent, records);
         const intended = saved?.videoId && videosById.get(saved.videoId);
+        const subtitlePrefix = mediaStem(sub.name).toLowerCase().slice(0, 8);
+        const prefixCandidates = videosBySubtitlePrefix.get(subtitlePrefix) || [];
         const candidates = saved?.videoId
             ? history.associated(saved, intended, parentId ?? intended?.parentId)
                 ? [intended]
                 : []
-            : videos.filter((video) => mediaSubtitleSuffix(video.name, sub.name) !== null);
+            : [...shortVideoNames, ...prefixCandidates].filter(
+                  (video) => mediaSubtitleSuffix(video.name, sub.name) !== null
+              );
         const useReleaseNumber = parentId != null && !candidates.length;
         const explicitEpisode = !saved?.videoId && !candidates.length ? mediaEpisodeSubtitle(sub.name) : null;
         const releaseEpisode = useReleaseNumber && !explicitEpisode ? mediaReleaseSubtitle(sub.name) : null;

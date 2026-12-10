@@ -2474,6 +2474,31 @@ test('directory subtitle links preserve ambiguous basenames and match season, ep
     );
 });
 
+test('directory subtitle matching keeps short names and scales across large video folders', () => {
+    const { mediaSubtitleLinks } = loadMatcher();
+    const files = Array.from({ length: 600 }, (_, index) => {
+        const name = '[' + String(index).padStart(4, '0') + ']吸血鬼猎人D：血欲.2001.1080p';
+        return [
+            { id: 'video-' + index, name: name + '.mkv' },
+            { id: 'sub-' + index, name: name + '.zh-cn.srt' },
+        ];
+    }).flat();
+    files.push(
+        { id: 'short-video', name: 'Example.mkv' },
+        { id: 'short-subtitle', name: 'Example.zh-cn.srt' },
+        { id: 'ambiguous-video-one', name: 'A.mkv' },
+        { id: 'ambiguous-video-two', name: 'A.mp4' },
+        { id: 'ambiguous-subtitle', name: 'A.zh-cn.srt' }
+    );
+    const { linked, unmatched } = mediaSubtitleLinks(files, '42');
+    assert.equal(linked.size, 601);
+    assert.equal(linked.get('short-video')[0].name, 'Example.zh-cn.srt');
+    assert.deepEqual(
+        Array.from(unmatched, (subtitle) => subtitle.name),
+        ['A.zh-cn.srt']
+    );
+});
+
 test('a folder links separately named Duel Monsters subtitles by the same release episode', async () => {
     const { mediaSubtitleLinks, inspectExistingSubtitles, subtitleCoverageState } = loadMatcher();
     const videos = Array.from({ length: 49 }, (_, index) => {

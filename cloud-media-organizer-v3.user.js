@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      2.0.17
+// @version      2.0.18
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
   'use strict';
-  const VERSION = '2.0.17';
+  const VERSION = '2.0.18';
   const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
   const nativeFetch = page.fetch.bind(page);
   const capture = { token: '' };
@@ -2574,6 +2574,18 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
       records = history?.load();
     const videosById = new Map(videos.map((video) => [String(video.id), video]));
     const episodeVideos = /* @__PURE__ */ new Map();
+    const videosBySubtitlePrefix = /* @__PURE__ */ new Map();
+    const shortVideoNames = [];
+    for (const video of videos) {
+      const stem = mediaStem(video.name).toLowerCase();
+      if (stem.length < 8) {
+        shortVideoNames.push(video);
+        continue;
+      }
+      const prefix = stem.slice(0, 8);
+      if (!videosBySubtitlePrefix.has(prefix)) videosBySubtitlePrefix.set(prefix, []);
+      videosBySubtitlePrefix.get(prefix).push(video);
+    }
     const recognizedEpisodes =
       parentId == null
         ? []
@@ -2586,11 +2598,15 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
       const subParent = parentId ?? sub.parentId;
       const saved = history?.get(sub, subParent, records);
       const intended = saved?.videoId && videosById.get(saved.videoId);
+      const subtitlePrefix = mediaStem(sub.name).toLowerCase().slice(0, 8);
+      const prefixCandidates = videosBySubtitlePrefix.get(subtitlePrefix) || [];
       const candidates = saved?.videoId
         ? history.associated(saved, intended, parentId ?? intended?.parentId)
           ? [intended]
           : []
-        : videos.filter((video2) => mediaSubtitleSuffix(video2.name, sub.name) !== null);
+        : [...shortVideoNames, ...prefixCandidates].filter(
+            (video2) => mediaSubtitleSuffix(video2.name, sub.name) !== null
+          );
       const useReleaseNumber = parentId != null && !candidates.length;
       const explicitEpisode = !saved?.videoId && !candidates.length ? mediaEpisodeSubtitle(sub.name) : null;
       const releaseEpisode = useReleaseNumber && !explicitEpisode ? mediaReleaseSubtitle(sub.name) : null;
