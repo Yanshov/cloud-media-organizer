@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      2.0.19
+// @version      2.0.20
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
   'use strict';
-  const VERSION = '2.0.19';
+  const VERSION = '2.0.20';
   const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
   const nativeFetch = page.fetch.bind(page);
   const capture = { token: '' };
@@ -10119,6 +10119,12 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
       })
     );
   }
+  function subtitleSourceLabels(item) {
+    return [Array.isArray(item.languages) ? item.languages.join(' ') : '', item.simple_name || '']
+      .join(' ')
+      .replace(/\\u0026/gi, '&')
+      .replace(/英语/g, '英文');
+  }
   function subtitleDownloadUrl(value, { allowHttp = false, base } = {}) {
     let url;
     try {
@@ -10480,12 +10486,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             verify();
             if (!detail) return;
             item.embeddedVideoName = detail.videoName;
-            const labels = [
-              Array.isArray(item.languages) ? item.languages.join(' ') : '',
-              item.simple_name || '',
-            ]
-              .join(' ')
-              .replace(/英语/g, '英文');
+            const labels = subtitleSourceLabels(item);
             if (detail.chinese && !subtitleFileInfo(item.name, subtitleFileInfo(labels).language).language)
               item.languages = ['中文'];
           } catch (error) {
@@ -10747,13 +10748,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
               sampleRejection(name, match.matchReason || match.excluded);
               continue;
             }
-            const labels = [
-              Array.isArray(item.languages) ? item.languages.join(' ') : '',
-              item.simple_name || '',
-            ]
-              .join(' ')
-              .replace(/\\u0026/gi, '&')
-              .replace(/英语/g, '英文');
+            const labels = subtitleSourceLabels(item);
             const metadata = subtitleFileInfo(labels),
               info = subtitleFileInfo(name, metadata.language);
             info.bilingual || (info.bilingual = metadata.bilingual && info.language.startsWith('zh'));

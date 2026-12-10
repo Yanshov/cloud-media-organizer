@@ -53,6 +53,13 @@ function subtitleRemoteJson(url, options = {}) {
     );
 }
 
+function subtitleSourceLabels(item) {
+    return [Array.isArray(item.languages) ? item.languages.join(' ') : '', item.simple_name || '']
+        .join(' ')
+        .replace(/\\u0026/gi, '&')
+        .replace(/英语/g, '英文');
+}
+
 function subtitleDownloadUrl(value, { allowHttp = false, base } = {}) {
     let url;
     try {
@@ -421,12 +428,7 @@ function createSubtitleService({ wait = (ms) => sleep(ms), check = () => {}, log
                     verify();
                     if (!detail) return;
                     item.embeddedVideoName = detail.videoName;
-                    const labels = [
-                        Array.isArray(item.languages) ? item.languages.join(' ') : '',
-                        item.simple_name || '',
-                    ]
-                        .join(' ')
-                        .replace(/英语/g, '英文');
+                    const labels = subtitleSourceLabels(item);
                     if (
                         detail.chinese &&
                         !subtitleFileInfo(item.name, subtitleFileInfo(labels).language).language
@@ -704,13 +706,7 @@ function createSubtitleService({ wait = (ms) => sleep(ms), check = () => {}, log
                         sampleRejection(name, match.matchReason || match.excluded);
                         continue;
                     }
-                    const labels = [
-                        Array.isArray(item.languages) ? item.languages.join(' ') : '',
-                        item.simple_name || '',
-                    ]
-                        .join(' ')
-                        .replace(/\\u0026/gi, '&')
-                        .replace(/英语/g, '英文');
+                    const labels = subtitleSourceLabels(item);
                     const metadata = subtitleFileInfo(labels),
                         info = subtitleFileInfo(name, metadata.language);
                     info.bilingual ||= metadata.bilingual && info.language.startsWith('zh');
