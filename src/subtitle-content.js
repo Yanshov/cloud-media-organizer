@@ -4,16 +4,17 @@ function subtitleMd5(bytes) {
     return hash.digest();
 }
 
+const SUBTITLE_TIMESTAMP_FORMATS = {
+    srt: /^(\d{1,}):(\d{2}):(\d{2})[,.](\d{2,3})$/,
+    vtt: /^(?:(\d{2,}):)?(\d{2}):(\d{2})\.(\d{3})$/,
+    ass: /^(\d+):(\d{2}):(\d{2})\.(\d{2})$/,
+};
+
 function subtitleTimestamp(value, ext) {
     const text = String(value ?? '').trim();
     if (/(?:^|:)-\d/.test(text)) return { issue: '负值' };
     if (/(?:infinity|nan)/i.test(text)) return { issue: '非有限值' };
-    const format =
-        ext === 'vtt'
-            ? /^(?:(\d{2,}):)?(\d{2}):(\d{2})\.(\d{3})$/
-            : ext === 'ass' || ext === 'ssa'
-              ? /^(\d+):(\d{2}):(\d{2})\.(\d{2})$/
-              : /^(\d{1,}):(\d{2}):(\d{2})[,.](\d{2,3})$/;
+    const format = SUBTITLE_TIMESTAMP_FORMATS[ext === 'ssa' ? 'ass' : ext] || SUBTITLE_TIMESTAMP_FORMATS.srt;
     const match = format.exec(text);
     if (!match) return { issue: '时间字段格式' };
     const [, hours = '0', minutes, seconds, fraction] = match;

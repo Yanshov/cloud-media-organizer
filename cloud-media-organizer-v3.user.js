@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      2.0.16
+// @version      2.0.17
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
   'use strict';
-  const VERSION = '2.0.16';
+  const VERSION = '2.0.17';
   const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
   const nativeFetch = page.fetch.bind(page);
   const capture = { token: '' };
@@ -9192,16 +9192,16 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
     hash.update(bytes);
     return hash.digest();
   }
+  const SUBTITLE_TIMESTAMP_FORMATS = {
+    srt: /^(\d{1,}):(\d{2}):(\d{2})[,.](\d{2,3})$/,
+    vtt: /^(?:(\d{2,}):)?(\d{2}):(\d{2})\.(\d{3})$/,
+    ass: /^(\d+):(\d{2}):(\d{2})\.(\d{2})$/,
+  };
   function subtitleTimestamp(value, ext) {
     const text = String(value ?? '').trim();
     if (/(?:^|:)-\d/.test(text)) return { issue: '负值' };
     if (/(?:infinity|nan)/i.test(text)) return { issue: '非有限值' };
-    const format =
-      ext === 'vtt'
-        ? /^(?:(\d{2,}):)?(\d{2}):(\d{2})\.(\d{3})$/
-        : ext === 'ass' || ext === 'ssa'
-          ? /^(\d+):(\d{2}):(\d{2})\.(\d{2})$/
-          : /^(\d{1,}):(\d{2}):(\d{2})[,.](\d{2,3})$/;
+    const format = SUBTITLE_TIMESTAMP_FORMATS[ext === 'ssa' ? 'ass' : ext] || SUBTITLE_TIMESTAMP_FORMATS.srt;
     const match = format.exec(text);
     if (!match) return { issue: '时间字段格式' };
     const [, hours = '0', minutes, seconds, fraction] = match;
