@@ -863,6 +863,7 @@ function mediaReleaseTitleKey(title) {
 }
 
 function mediaSubtitleLinks(siblings, parentId, history) {
+    const prefixLength = 24;
     const videos = siblings.filter((node) => !node.directory && MEDIA_VIDEO.test(node.name));
     const linked = new Map(),
         unmatched = [],
@@ -873,11 +874,11 @@ function mediaSubtitleLinks(siblings, parentId, history) {
     const shortVideoNames = [];
     for (const video of videos) {
         const stem = mediaStem(video.name).toLowerCase();
-        if (stem.length < 8) {
+        if (stem.length < prefixLength) {
             shortVideoNames.push(video);
             continue;
         }
-        const prefix = stem.slice(0, 8);
+        const prefix = stem.slice(0, prefixLength);
         if (!videosBySubtitlePrefix.has(prefix)) videosBySubtitlePrefix.set(prefix, []);
         videosBySubtitlePrefix.get(prefix).push(video);
     }
@@ -893,7 +894,7 @@ function mediaSubtitleLinks(siblings, parentId, history) {
         const subParent = parentId ?? sub.parentId;
         const saved = history?.get(sub, subParent, records);
         const intended = saved?.videoId && videosById.get(saved.videoId);
-        const subtitlePrefix = mediaStem(sub.name).toLowerCase().slice(0, 8);
+        const subtitlePrefix = mediaStem(sub.name).toLowerCase().slice(0, prefixLength);
         const prefixCandidates = videosBySubtitlePrefix.get(subtitlePrefix) || [];
         const candidates = saved?.videoId
             ? history.associated(saved, intended, parentId ?? intended?.parentId)

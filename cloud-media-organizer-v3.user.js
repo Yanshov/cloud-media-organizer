@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      2.0.18
+// @version      2.0.19
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
   'use strict';
-  const VERSION = '2.0.18';
+  const VERSION = '2.0.19';
   const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
   const nativeFetch = page.fetch.bind(page);
   const capture = { token: '' };
@@ -2568,6 +2568,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
       : normalized;
   }
   function mediaSubtitleLinks(siblings, parentId, history) {
+    const prefixLength = 24;
     const videos = siblings.filter((node) => !node.directory && MEDIA_VIDEO.test(node.name));
     const linked = /* @__PURE__ */ new Map(),
       unmatched = [],
@@ -2578,11 +2579,11 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
     const shortVideoNames = [];
     for (const video of videos) {
       const stem = mediaStem(video.name).toLowerCase();
-      if (stem.length < 8) {
+      if (stem.length < prefixLength) {
         shortVideoNames.push(video);
         continue;
       }
-      const prefix = stem.slice(0, 8);
+      const prefix = stem.slice(0, prefixLength);
       if (!videosBySubtitlePrefix.has(prefix)) videosBySubtitlePrefix.set(prefix, []);
       videosBySubtitlePrefix.get(prefix).push(video);
     }
@@ -2598,7 +2599,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
       const subParent = parentId ?? sub.parentId;
       const saved = history?.get(sub, subParent, records);
       const intended = saved?.videoId && videosById.get(saved.videoId);
-      const subtitlePrefix = mediaStem(sub.name).toLowerCase().slice(0, 8);
+      const subtitlePrefix = mediaStem(sub.name).toLowerCase().slice(0, prefixLength);
       const prefixCandidates = videosBySubtitlePrefix.get(subtitlePrefix) || [];
       const candidates = saved?.videoId
         ? history.associated(saved, intended, parentId ?? intended?.parentId)

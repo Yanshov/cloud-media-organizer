@@ -2499,6 +2499,22 @@ test('directory subtitle matching keeps short names and scales across large vide
     );
 });
 
+test('directory subtitle index separates episode names sharing the same series prefix', () => {
+    const { mediaSubtitleLinks } = loadMatcher();
+    const files = Array.from({ length: 600 }, (_, index) => {
+        const name = 'The Real Series S01E' + String(index + 1).padStart(3, '0') + '.1080p';
+        return [
+            { id: 'video-' + index, name: name + '.mkv' },
+            { id: 'sub-' + index, name: name + '.zh-cn.srt' },
+        ];
+    }).flat();
+    const { linked, unmatched } = mediaSubtitleLinks(files, '42');
+    assert.equal(linked.size, 600);
+    assert.equal(unmatched.length, 0);
+    for (let index = 0; index < 600; index++)
+        assert.equal(linked.get('video-' + index)[0].name, files[index * 2 + 1].name);
+});
+
 test('a folder links separately named Duel Monsters subtitles by the same release episode', async () => {
     const { mediaSubtitleLinks, inspectExistingSubtitles, subtitleCoverageState } = loadMatcher();
     const videos = Array.from({ length: 49 }, (_, index) => {
