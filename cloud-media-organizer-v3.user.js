@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      2.0.24
+// @version      2.0.25
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
   'use strict';
-  const VERSION = '2.0.24';
+  const VERSION = '2.0.25';
   const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
   const nativeFetch = page.fetch.bind(page);
   const capture = { token: '' };
@@ -13673,6 +13673,11 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
       open: ui.get('useOpenSubtitles').checked,
       thunder: ui.get('useThunder').checked,
     });
+    const importScopeMatches = (draft) =>
+      draft.scan === scan &&
+      draft.drive === drive &&
+      draft.language === settings().language &&
+      checkedScope !== null;
     GM_setValue('cross-drive-subtitle-settings', settings());
     const safeDiagnostic = (text) => {
       let clean = subtitleDiagnosticText(text, {
@@ -14530,14 +14535,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
         if (!rows) return;
         const verify = () => {
           check();
-          if (
-            draft !== importDraft ||
-            draft.target !== target ||
-            draft.scan !== scan ||
-            draft.drive !== drive ||
-            draft.language !== settings().language ||
-            checkedScope === null
-          )
+          if (draft !== importDraft || draft.target !== target || !importScopeMatches(draft))
             throw Object.assign(new Error('导入目标或检查范围已变化，请重新选择'), { stop: true });
         };
         status('正在按导入目标逐份检查字幕…');
@@ -14672,15 +14670,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
     const commitSubtitlePreview = async (draft, plan) => {
       const targets = plan.filter((entry) => entry.state === 'ready');
       const action = draft.online ? '补齐' : '导入';
-      if (
-        !targets.length ||
-        draft !== importDraft ||
-        draft.plan !== plan ||
-        draft.scan !== scan ||
-        draft.drive !== drive ||
-        draft.language !== settings().language ||
-        checkedScope === null
-      ) {
+      if (!targets.length || draft !== importDraft || draft.plan !== plan || !importScopeMatches(draft)) {
         status(action + '预览已失效，请重新检查目录并预览。');
         return;
       }

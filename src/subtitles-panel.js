@@ -630,6 +630,11 @@ function initSubtitles(flow) {
         open: ui.get('useOpenSubtitles').checked,
         thunder: ui.get('useThunder').checked,
     });
+    const importScopeMatches = (draft) =>
+        draft.scan === scan &&
+        draft.drive === drive &&
+        draft.language === settings().language &&
+        checkedScope !== null;
     GM_setValue('cross-drive-subtitle-settings', settings());
     const safeDiagnostic = (text) => {
         let clean = subtitleDiagnosticText(text, {
@@ -1520,14 +1525,7 @@ function initSubtitles(flow) {
             if (!rows) return;
             const verify = () => {
                 check();
-                if (
-                    draft !== importDraft ||
-                    draft.target !== target ||
-                    draft.scan !== scan ||
-                    draft.drive !== drive ||
-                    draft.language !== settings().language ||
-                    checkedScope === null
-                )
+                if (draft !== importDraft || draft.target !== target || !importScopeMatches(draft))
                     throw Object.assign(new Error('导入目标或检查范围已变化，请重新选择'), { stop: true });
             };
             status('正在按导入目标逐份检查字幕…');
@@ -1665,15 +1663,7 @@ function initSubtitles(flow) {
     const commitSubtitlePreview = async (draft, plan) => {
         const targets = plan.filter((entry) => entry.state === 'ready');
         const action = draft.online ? '补齐' : '导入';
-        if (
-            !targets.length ||
-            draft !== importDraft ||
-            draft.plan !== plan ||
-            draft.scan !== scan ||
-            draft.drive !== drive ||
-            draft.language !== settings().language ||
-            checkedScope === null
-        ) {
+        if (!targets.length || draft !== importDraft || draft.plan !== plan || !importScopeMatches(draft)) {
             status(action + '预览已失效，请重新检查目录并预览。');
             return;
         }
