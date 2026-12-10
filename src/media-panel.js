@@ -1019,6 +1019,14 @@ function initMediaOrganizer(flow) {
                 }
                 return matches;
             };
+            const searchFallback = async (shorter, theatrical = false) => {
+                const fallback = await client.search(shorter);
+                candidates = uniqueBy(
+                    [...candidates, ...fallback],
+                    (item) => item.media_type + ':' + item.id
+                );
+                return theatrical ? reliable(candidates, true) : reliable(fallback, false, shorter);
+            };
             try {
                 candidates = await client.search(
                     query,
@@ -1068,12 +1076,7 @@ function initMediaOrganizer(flow) {
                     verify();
                     log('剧场版片名补搜：' + shorter);
                     try {
-                        const fallback = await client.search(shorter);
-                        candidates = uniqueBy(
-                            [...candidates, ...fallback],
-                            (item) => item.media_type + ':' + item.id
-                        );
-                        exact = await reliable(candidates, true);
+                        exact = await searchFallback(shorter, true);
                     } catch (error) {
                         if (error.stop) throw error;
                         verify();
@@ -1093,16 +1096,11 @@ function initMediaOrganizer(flow) {
                     verify();
                     log('作品识别回退搜索：' + query + ' → ' + shorter);
                     try {
-                        const fallback = await client.search(shorter);
-                        candidates = uniqueBy(
-                            [...candidates, ...fallback],
-                            (item) => item.media_type + ':' + item.id
-                        );
+                        const matches = await searchFallback(shorter);
                         const country =
                             regionalTitle && key(regionalTitle[1]) === key(shorter)
                                 ? regionalTitle[2].toUpperCase().replace(/^UK$/, 'GB')
                                 : '';
-                        const matches = await reliable(fallback, false, shorter);
                         exact = matches;
                         if (country) {
                             const regionalMatches = matches.filter((candidate) =>
