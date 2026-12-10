@@ -2,7 +2,7 @@
 
 在光鸭网盘的桌面网页中搜索影视、整理网盘文件和管理字幕。
 
-**当前版本 v2.0.23** · [安装完整脚本](https://raw.githubusercontent.com/Yanshov/cloud-media-organizer/main/cloud-media-organizer-v3.user.js) · [2.0 发布说明](https://github.com/Yanshov/cloud-media-organizer/releases/tag/v2.0.0)
+**当前版本 v2.0.24** · [安装完整脚本](https://raw.githubusercontent.com/Yanshov/cloud-media-organizer/main/cloud-media-organizer-v3.user.js) · [2.0 发布说明](https://github.com/Yanshov/cloud-media-organizer/releases/tag/v2.0.0)
 
 ## 安装
 

@@ -3093,10 +3093,7 @@ function initSubtitles(flow) {
                     row.complete = false;
                     row.coverageUnconfirmed = true;
                     row.identityRecheck = true;
-                    row.verification = null;
-                    row.verifiedSubtitle = null;
-                    row.verifiedSubtitleCandidate = null;
-                    row.identityClues = [];
+                    resetSubtitleVerification(row);
                     row.searchMessage = '作品资料已更新，关联字幕待核验';
                     if (!refresh || !drive || row.writeBlocked || !row.parsed.workResolved) continue;
                     const draft = { ...row, parsed: { ...row.parsed } };

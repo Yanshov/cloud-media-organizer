@@ -7,10 +7,7 @@ async function inspectExistingSubtitles(
     { force = false, review = null, observe = () => {} } = {}
 ) {
     row.complete = false;
-    row.verification = null;
-    row.verifiedSubtitle = null;
-    row.verifiedSubtitleCandidate = null;
-    row.identityClues = [];
+    resetSubtitleVerification(row);
     row.coverageUnconfirmed = false;
     const rejected = [];
     for (const sub of row.subtitles) {

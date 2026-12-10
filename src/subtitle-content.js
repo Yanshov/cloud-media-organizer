@@ -847,6 +847,15 @@ function subtitleCovered(row) {
     return row.complete || row.embedded?.chinese;
 }
 
+function resetSubtitleVerification(row) {
+    Object.assign(row, {
+        verification: null,
+        verifiedSubtitle: null,
+        verifiedSubtitleCandidate: null,
+        identityClues: [],
+    });
+}
+
 function subtitleCoveredForLanguage(row, language) {
     if (row.complete) return true;
     if (language === 'zh-cn,zh-tw,zh') return !!row.embedded?.chinese;

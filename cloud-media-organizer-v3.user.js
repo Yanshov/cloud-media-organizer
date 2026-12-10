@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      2.0.23
+// @version      2.0.24
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
   'use strict';
-  const VERSION = '2.0.23';
+  const VERSION = '2.0.24';
   const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
   const nativeFetch = page.fetch.bind(page);
   const capture = { token: '' };
@@ -10017,6 +10017,14 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
   function subtitleCovered(row) {
     return row.complete || row.embedded?.chinese;
   }
+  function resetSubtitleVerification(row) {
+    Object.assign(row, {
+      verification: null,
+      verifiedSubtitle: null,
+      verifiedSubtitleCandidate: null,
+      identityClues: [],
+    });
+  }
   function subtitleCoveredForLanguage(row, language) {
     if (row.complete) return true;
     if (language === 'zh-cn,zh-tw,zh') return !!row.embedded?.chinese;
@@ -11761,10 +11769,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
     { force = false, review = null, observe = () => {} } = {}
   ) {
     row.complete = false;
-    row.verification = null;
-    row.verifiedSubtitle = null;
-    row.verifiedSubtitleCandidate = null;
-    row.identityClues = [];
+    resetSubtitleVerification(row);
     row.coverageUnconfirmed = false;
     const rejected = [];
     for (const sub of row.subtitles) {
@@ -16058,10 +16063,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             row.complete = false;
             row.coverageUnconfirmed = true;
             row.identityRecheck = true;
-            row.verification = null;
-            row.verifiedSubtitle = null;
-            row.verifiedSubtitleCandidate = null;
-            row.identityClues = [];
+            resetSubtitleVerification(row);
             row.searchMessage = '作品资料已更新，关联字幕待核验';
             if (!refresh || !drive || row.writeBlocked || !row.parsed.workResolved) continue;
             const draft = { ...row, parsed: { ...row.parsed } };
