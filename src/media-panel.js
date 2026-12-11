@@ -1013,8 +1013,8 @@ function initMediaOrganizer(flow) {
                 }
                 return matches;
             };
-            const searchFallback = async (shorter, theatrical = false) => {
-                const fallback = await client.search(shorter);
+            const searchFallback = async (shorter, theatrical = false, maxPages) => {
+                const fallback = await client.search(shorter, null, { check: verify, maxPages });
                 candidates = uniqueBy(
                     [...candidates, ...fallback],
                     (item) => item.media_type + ':' + item.id
@@ -1113,6 +1113,35 @@ function initMediaOrganizer(flow) {
                                     ' 个同名候选'
                             );
                         }
+                        if (exact.length) break;
+                    } catch (error) {
+                        if (error.stop) throw error;
+                        verify();
+                        lookupError = error.message;
+                        break;
+                    }
+                }
+            }
+            const episodeHint =
+                group.length === 1 && !reference.standalone && reference.episode == null
+                    ? mediaTrailingEpisode(query)
+                    : null;
+            if (!exact.length && !lookupError) {
+                const titles = reference.standalone ? [] : mediaShorterTitles(query);
+                if (episodeHint?.padded) titles.unshift(episodeHint.query);
+                for (const shorter of titles) {
+                    verify();
+                    log('作品识别回退搜索：' + query + ' → ' + shorter);
+                    try {
+                        const matches = await searchFallback(shorter, false, 1);
+                        exact = await reliable(candidates);
+                        if (!exact.length && shorter === episodeHint?.query) {
+                            exact = matches.filter((candidate) => candidate.media_type === 'tv');
+                            if (exact.length === 1) {
+                                applyMediaTrailingEpisode(reference, episodeHint);
+                                reference.group = mediaRecognitionGroup(reference, false);
+                            }
+                        } else if (!exact.length) exact = matches;
                         if (exact.length) break;
                     } catch (error) {
                         if (error.stop) throw error;
@@ -1439,9 +1468,10 @@ function initMediaOrganizer(flow) {
                     subtitles: collected.linked.get(node.id),
                     error: '',
                 };
-                row.group = mediaRecognitionGroup(row, false);
                 rows.push(row);
             }
+            inferMediaTrailingEpisodes(rows);
+            for (const row of rows) row.group = mediaRecognitionGroup(row, false);
             flow.context = context;
             flow.seed(context, collected, rows);
             if (!client) {

@@ -16,7 +16,7 @@ function loadMatcher(storage = new Map(), fetchRequest = fetch, binaryRequest, e
     const matcher = vm.runInNewContext(
         '(() => {\n' +
             body +
-            '\nreturn { createMovieImportQueue, createMovieImportProcessor,  subtitle3dIssue, subtitleCandidateFilter, subtitleAICandidate, subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaCoversSelectedSeason, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, cachedDriveChildren, sharePendingDirectoryReads, mediaClassificationRoot, mediaDestinationConflict, prepareSeasonSubtitleWrites, mediaOrganizerWriter, executeMediaRenameWave, mediaSubtitleLinks, mediaFileHistory, mediaRecords, inspectExistingSubtitles, subtitleCoverageState, subtitleCoveredForLanguage, subtitleCanSupplement, subtitleOrganizeHints, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, searchImportWorks, initMovieSearch, selectMovieRelease, importMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
+            '\nreturn { createMovieImportQueue, createMovieImportProcessor,  subtitle3dIssue, subtitleCandidateFilter, subtitleAICandidate, subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaCoversSelectedSeason, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, cachedDriveChildren, sharePendingDirectoryReads, mediaClassificationRoot, mediaDestinationConflict, prepareSeasonSubtitleWrites, mediaOrganizerWriter, executeMediaRenameWave, mediaSubtitleLinks, mediaFileHistory, mediaRecords, inspectExistingSubtitles, subtitleCoverageState, subtitleCoveredForLanguage, subtitleCanSupplement, subtitleOrganizeHints, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, inferMediaTrailingEpisodes, mediaShorterTitles, searchImportWorks, initMovieSearch, selectMovieRelease, importMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
         {
             window: { fetch: fetchRequest },
             AbortController,
@@ -112,6 +112,47 @@ test('import search keeps the closest titles after filtering by year', async () 
         )[0].id,
         blade.id
     );
+});
+
+test('work recognition groups plain episode numbers while keeping digits inside the work title', () => {
+    const { inferMediaTrailingEpisodes, mediaRecognitionGroup, parseMediaName } = loadMatcher();
+    const title = '龙门镖局之为2归来';
+    const names = [title + ' 第01集.mkv', title + ' 02.mkv', title + ' 03.mp4', title + ' 10.mkv'];
+    const rows = names.map((name, id) => {
+        const parsed = parseMediaName(name);
+        return { ...parsed, node: { id, name, parentId: '42' }, explicitEpisode: parsed.episode };
+    });
+    inferMediaTrailingEpisodes(rows);
+    assert.deepEqual(
+        rows.map((row) => row.query),
+        [title, title, title, title]
+    );
+    assert.deepEqual(
+        rows.map((row) => row.explicitEpisode),
+        [1, 2, 3, 10]
+    );
+    assert.equal(new Set(rows.map((row) => mediaRecognitionGroup(row, false))).size, 1);
+    assert.ok(rows.every((row) => row.tv));
+
+    const unrelated = ['洛奇 1.mkv', '洛奇 2.mkv', '代码 02.mkv'].map((name, id) => ({
+        ...parseMediaName(name),
+        node: { id, name, parentId: '42' },
+    }));
+    inferMediaTrailingEpisodes(unrelated);
+    assert.deepEqual(
+        unrelated.map((row) => row.query),
+        ['洛奇 1', '洛奇 2', '代码 02']
+    );
+    assert.ok(unrelated.every((row) => row.episode == null));
+});
+
+test('work title fallback removes one or two trailing Han characters and preserves numbers', () => {
+    const { mediaShorterTitles } = loadMatcher();
+    const shorten = (title) => Array.from(mediaShorterTitles(title));
+    assert.deepEqual(shorten('龙门镖局之为2归来'), ['龙门镖局之为2归', '龙门镖局之为2']);
+    assert.deepEqual(shorten('龙门镖局之为2'), []);
+    assert.deepEqual(shorten('龙门镖局番外'), []);
+    assert.deepEqual(shorten('圆桌派啊'), ['圆桌派']);
 });
 
 test('import search recovers one or two missing or mistyped title characters', async () => {

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      2.0.28
+// @version      2.0.29
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
   'use strict';
-  const VERSION = '2.0.28';
+  const VERSION = '2.0.29';
   const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
   const nativeFetch = page.fetch.bind(page);
   const capture = { token: '' };
@@ -2128,6 +2128,38 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
       endEpisode: ep?.[3] ? Number(ep[3]) : null,
       tv: episode !== null || seasonHint !== null,
     };
+  }
+  function mediaTrailingEpisode(query) {
+    const match = /^(.+?)\s+(\d{1,3})$/u.exec(query);
+    if (!match || !/\p{L}/u.test(match[1]) || Number(match[2]) < 1) return null;
+    return { query: match[1], episode: Number(match[2]), padded: /^0/.test(match[2]) };
+  }
+  function applyMediaTrailingEpisode(row, { query, episode }) {
+    Object.assign(row, { query, tv: true, episode, explicitEpisode: episode });
+  }
+  function inferMediaTrailingEpisodes(rows) {
+    const files = rows.flatMap((row) => {
+      if (row.standalone || row.numberedMovie) return [];
+      const hint = row.episode == null ? mediaTrailingEpisode(row.query) : null;
+      if (!hint && !(row.explicitEpisode > 0)) return [];
+      return [{ row, hint, episode: hint?.episode ?? row.explicitEpisode }];
+    });
+    const groups = groupBatch(files, ({ row, hint }) =>
+      JSON.stringify([row.node.parentId, row.sourceYear, titleKey(hint?.query ?? row.query)])
+    );
+    for (const group of groups) {
+      if (new Set(group.map(({ episode }) => episode)).size < 2) continue;
+      if (!group.some(({ row, hint }) => !hint || hint.padded || row.season != null)) continue;
+      for (const { row, hint } of group) if (hint) applyMediaTrailingEpisode(row, hint);
+    }
+  }
+  function mediaShorterTitles(query) {
+    if (/(?:番外|外[传傳]|前[传傳]|[续續]集|[上中下]篇)$/u.test(query)) return [];
+    const chars = [...query];
+    return [1, 2]
+      .filter((count) => chars.slice(-count).every((char) => /^\p{Script=Han}$/u.test(char)))
+      .map((count) => chars.slice(0, -count).join('').trimEnd())
+      .filter((title) => (title.match(/\p{Script=Han}/gu) || []).length >= 3);
   }
   const mediaBonusName = (name) =>
     /花絮|幕后|幕後|预告|預告|制作特辑|製作特輯|拍摄特辑|拍攝特輯|(?:^|[^a-z0-9])(?:extras?|featurettes?|trailers?|teasers?|bloopers?|outtakes?|sample|behind[ ._-]+the[ ._-]+scenes|special[ ._-]+features)(?=$|[^a-z0-9])/i.test(
@@ -7119,8 +7151,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
           }
           return matches;
         };
-        const searchFallback = async (shorter, theatrical = false) => {
-          const fallback = await client.search(shorter);
+        const searchFallback = async (shorter, theatrical = false, maxPages) => {
+          const fallback = await client.search(shorter, null, { check: verify, maxPages });
           candidates = uniqueBy([...candidates, ...fallback], (item) => item.media_type + ':' + item.id);
           return theatrical ? reliable(candidates, true) : reliable(fallback, false, shorter);
         };
@@ -7203,6 +7235,35 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                   '作品地区核对：' + query + ' · ' + country + ' · ' + regionalMatches.length + ' 个同名候选'
                 );
               }
+              if (exact.length) break;
+            } catch (error) {
+              if (error.stop) throw error;
+              verify();
+              lookupError = error.message;
+              break;
+            }
+          }
+        }
+        const episodeHint =
+          group.length === 1 && !reference.standalone && reference.episode == null
+            ? mediaTrailingEpisode(query)
+            : null;
+        if (!exact.length && !lookupError) {
+          const titles = reference.standalone ? [] : mediaShorterTitles(query);
+          if (episodeHint?.padded) titles.unshift(episodeHint.query);
+          for (const shorter of titles) {
+            verify();
+            log('作品识别回退搜索：' + query + ' → ' + shorter);
+            try {
+              const matches = await searchFallback(shorter, false, 1);
+              exact = await reliable(candidates);
+              if (!exact.length && shorter === episodeHint?.query) {
+                exact = matches.filter((candidate) => candidate.media_type === 'tv');
+                if (exact.length === 1) {
+                  applyMediaTrailingEpisode(reference, episodeHint);
+                  reference.group = mediaRecognitionGroup(reference, false);
+                }
+              } else if (!exact.length) exact = matches;
               if (exact.length) break;
             } catch (error) {
               if (error.stop) throw error;
@@ -7509,9 +7570,10 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             subtitles: collected.linked.get(node.id),
             error: '',
           };
-          row.group = mediaRecognitionGroup(row, false);
           rows.push(row);
         }
+        inferMediaTrailingEpisodes(rows);
+        for (const row of rows) row.group = mediaRecognitionGroup(row, false);
         flow.context = context;
         flow.seed(context, collected, rows);
         if (!client) {

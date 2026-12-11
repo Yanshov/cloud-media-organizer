@@ -398,6 +398,41 @@ function parseMediaName(name, folders = []) {
         tv: episode !== null || seasonHint !== null,
     };
 }
+function mediaTrailingEpisode(query) {
+    const match = /^(.+?)\s+(\d{1,3})$/u.exec(query);
+    if (!match || !/\p{L}/u.test(match[1]) || Number(match[2]) < 1) return null;
+    return { query: match[1], episode: Number(match[2]), padded: /^0/.test(match[2]) };
+}
+function applyMediaTrailingEpisode(row, { query, episode }) {
+    Object.assign(row, { query, tv: true, episode, explicitEpisode: episode });
+}
+/** Infers plain trailing episode numbers from other videos of the same title in the folder. */
+function inferMediaTrailingEpisodes(rows) {
+    const files = rows.flatMap((row) => {
+        if (row.standalone || row.numberedMovie) return [];
+        const hint = row.episode == null ? mediaTrailingEpisode(row.query) : null;
+        if (!hint && !(row.explicitEpisode > 0)) return [];
+        return [{ row, hint, episode: hint?.episode ?? row.explicitEpisode }];
+    });
+    const groups = groupBatch(files, ({ row, hint }) =>
+        JSON.stringify([row.node.parentId, row.sourceYear, titleKey(hint?.query ?? row.query)])
+    );
+    for (const group of groups) {
+        if (new Set(group.map(({ episode }) => episode)).size < 2) continue;
+        if (!group.some(({ row, hint }) => !hint || hint.padded || row.season != null)) continue;
+        for (const { row, hint } of group) if (hint) applyMediaTrailingEpisode(row, hint);
+    }
+}
+/** Shortens Chinese titles at the end, preserving digits and marked editions. */
+function mediaShorterTitles(query) {
+    if (/(?:番外|外[传傳]|前[传傳]|[续續]集|[上中下]篇)$/u.test(query)) return [];
+    const chars = [...query];
+    return [1, 2]
+        .filter((count) => chars.slice(-count).every((char) => /^\p{Script=Han}$/u.test(char)))
+        .map((count) => chars.slice(0, -count).join('').trimEnd())
+        .filter((title) => (title.match(/\p{Script=Han}/gu) || []).length >= 3);
+}
+
 // A special episode is still part of the programme; only explicit bonus labels count.
 const mediaBonusName = (name) =>
     /花絮|幕后|幕後|预告|預告|制作特辑|製作特輯|拍摄特辑|拍攝特輯|(?:^|[^a-z0-9])(?:extras?|featurettes?|trailers?|teasers?|bloopers?|outtakes?|sample|behind[ ._-]+the[ ._-]+scenes|special[ ._-]+features)(?=$|[^a-z0-9])/i.test(
