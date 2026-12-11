@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      2.0.27
+// @version      2.0.28
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
   'use strict';
-  const VERSION = '2.0.27';
+  const VERSION = '2.0.28';
   const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
   const nativeFetch = page.fetch.bind(page);
   const capture = { token: '' };
@@ -5035,17 +5035,20 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
       const read = async (entry) => {
         const key = JSON.stringify([job.account ?? job.session.token, entry.id, attempt]);
         if (!directories.has(key)) directories.set(key, source.children(entry));
+        const pending = directories.get(key);
         try {
-          return await directories.get(key);
+          return await pending;
         } catch (error) {
-          directories.delete(key);
-          throw error;
+          if (directories.get(key) === pending) directories.delete(key);
+          if (!error.directoryChanged || attempt >= 2) throw error;
         }
       };
       const destination = await read(folder);
+      if (!destination) continue;
       const item = destination.find((node) => node.id === id);
       if (!item || !!item.directory !== !!task.isDir) continue;
       const siblings = task.isDir ? await read(item) : destination;
+      if (!siblings) continue;
       const matches = (task.isDir ? siblings : [item]).filter(
         (node) =>
           !node.directory &&
@@ -5063,9 +5066,20 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
     }
     throw new Error('云添加已结束，实际文件名、大小或所在目录未能核对');
   }
+  async function readMovieImportDirectory(source, folder, log) {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await source.children(folder);
+      } catch (error) {
+        if (!error.directoryChanged || attempt >= 2) throw error;
+        log('目录列表不一致 · 重新读取 ' + (attempt + 1) + '/2 · ' + folder.path);
+        await sleep(500 * (attempt + 1));
+      }
+    }
+  }
   function verifyMovieImportDirectory(parentId) {
     if (currentGuangyaFolder()?.id !== parentId)
-      throw Object.assign(new Error('光鸭目录已变化，请重新点击入库'), { directoryChanged: true });
+      throw Object.assign(new Error('光鸭目录已变化，请重新点击入库'), { importLocationChanged: true });
   }
   async function ensureMovieImportSeason(context, account, work, season, queues, ownedFolders, log) {
     const title = mediaClean(work.title);
@@ -5086,7 +5100,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
     const source = guangyaSource(checkedSession);
     const ensureChild = (parent2, name, depth) =>
       enqueueByKey(queues, JSON.stringify([account, parent2.id, nameKey(name)]), async () => {
-        const read = async () => (await source.children(parent2)).filter((node) => sameName(node, name));
+        const read = async () =>
+          (await readMovieImportDirectory(source, parent2, log)).filter((node) => sameName(node, name));
         const path = parent2.id === '0' ? name : parent2.path + ' / ' + name;
         let matches = await read();
         const created = !matches.length;
@@ -5162,7 +5177,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
     const file = resolveMovieFile(resolved.data, release, log);
     log('确认正片 · ' + file.name + ' · 文件编号 ' + (file.index ?? '单文件'));
     log('检查目标目录同名项目 · ' + folder.path);
-    const existing = await guangyaSource(session).children(folder);
+    const existing = await readMovieImportDirectory(guangyaSource(session), folder, log);
     if (
       existing.some(
         (node) => node.name.normalize('NFC').toLowerCase() === file.name.normalize('NFC').toLowerCase()
@@ -5598,7 +5613,10 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                   directoryQueues,
                   ownedFolders,
                   log
-                )))
+                ).catch((error) => {
+                  if (error.directoryChanged) context.seasonFolder = void 0;
+                  throw error;
+                })))
             : context.folder;
           targetFolderKey = folderKey(account, folder.id);
           const key = JSON.stringify([
@@ -5691,9 +5709,9 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
           return 'submitted';
         } catch (error) {
           importStage =
-            (reservedKey || error.directoryRejected) &&
+            (reservedKey || error.directoryRejected || error.directoryChanged) &&
             !error.uncertain &&
-            !error.directoryChanged &&
+            !error.importLocationChanged &&
             !isFatalDriveError(error)
               ? 'failed'
               : 'attention';
@@ -5709,7 +5727,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
           status.textContent = error.message;
           updateTask ?? (updateTask = addTask({ work, candidate }));
           updateTask((error.uncertain ? '入库待核对 · ' : '入库失败 · ') + error.message, importStage);
-          if (error.accountChanged || error.directoryChanged) throw error;
+          if (error.accountChanged || error.importLocationChanged) throw error;
           return error.uncertain ? 'uncertain' : 'failed';
         } finally {
           if (reservedKey) submitting.delete(reservedKey);

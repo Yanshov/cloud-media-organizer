@@ -1836,6 +1836,95 @@ test(
     }
 );
 
+test('directory count mismatches retry the reads and leave later episodes eligible for batch import', async () => {
+    const folders = stubImportFolders();
+    const submitted = [];
+    const episodes = Array.from({ length: 7 }, (_, index) => ({ episode_number: index + 1 }));
+    const mismatch = () =>
+        Response.json({
+            data: {
+                total: 10,
+                hasMore: false,
+                list: Array.from({ length: 11 }, (_, index) => ({
+                    fileId: String(200 + index),
+                    fileName: 'Existing ' + index,
+                    resType: 2,
+                })),
+            },
+        });
+    let rootMismatches = 3;
+    let seasonMismatches = 1;
+    const matcher = loadMatcher(
+        new Map(),
+        async (url, options) => {
+            const pathname = new URL(url).pathname;
+            if (pathname.endsWith('/v1/user/me')) return Response.json({ sub: 'test-account' });
+            if (pathname.endsWith('/search/multi'))
+                return Response.json({ results: [{ id: 11, name: 'Example', media_type: 'tv' }] });
+            if (pathname.endsWith('/tv/11'))
+                return Response.json({ id: 11, name: 'Example', seasons: [{ season_number: 1 }] });
+            if (pathname.endsWith('/external_ids')) return Response.json({ imdb_id: 'tt1234567' });
+            if (pathname.endsWith('/season/1')) return Response.json({ episodes });
+            const body = JSON.parse(options.body);
+            if (pathname.endsWith('/get_file_list')) {
+                if (body.parentId === '42' && rootMismatches > 0) {
+                    rootMismatches--;
+                    return mismatch();
+                }
+                if (body.parentId === '101' && seasonMismatches > 0) {
+                    seasonMismatches--;
+                    return mismatch();
+                }
+                return folders.read(body.parentId);
+            }
+            if (pathname.endsWith('/create_dir')) return folders.mkdir(body);
+            if (pathname.endsWith('/resolve_res')) {
+                const name = new URL(body.url).searchParams.get('dn');
+                return Response.json({ data: { btResInfo: { fileName: name, fileSize: 42 } } });
+            }
+            assert.ok(pathname.endsWith('/create_task'), pathname);
+            submitted.push(body.newName);
+            return Response.json({ data: { taskId: String(submitted.length) } });
+        },
+        ({ url, onload }) => {
+            const episode = /:(\d+)\.json$/.exec(url)[1];
+            onload({
+                status: 200,
+                response: {
+                    streams: [
+                        {
+                            infoHash: 'a'.repeat(40),
+                            behaviorHints: { filename: 'Example.S01E0' + episode + '.mkv' },
+                            title: '💾 1 GB',
+                        },
+                    ],
+                },
+            });
+        },
+        { location: { href: 'https://www.guangyapan.com/#/home/all/42-TV' } }
+    );
+    matcher.capture.token = 'test-token';
+    const logs = [];
+    const { form, results } = setupImportForm(matcher, logs);
+    await form.onsubmit({ preventDefault() {} });
+    const [season] = results.cards;
+    await season.episodeForm.onsubmit({ preventDefault() {} });
+    await season.batch.onclick();
+    assert.match(season.summary.textContent, /已提交 4 集 · 失败 3 集$/);
+    assert.equal(submitted.length, 4);
+    const [first] = season.entries.rows;
+    assert.match(first.status.textContent, /应有 10，实际读到 11/);
+    assert.match(logs.join('\n'), /重新读取 1\/2 .*Season 01/);
+    assert.equal(season.selectAll.disabled, false);
+
+    await season.batch.onclick();
+    assert.equal(folders.created.length, 2);
+    assert.deepEqual(
+        submitted.sort(),
+        episodes.map(({ episode_number }) => 'Example.S01E0' + episode_number + '.mkv')
+    );
+});
+
 test('search import queue waits for cloud completion and dispatches only successful task IDs', async () => {
     const timers = [];
     const delays = [];
@@ -2030,7 +2119,7 @@ test('a submitted replacement takes over a waiting episode in its original seaso
     assert.equal(timers.length, 0);
 });
 
-test('completed episodes share one lookup and a failed subtitle check holds back the batch', async () => {
+test('completed episodes retry a shared directory lookup and a failed subtitle check holds back the batch', async () => {
     const started = [];
     const prepared = [];
     const downloaded = [];
@@ -2044,10 +2133,11 @@ test('completed episodes share one lookup and a failed subtitle check holds back
         fileName: `Example.S01E0${episode}.mp4`,
         fileSize: 42,
     }));
+    let reads = 0;
     const { createMovieImportProcessor } = loadMatcher(new Map(), async (url) => {
         assert.ok(url.endsWith('/get_file_list'));
         await bothReading;
-        return Response.json({ data: { list: files } });
+        return Response.json({ data: { list: files, total: ++reads === 1 ? 1 : files.length } });
     });
     const process = createMovieImportProcessor(
         () => ({ language: 'zh-cn', thunder: true }),
@@ -2105,6 +2195,7 @@ test('completed episodes share one lookup and a failed subtitle check holds back
             },
         }))
     );
+    assert.equal(reads, 2);
     assert.deepEqual(prepared, [[1, 2]]);
     assert.deepEqual([...new Set(downloaded)].sort(), [
         'Example.S01E01.zh-cn.srt',
