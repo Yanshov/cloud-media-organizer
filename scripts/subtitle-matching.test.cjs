@@ -1250,6 +1250,104 @@ test('season search and batch import use only verified members of a nested seaso
     assert.equal(nextBatch.disabled, true);
 });
 
+test('season search uses a TMDB episode group for missing resources and keeps the main import numbering', async () => {
+    const title = '香格里拉边境';
+    const id = 205050;
+    const groupId = '670ae22cb15d97b1a93c2deb';
+    const episode = (number) => ({ id: 10000 + number, season_number: 1, episode_number: number });
+    const groupedSeason = (name, first) => ({
+        name,
+        episodes: Array.from({ length: 25 }, (_, order) => ({ ...episode(first + order), order })),
+    });
+    const storage = new Map();
+    const folders = stubImportFolders();
+    const catalog = [];
+    const submitted = [];
+    let groupReads = 0;
+    const filename = 'Shangri-La Frontier.S02E01.mkv';
+    const matcher = loadMatcher(
+        storage,
+        async (url, options) => {
+            const { pathname } = new URL(url);
+            if (pathname === '/3/search/multi')
+                return Response.json({
+                    results: [{ id, name: title, media_type: 'tv', first_air_date: '2023-10-01' }],
+                });
+            if (pathname === '/3/tv/' + id)
+                return Response.json({ id, name: title, seasons: [{ season_number: 1, episode_count: 51 }] });
+            if (pathname === '/3/tv/' + id + '/season/1')
+                return Response.json({ episodes: [25, 26, 27, 50, 51].map(episode) });
+            if (pathname === '/3/tv/' + id + '/external_ids') return Response.json({ imdb_id: 'tt28776190' });
+            if (pathname === '/3/tv/' + id + '/episode_groups')
+                return Response.json({ results: [{ id: groupId, type: 6, group_count: 2 }] });
+            if (pathname === '/3/tv/episode_group/' + groupId) {
+                groupReads++;
+                return Response.json({
+                    groups: [groupedSeason('1st Season', 1), groupedSeason('2nd Season', 26)],
+                });
+            }
+            if (pathname === '/v1/user/me') return Response.json({ sub: 'test-account' });
+            if (pathname === '/userres/v1/file/get_file_list')
+                return folders.read(JSON.parse(options.body).parentId);
+            if (pathname === '/userres/v1/file/create_dir') return folders.mkdir(JSON.parse(options.body));
+            if (pathname === '/cloudcollection/v1/resolve_res')
+                return Response.json({
+                    data: { btResInfo: { subfiles: [{ fileName: filename, fileIndex: 4, fileSize: 1000 }] } },
+                });
+            assert.equal(pathname, '/cloudcollection/v1/create_task');
+            submitted.push(JSON.parse(options.body));
+            return Response.json({ data: { taskId: 'group-task' } });
+        },
+        ({ url, onload }) => {
+            const [, season, number] = /:(\d+):(\d+)\.json$/.exec(url);
+            catalog.push(season + ':' + number);
+            const candidate = (tag, hash, title = '💾 1 GB') => ({
+                infoHash: hash.repeat(40),
+                fileIdx: 4,
+                behaviorHints: { filename: 'Shangri-La Frontier.' + tag + '.mkv' },
+                title,
+            });
+            const streams =
+                season === '2'
+                    ? [
+                          candidate('S02E03', 'a', '💾 9 GB'),
+                          candidate('S02E' + number.padStart(2, '0'), 'b'),
+                          candidate('S02E' + number.padStart(2, '0'), 'd', '💾 0.5 GB'),
+                      ]
+                    : number === '25'
+                      ? [candidate('S01E25', 'c')]
+                      : [];
+            onload({ status: 200, response: { streams } });
+        },
+        { location: { href: 'https://www.guangyapan.com/#/home/all/42-TV' } }
+    );
+    matcher.capture.token = 'test-token';
+    const logs = [];
+    const { input, form, results } = setupImportForm(matcher, logs);
+    input.value = title;
+    await form.onsubmit({ preventDefault() {} });
+    const [season] = results.cards;
+    await season.episodeForm.onsubmit({ preventDefault() {} });
+    assert.equal(groupReads, 1);
+    assert.deepEqual(catalog.sort(), ['1:25', '1:26', '1:27', '1:50', '1:51', '2:1', '2:2', '2:25']);
+    const [first, mapped, next, last, uncovered] = season.entries.rows;
+    assert.match(first.filename.textContent, /S01E25/);
+    assert.equal(mapped.filename.textContent, filename);
+    assert.match(next.filename.textContent, /S02E02/);
+    assert.match(last.filename.textContent, /S02E25/);
+    assert.match(uncovered.status.textContent, /无符合规则/);
+    assert.match(logs.join('\n'), /剧集分组补查.*第 1 季第 26 集 → S2E1/);
+    await mapped.next.onclick();
+    assert.match(mapped.resource.textContent, /0\.5 GB/);
+    await mapped.button.onclick();
+    assert.equal(submitted.length, 1);
+    assert.equal(folders.created.at(-1).dirName, 'Season 01');
+    assert.deepEqual(submitted[0].fileIndexes, [4]);
+    const [[, receipt]] = storage.get('guangya-movie-imports-v1');
+    assert.equal(receipt.season, 1);
+    assert.equal(receipt.episode, 26);
+});
+
 test('a year search displays only regular seasons that premiered in that year', async () => {
     const matcher = loadMatcher(new Map(), async (url) => {
         const { pathname, searchParams } = new URL(url);

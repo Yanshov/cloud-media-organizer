@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      2.0.25
+// @version      2.0.26
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
   'use strict';
-  const VERSION = '2.0.25';
+  const VERSION = '2.0.26';
   const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
   const nativeFetch = page.fetch.bind(page);
   const capture = { token: '' };
@@ -4625,7 +4625,12 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
     }
     return matches.flatMap((match) => (replacements.has(match) ? replacements.get(match) || [] : match));
   }
-  function selectMovieRelease(streams, excludedHashes = /* @__PURE__ */ new Set(), episode) {
+  function selectMovieRelease(
+    streams,
+    excludedHashes = /* @__PURE__ */ new Set(),
+    episode,
+    releaseEpisode = episode
+  ) {
     let best;
     for (const entry of streams) {
       const hash = entry?.infoHash;
@@ -4635,8 +4640,17 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
       if (typeof filename !== 'string' || mediaBonusName(filename)) continue;
       const format = filename.match(/\.(mkv|mp4)$/i)?.[1].toLowerCase();
       if (!format) continue;
-      if (episode && !subtitleEpisodeIdentity(filename.split(/[\\/]/).at(-1).slice(0, -4), episode).matched)
-        continue;
+      if (episode) {
+        const stem = filename.split(/[\\/]/).at(-1).slice(0, -4);
+        const identity = subtitleEpisodeIdentity(stem, releaseEpisode);
+        if (
+          !identity.matched ||
+          (releaseEpisode !== episode &&
+            identity.sourceSeason == null &&
+            !subtitleEpisodeIdentity(stem, episode).matched)
+        )
+          continue;
+      }
       const details = [entry.title, entry.description]
         .filter((value) => typeof value === 'string')
         .join('\n');
@@ -5210,6 +5224,62 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
       seasons: detail.seasons,
     };
   }
+  async function loadImportEpisodeGroups(client, work, season, check) {
+    const byId = new Map(
+      work.seasonEpisodes
+        .filter(({ id }) => Number.isSafeInteger(id) && id > 0)
+        .map((episode) => [episode.id, episode])
+    );
+    const mapped = /* @__PURE__ */ new Map();
+    if (!byId.size) return mapped;
+    const { results } = await client.get('/tv/' + work.id + '/episode_groups');
+    check();
+    const alternatives = (Array.isArray(results) ? results : []).filter(
+      ({ type, group_count, id }) => [1, 6, 7].includes(type) && group_count > 1 && /^[a-f0-9]{24}$/i.test(id)
+    );
+    for (const { id } of alternatives) {
+      const { groups } = await client.get('/tv/episode_group/' + id);
+      check();
+      if (!Array.isArray(groups)) continue;
+      const numbered = groups
+        .flatMap(({ name, episodes }) => {
+          const label = String(name || '')
+            .normalize('NFKC')
+            .trim();
+          const match = /^(?:season\s+(\d+)|(\d+)(?:st|nd|rd|th)\s+season|第\s*(\d+)\s*季)$/i.exec(label);
+          if (!match || !Array.isArray(episodes) || !episodes.length) return [];
+          const episodeNumbers = new Set(episodes.map(({ order }) => order + 1));
+          if (episodeNumbers.size !== episodes.length || episodes.some((_, i) => !episodeNumbers.has(i + 1)))
+            return [];
+          return [{ season_number: Number(match[1] || match[2] || match[3]), episodes }];
+        })
+        .sort((a, b) => a.season_number - b.season_number);
+      if (numbered.length < 2 || numbered.some(({ season_number }, i) => season_number !== i + 1)) continue;
+      const seasons = numbered.map(({ season_number, episodes }) => ({
+        season_number,
+        episode_count: episodes.length,
+      }));
+      for (const { season_number, episodes } of numbered) {
+        for (const entry of episodes) {
+          const target = byId.get(entry.id);
+          if (!target || entry.season_number !== season || entry.episode_number !== target.episode_number)
+            continue;
+          const key = target.episode_number;
+          const previous = mapped.get(key);
+          const episode = entry.order + 1;
+          if (
+            previous === null ||
+            (previous && (previous.season !== season_number || previous.episode !== episode))
+          ) {
+            mapped.set(key, null);
+            continue;
+          }
+          mapped.set(key, { tv: true, season: season_number, episode, seasons });
+        }
+      }
+    }
+    return mapped;
+  }
   function createMovieImportTaskList(panel, button) {
     const summary = panel.querySelector('#movieImportTaskSummary');
     const list = panel.querySelector('#movieImportTaskList');
@@ -5329,15 +5399,15 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
       );
       return work;
     };
-    const fetchReleases = subtitleRequestPool(0, 3, async (work, check) => {
+    const fetchReleases = subtitleRequestPool(0, 3, async (work, check, releaseEpisode = work.episode) => {
       check();
       const started = Date.now();
-      const streams = await searchTorrentioMovie(work.imdbId, work.episode);
+      const streams = await searchTorrentioMovie(work.imdbId, releaseEpisode);
       check();
       log(
         'Torrentio 查询 · ' +
           work.title +
-          (work.episode ? ' · S' + work.episode.season + 'E' + work.episode.episode : '') +
+          (releaseEpisode ? ' · S' + releaseEpisode.season + 'E' + releaseEpisode.episode : '') +
           ' · ' +
           elapsed(started) +
           ' · 返回 ' +
@@ -5352,7 +5422,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
       isCurrent,
       episode,
       onChange = () => {},
-      getContext = importContext
+      getContext = importContext,
+      loadReleaseEpisode
     ) => {
       const row = releaseTemplate.content.firstElementChild.cloneNode(true);
       const heading = row.querySelector('h5');
@@ -5366,8 +5437,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
       const history = [];
       const seen = /* @__PURE__ */ new Set();
       const feedback = /* @__PURE__ */ new Map();
+      const cachedReleases = /* @__PURE__ */ new Map();
       let work,
-        cachedReleases,
         position = 0,
         busy = false,
         episodeHandled = false;
@@ -5410,6 +5481,18 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         status.title = result?.detail || '';
         updateControls();
       };
+      const findRelease = async (releaseEpisode, next = false) => {
+        const cached = cachedReleases.get(releaseEpisode);
+        if (cached && Date.now() < cached.expiresAt) {
+          const candidate = selectMovieRelease(cached.streams, seen, work.episode, releaseEpisode);
+          if (candidate) return candidate;
+        }
+        if (next) log('重新搜索下一候选 · ' + title + ' · 已排除 ' + seen.size + ' 个已展示种子');
+        cachedReleases.delete(releaseEpisode);
+        const streams = await fetchReleases(work, checkCurrent, releaseEpisode);
+        cachedReleases.set(releaseEpisode, { streams, expiresAt: Date.now() + 6e4 });
+        return selectMovieRelease(streams, seen, work.episode, releaseEpisode);
+      };
       const searchRelease = async (next = false, keepCurrent = false) => {
         if (!isCurrent() || busy) return;
         if (next && history[position + 1]) {
@@ -5422,15 +5505,14 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         try {
           work ?? (work = await loadWork2(checkCurrent));
           checkCurrent();
-          let candidate;
-          if (cachedReleases && Date.now() < cachedReleases.expiresAt)
-            candidate = selectMovieRelease(cachedReleases.streams, seen, work.episode);
-          if (!candidate) {
-            if (next) log('重新搜索下一候选 · ' + title + ' · 已排除 ' + seen.size + ' 个已展示种子');
-            cachedReleases = null;
-            const streams = await fetchReleases(work, checkCurrent);
-            cachedReleases = { streams, expiresAt: Date.now() + 6e4 };
-            candidate = selectMovieRelease(streams, seen, work.episode);
+          let candidate = await findRelease(work.episode, next);
+          if (!candidate && loadReleaseEpisode) {
+            const alternate = await loadReleaseEpisode(work);
+            checkCurrent();
+            if (alternate && (alternate.season !== episode.season || alternate.episode !== episode.episode)) {
+              log('剧集分组补查 · ' + title + ' → S' + alternate.season + 'E' + alternate.episode);
+              candidate = await findRelease(alternate);
+            }
           }
           if (!candidate) {
             if (!keepCurrent) {
@@ -5683,6 +5765,22 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         loaded = false,
         busy = false,
         autoSelectFailures = false;
+      let episodeGroups;
+      const loadReleaseEpisode = async (work) => {
+        if (season === 0) return;
+        const check = () => {
+          if (!isCurrent()) throw new Error('搜索已更新');
+        };
+        episodeGroups ??
+          (episodeGroups = loadImportEpisodeGroups(client, work, season, check).catch((error) => {
+            check();
+            log('TMDB 剧集分组读取失败 · ' + match.title + ' · ' + error.message);
+            episodeGroups = void 0;
+            return null;
+          }));
+        const mapped = await episodeGroups;
+        return mapped?.get(work.episode.episode);
+      };
       const selectableRows = () => seasonRows.filter(({ selection }) => !selection.disabled);
       const failedRows = () => selectableRows().filter((row) => row.importStage() === 'failed');
       const updateControls = (manualSelection = false) => {
@@ -5765,7 +5863,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 isCurrent,
                 episode,
                 updateControls,
-                seasonImportContext
+                seasonImportContext,
+                loadReleaseEpisode
               );
             });
             loaded = true;
