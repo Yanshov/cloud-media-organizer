@@ -1348,6 +1348,87 @@ test('season search uses a TMDB episode group for missing resources and keeps th
     assert.equal(receipt.episode, 26);
 });
 
+test('season search uses verified Shangri-La Frontier numbering when TMDB returns no groups', async () => {
+    const title = '香格里拉边境';
+    const episodes = Array.from({ length: 51 }, (_, index) => ({
+        id: 10001 + index,
+        season_number: 1,
+        episode_number: index + 1,
+        air_date: new Date(Date.parse('2024-10-13') + (index - 25) * 604800000).toISOString().slice(0, 10),
+    }));
+    const requests = [];
+    const matcher = loadMatcher(
+        new Map(),
+        async (url) => {
+            const { pathname, searchParams } = new URL(url);
+            switch (pathname) {
+                case '/3/search/multi':
+                    return Response.json({
+                        results: [
+                            { id: 205050, name: title, media_type: 'tv', first_air_date: '2023-10-01' },
+                        ],
+                    });
+                case '/3/tv/205050':
+                    return Response.json({
+                        id: 205050,
+                        name: title,
+                        seasons: [{ season_number: 1, episode_count: 51 }],
+                    });
+                case '/3/tv/205050/season/1':
+                    return Response.json({ episodes });
+                case '/3/tv/205050/external_ids':
+                    return Response.json({ imdb_id: 'tt28776190' });
+                case '/3/tv/205050/episode_groups':
+                    assert.equal(searchParams.get('language'), 'en-US');
+                    return Response.json({ results: [] });
+                default:
+                    assert.fail(pathname);
+            }
+        },
+        ({ url, onload }) => {
+            const [, season, number] = /tt28776190:(\d+):(\d+)\.json$/.exec(url);
+            requests.push(season + ':' + number);
+            const streams =
+                Number(number) > 25
+                    ? []
+                    : [
+                          {
+                              infoHash: 'a'.repeat(40),
+                              fileIdx: 0,
+                              behaviorHints: {
+                                  filename:
+                                      'Shangri-La Frontier.S0' +
+                                      season +
+                                      'E' +
+                                      number.padStart(2, '0') +
+                                      '.mkv',
+                              },
+                              title: '💾 1 GB',
+                          },
+                      ];
+            onload({ status: 200, response: { streams } });
+        }
+    );
+    const { input, form, results } = setupImportForm(matcher, []);
+    input.value = title;
+    await form.onsubmit({ preventDefault() {} });
+    const [season] = results.cards;
+    await season.episodeForm.onsubmit({ preventDefault() {} });
+    assert.equal(season.summary.textContent, '找到资源 50/51 集');
+    const rows = season.entries.rows;
+    assert.match(rows[24].filename.textContent, /S01E25/);
+    assert.match(rows[25].filename.textContent, /S02E01/);
+    assert.match(rows[49].filename.textContent, /S02E25/);
+    assert.match(rows[50].status.textContent, /无符合规则/);
+    assert.deepEqual(
+        requests
+            .filter((item) => item.startsWith('2:'))
+            .map((item) => Number(item.slice(2)))
+            .sort((a, b) => a - b),
+        Array.from({ length: 25 }, (_, index) => index + 1)
+    );
+});
+
 test('a year search displays only regular seasons that premiered in that year', async () => {
     const matcher = loadMatcher(new Map(), async (url) => {
         const { pathname, searchParams } = new URL(url);

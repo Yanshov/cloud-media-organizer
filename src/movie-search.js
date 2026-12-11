@@ -869,6 +869,27 @@ async function loadImportWork(client, match, season, check) {
     };
 }
 
+// https://www.themoviedb.org/tv/205050/episode_group/670ae22cb15d97b1a93c2deb
+
+function verifiedTorrentioEpisode(work) {
+    const { season, episode } = work.episode;
+    if (work.id !== 205050 || work.imdbId !== 'tt28776190' || season !== 1 || episode < 26 || episode > 50)
+        return;
+    const original = work.seasonEpisodes.find(({ episode_number }) => episode_number === episode);
+    const releaseNumber = episode - 25;
+    const airDate = new Date(Date.UTC(2024, 9, 13 + (releaseNumber - 1) * 7)).toISOString().slice(0, 10);
+    if (original?.air_date !== airDate) return;
+    return {
+        tv: true,
+        season: 2,
+        episode: releaseNumber,
+        seasons: [
+            { season_number: 1, episode_count: 25 },
+            { season_number: 2, episode_count: 25 },
+        ],
+    };
+}
+
 /** Maps explicitly named alternate seasons onto the main TMDB season by episode ID. */
 async function loadImportEpisodeGroups(client, work, season, check) {
     const byId = new Map(
@@ -878,14 +899,15 @@ async function loadImportEpisodeGroups(client, work, season, check) {
     );
     const mapped = new Map();
     if (!byId.size) return mapped;
-    const { results } = await client.get('/tv/' + work.id + '/episode_groups');
+    const language = { language: 'en-US' };
+    const { results } = await client.get('/tv/' + work.id + '/episode_groups', language);
     check();
     const alternatives = (Array.isArray(results) ? results : []).filter(
         ({ type, group_count, id }) =>
             [1, 6, 7].includes(type) && group_count > 1 && /^[a-f0-9]{24}$/i.test(id)
     );
     for (const { id } of alternatives) {
-        const { groups } = await client.get('/tv/episode_group/' + id);
+        const { groups } = await client.get('/tv/episode_group/' + id, language);
         check();
         if (!Array.isArray(groups)) continue;
         const numbered = groups
@@ -1455,6 +1477,8 @@ function initMovieSearch(ui, log, processImport) {
         let episodeGroups;
         const loadReleaseEpisode = async (work) => {
             if (season === 0) return;
+            const verified = verifiedTorrentioEpisode(work);
+            if (verified) return verified;
             const check = () => {
                 if (!isCurrent()) throw new Error('搜索已更新');
             };

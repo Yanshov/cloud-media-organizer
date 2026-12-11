@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      2.0.26
+// @version      2.0.27
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
   'use strict';
-  const VERSION = '2.0.26';
+  const VERSION = '2.0.27';
   const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
   const nativeFetch = page.fetch.bind(page);
   const capture = { token: '' };
@@ -5224,6 +5224,24 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
       seasons: detail.seasons,
     };
   }
+  function verifiedTorrentioEpisode(work) {
+    const { season, episode } = work.episode;
+    if (work.id !== 205050 || work.imdbId !== 'tt28776190' || season !== 1 || episode < 26 || episode > 50)
+      return;
+    const original = work.seasonEpisodes.find(({ episode_number }) => episode_number === episode);
+    const releaseNumber = episode - 25;
+    const airDate = new Date(Date.UTC(2024, 9, 13 + (releaseNumber - 1) * 7)).toISOString().slice(0, 10);
+    if (original?.air_date !== airDate) return;
+    return {
+      tv: true,
+      season: 2,
+      episode: releaseNumber,
+      seasons: [
+        { season_number: 1, episode_count: 25 },
+        { season_number: 2, episode_count: 25 },
+      ],
+    };
+  }
   async function loadImportEpisodeGroups(client, work, season, check) {
     const byId = new Map(
       work.seasonEpisodes
@@ -5232,13 +5250,14 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
     );
     const mapped = /* @__PURE__ */ new Map();
     if (!byId.size) return mapped;
-    const { results } = await client.get('/tv/' + work.id + '/episode_groups');
+    const language = { language: 'en-US' };
+    const { results } = await client.get('/tv/' + work.id + '/episode_groups', language);
     check();
     const alternatives = (Array.isArray(results) ? results : []).filter(
       ({ type, group_count, id }) => [1, 6, 7].includes(type) && group_count > 1 && /^[a-f0-9]{24}$/i.test(id)
     );
     for (const { id } of alternatives) {
-      const { groups } = await client.get('/tv/episode_group/' + id);
+      const { groups } = await client.get('/tv/episode_group/' + id, language);
       check();
       if (!Array.isArray(groups)) continue;
       const numbered = groups
@@ -5768,6 +5787,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
       let episodeGroups;
       const loadReleaseEpisode = async (work) => {
         if (season === 0) return;
+        const verified = verifiedTorrentioEpisode(work);
+        if (verified) return verified;
         const check = () => {
           if (!isCurrent()) throw new Error('搜索已更新');
         };
