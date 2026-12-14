@@ -238,23 +238,43 @@ private fun Details(m: SearchModel, item: JSONObject) {
 private fun ReleaseCard(row: Episode, idle: Boolean, next: () -> Unit) {
     val clipboard = LocalClipboardManager.current
     val candidate = row.current
+    val movie = row.number == 0
+    fun copyLink(item: JSONObject) = clipboard.setText(AnnotatedString(item.text("magnet")))
     Column(Modifier.fillMaxWidth().background(panel, RoundedCornerShape(16.dp)).padding(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            if (row.number != 0) {
+            if (movie) {
+                Text(row.title, Modifier.weight(1f).padding(start = 4.dp), fontWeight = FontWeight.Bold)
+                if (candidate == null) {
+                    Button(next, enabled = idle) {
+                        if (row.busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        else Icon(Icons.Default.Search, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (row.busy) "查找中…" else if (row.issue.isEmpty()) "查找资源" else "重新查找")
+                    }
+                } else Button({ copyLink(candidate) }) { Text("复制链接") }
+            } else {
                 Checkbox(row.selected, { row.selected = it }, enabled = idle)
                 Text("E%02d  ".format(row.number), color = mint)
+                Text(row.title, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
-            Text(row.title, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         if (candidate != null) {
             val pixels = candidate.optInt("resolution")
-            Text((if (pixels > 0) "${pixels}p  ·  " else "") + candidate.text("label"), color = mint)
+            val summary = (if (pixels > 0) "${pixels}p  ·  " else "") + candidate.text("label")
+            if (movie) {
+                Text(summary, Modifier.padding(vertical = 6.dp)
+                    .background(mint.copy(alpha = 0.1f), RoundedCornerShape(8.dp)).padding(10.dp, 5.dp),
+                    color = mint, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            } else Text(summary, color = mint)
             Text(candidate.text("filename"), fontSize = 13.sp, lineHeight = 18.sp, color = muted)
         }
         if (row.issue.isNotEmpty()) Text(row.issue, color = MaterialTheme.colorScheme.error)
+        if (movie && candidate == null) return@Column
         Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
             if (candidate != null) {
-                TextButton({ clipboard.setText(AnnotatedString(candidate.text("magnet"))) }) { Text("复制链接") }
+                if (movie) Text("候选 ${row.index + 1}", Modifier.weight(1f).align(Alignment.CenterVertically),
+                    color = muted, fontSize = 13.sp)
+                else TextButton({ copyLink(candidate) }) { Text("复制链接") }
                 TextButton({ row.index--; row.issue = "" }, enabled = idle && row.index > 0) { Text("上一个") }
             }
             TextButton(next, enabled = idle) {
