@@ -382,6 +382,7 @@ function subtitleWorkIdentity(parsed, fields, name) {
         Number.isInteger(fileEpisode) && fileEpisode > 0 && fileEpisode === Number(numbered?.[2]);
     if (
         numbered &&
+        !aliases.has(fileTitle) &&
         !episodeNumber &&
         [...aliases].some((alias) => {
             const targetNumbered = alias.match(/^(.*?\D)(\d{1,2})?$/);

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      2.0.30
+// @version      2.0.31
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
   'use strict';
-  const VERSION = '2.0.30';
+  const VERSION = '2.0.31';
   const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
   const nativeFetch = page.fetch.bind(page);
   const capture = { token: '' };
@@ -8471,6 +8471,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
       Number.isInteger(fileEpisode) && fileEpisode > 0 && fileEpisode === Number(numbered?.[2]);
     if (
       numbered &&
+      !aliases.has(fileTitle) &&
       !episodeNumber &&
       [...aliases].some((alias) => {
         const targetNumbered = alias.match(/^(.*?\D)(\d{1,2})?$/);

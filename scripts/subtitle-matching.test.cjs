@@ -4106,6 +4106,26 @@ test('multi-season Mahouka archive matches the real Visitor Arc filenames to sea
     assert.equal(matcher.matchSubtitleImport(third, both, archive, { manual: true }).row, both[2]);
 });
 
+test('an exact series alias wins over its numbered aliases for season 3 archive members', () => {
+    const matcher = loadMatcher();
+    const title = 'Mahouka Koukou no Rettousei';
+    const name = '[DMG&SumiSora&VCB-Studio] ' + title + ' S3 [01][Ma10p_1080p][x265_flac_aac].chs.ass';
+    const row = {
+        node: { name: '[Moxie] ' + title + ' - S03E01 (BD Remux 1080p FLAC 2.0) [AC08B90D].mkv' },
+        parsed: {
+            query: '魔法科高校的劣等生',
+            aliases: [title, title + ' 2', title + ' 3'],
+            tv: true,
+            season: 3,
+            episode: 1,
+        },
+    };
+    const match = (member) => matcher.matchSubtitleImport(member, [row], 'sc.zip', { manual: true });
+    assert.equal(match(name).row, row);
+    assert.equal(match(name.replace('S3 [01]', 'S2 [01]')).outOfScope, true);
+    assert.match(match(name.replace(title, title + ' 4')).reason, /片名续集编号不符/);
+});
+
 test('a season subfolder disambiguates an archive that spans multiple seasons', () => {
     const matcher = loadMatcher();
     const name = '[Moozzi2] Saiki Kusuo no Sainan - 10 (BD 1920x1080 x.264 Flac).sc.ass';
