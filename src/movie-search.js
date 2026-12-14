@@ -897,11 +897,7 @@ function initMovieSearch(ui, log, processImport) {
                 }
                 submitting.add(key);
                 reservedKey = key;
-                const updateDesktop = addTask({ work, candidate });
-                updateTask = (message, stage, id) => {
-                    updateDesktop(message, stage, id);
-                    context.progress?.(candidate.episode?.episode ?? 0, stage, id, message);
-                };
+                updateTask = addTask({ work, candidate });
                 updateTask('正在解析资源', 'submitting');
                 const receipt = await importMovieRelease(candidate, folder, session, requestJson, log);
                 const { taskId } = receipt;
@@ -1012,12 +1008,6 @@ function initMovieSearch(ui, log, processImport) {
             selection,
             advanceCandidate: () => searchRelease(true, true),
             importCandidate,
-            importVerified(verified, candidate, context) {
-                work = verified;
-                history.push(candidate);
-                showCandidate(candidate);
-                return importCandidate(context);
-            },
             hasCandidate: () => history.length > 0,
             canBatchImport: () => (!episodeHandled || importStage === 'failed') && !importButton.disabled,
             importStage: () => importStage,
@@ -1034,70 +1024,6 @@ function initMovieSearch(ui, log, processImport) {
             throw new Error('入库名称过长或包含不允许的字符');
         return { folder, token, importName, session: createGuangyaSession(token, folder.id) };
     };
-
-    initPhoneLink(
-        ui,
-        importContext,
-        async (job, bound, current, report) => {
-            const client = tmdbClient(ui.get('tmdbKey').value);
-            const batch = { submitting: true, phoneOptions: job.options };
-            const names = {
-                submitting: '正在提交',
-                waiting: '已提交，等待落盘',
-                checking: '检查字幕',
-                searching: '搜索字幕',
-                filling: '补齐字幕',
-                organizing: '正在整理',
-                complete: '处理完成',
-                attention: '需在网页核对',
-                failed: '入库失败',
-            };
-            const tasks = new Map();
-            const progress = (number, stage, id, message) => {
-                if (id) tasks.set(number, String(id));
-                const label =
-                    stage === 'complete'
-                        ? message.includes('回收站')
-                            ? '同名重复，本次文件已回收'
-                            : '已归档'
-                        : names[stage] || '处理中';
-                report(
-                    number,
-                    label + (tasks.has(number) ? ' · ' + tasks.get(number) : ''),
-                    ['complete', 'failed', 'attention', 'submitted'].includes(stage)
-                );
-            };
-            const context = { ...bound, importName: importContext(job.name).importName, batch, progress };
-            activeSubmissions++;
-            try {
-                await phoneCandidates(
-                    job,
-                    client,
-                    current,
-                    async (work, candidate, number) => {
-                        const row = createReleaseRow(work, () => work, current, work.episode);
-                        const result = await row.importVerified(work, candidate, context);
-                        if (result !== 'submitted')
-                            report(
-                                number,
-                                result === 'skipped'
-                                    ? '已有提交，请核对网页'
-                                    : result === 'uncertain'
-                                      ? '任务状态待核对'
-                                      : '入库失败，请核对网页',
-                                true
-                            );
-                    },
-                    report
-                );
-            } finally {
-                batch.submitting = false;
-                activeSubmissions--;
-                cleanImportFolders();
-            }
-        },
-        log
-    );
 
     /** Keeps each season's search, candidates, and import progress in its own card. */
     const createSeason = (match, client, isCurrent, seasonInfo) => {

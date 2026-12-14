@@ -17,7 +17,7 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-private object LocalKey {
+internal object LocalKey {
     private fun secret(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         val alias = "media.tmdb"
@@ -59,20 +59,23 @@ class SearchModel(app: Application) : AndroidViewModel(app) {
     var resetScroll by mutableStateOf(false)
     var driveOpen by mutableStateOf(false)
     var pending by mutableStateOf(emptyList<Episode>())
-    var links by mutableStateOf(emptyList<String>())
-    val prefs = app.getSharedPreferences("search", 0)
-    val link = DriveLink(viewModelScope)
-    var tasks by mutableStateOf(false)
-    var options by mutableStateOf(JSONObject(prefs.getString("options","{}")!!))
-    fun option(id: String, value: Any) {
-        options = JSONObject(options.toString()).put(id, value)
-        prefs.edit().putString("options", options.toString()).apply()
+    private val prefs = app.getSharedPreferences("search", 0)
+    val log = ActivityLog()
+    val drive = DriveModel(prefs, viewModelScope, log)
+    var refreshing by mutableStateOf(false)
+    fun refreshCatalog() {
+        if (!configured || !ready || action.isNotEmpty()) return
+        refreshing = true
+        send("catalog", JSONObject().put("query", submitted).put("refresh", true))
     }
     fun clearCache() {
         stop()
         catalog = emptyList()
-        submitted = ""
-        error = "历史和查询缓存已清理"
+        log.record("已清理 TMDB 查询缓存")
+        reloadCatalog()
+    }
+    private fun reloadCatalog() {
+        if (configured && ready) send("catalog", JSONObject().put("query", submitted))
     }
     private var key = runCatching { LocalKey.transform(prefs.getString("key", "")!!, false) }.getOrDefault("")
     var configured by mutableStateOf(key.isNotBlank())
@@ -94,7 +97,10 @@ class SearchModel(app: Application) : AndroidViewModel(app) {
     init {
         viewModelScope.launch {
             delay(8500)
-            if (!ready) error = "搜索引擎启动失败，请更新 Android System WebView 后重启"
+            if (!ready) {
+                error = "搜索引擎启动失败，请更新 Android System WebView 后重启"
+                log.record(error)
+            }
         }
     }
 
@@ -102,15 +108,18 @@ class SearchModel(app: Application) : AndroidViewModel(app) {
         val next = value.trim().replace(Regex("^Bearer\\s+", RegexOption.IGNORE_CASE), "")
         val encrypted = runCatching { LocalKey.transform(next, true) }.getOrNull() ?: return false
         prefs.edit().putString("key", encrypted).apply()
-        engine.cancel()
+        stop()
+        error = ""
         key = next
         configured = key.isNotEmpty()
+        log.record(if (configured) "已更新 TMDB 设置" else "已移除 TMDB 密钥")
         catalog = emptyList()
-        if (configured && ready) search(query)
+        reloadCatalog()
         return true
     }
 
     fun setHistory(values: List<String>) {
+        if (values.isEmpty()) log.record("已清除搜索历史")
         recent = values
         prefs.edit().putString("history", JSONArray(values).toString()).apply()
     }
@@ -118,6 +127,12 @@ class SearchModel(app: Application) : AndroidViewModel(app) {
     private fun send(name: String, data: JSONObject = JSONObject()) {
         error = ""
         action = name
+        log.record(when (name) {
+            "catalog" -> if (submitted.isBlank()) "读取本周热门" else "开始查询作品"
+            "season" -> "读取第 $season 季"
+            "resources" -> "查找资源 · ${data.getJSONArray("targets").length()} 项"
+            else -> "读取作品详情"
+        })
         engine.run(data.put("action", name), key)
     }
 
@@ -138,7 +153,7 @@ class SearchModel(app: Application) : AndroidViewModel(app) {
         submitted = query
         if (query.isNotEmpty()) setHistory((listOf(query) + recent).distinct().take(8))
         catalog = emptyList()
-        send("catalog", JSONObject().put("query", query))
+        reloadCatalog()
     }
 
     fun open(item: JSONObject) = send("detail", JSONObject().put("match", item))
@@ -179,9 +194,12 @@ class SearchModel(app: Application) : AndroidViewModel(app) {
                 row.index = row.history.lastIndex
             }
             row.busy = false
+            val label = if (row.number == 0) "电影" else "第 ${row.number} 集"
+            log.record(label + " · " + result.text("issue").ifBlank { "已找到资源" })
             row.issue = result.text("issue")
             return
         }
+        refreshing = false
         error = data.text("error")
         if (error.isEmpty()) when (action) {
             "catalog" -> catalog = data.list("items")
@@ -191,11 +209,16 @@ class SearchModel(app: Application) : AndroidViewModel(app) {
             }
             "season" -> episodes = data.list("items").map { Episode(it.getInt("number"), it.text("title")) }
         }
+        if (error.isNotEmpty()) log.record("操作失败 · " + error.take(120))
+        else if (action == "catalog") log.record("返回 ${catalog.size} 部作品")
+        else if (action == "season") log.record("第 $season 季 · 共 ${episodes.size} 集")
+        else if (action == "detail") log.record("作品详情已读取")
         episodes.forEach { it.busy = false }
         action = ""
     }
 
     fun stop() {
+        refreshing = false
         engine.cancel()
         action = ""
         episodes.forEach { it.busy = false }
@@ -209,5 +232,5 @@ class SearchModel(app: Application) : AndroidViewModel(app) {
         episodes = emptyList()
     }
 
-    override fun onCleared() { link.stop(); engine.close() }
+    override fun onCleared() { engine.close() }
 }

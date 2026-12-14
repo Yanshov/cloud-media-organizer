@@ -88,8 +88,8 @@ async function executeSearch(command, client, request, check, emit) {
                         release = await find(other);
                 }
                 if (release) {
-                    const { filename, hash, label, resolution, magnet } = release;
-                    emit({ number, release: { filename, hash, label, resolution, magnet } });
+                    const { filename, hash, label, resolution, magnet, fileIndex } = release;
+                    emit({ number, release: { filename, hash, label, resolution, magnet, fileIndex } });
                 } else emit({ number, issue: seen.length ? '没有更多候选' : '暂无符合条件的资源' });
             } catch (error) {
                 check();
@@ -139,6 +139,7 @@ window.onmessage = ({ ports: [port] }) => {
         };
         try {
             client ??= connect();
+            if (command.refresh) client.clearCache();
             const result = await executeSearch(command, client, request, check, emit);
             if (id === active) send({ id, ...result });
         } catch (error) {

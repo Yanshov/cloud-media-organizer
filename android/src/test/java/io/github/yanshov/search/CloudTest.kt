@@ -1,0 +1,89 @@
+package io.github.yanshov.search
+
+import okhttp3.*
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+class CloudTest {
+    @Test fun logKeepsLatest300AndClears() {
+        val log = ActivityLog()
+        repeat(305) { log.record("事件 $it") }
+        assertEquals(300, log.entries.size)
+        assertTrue(log.entries.first().endsWith("事件 304"))
+        assertTrue(log.entries.last().endsWith("事件 5"))
+        log.entries.clear()
+        assertTrue(log.entries.isEmpty())
+    }
+
+    @Test fun loginFailureDoesNotEchoResponse() {
+        val api = DriveApi("test", "", false, mock { """{"error":"sensitive-example"}""" })
+        val error = assertThrows(DriveError::class.java) { api.sendCode("test") }
+        assertFalse(error.message.orEmpty().contains("sensitive-example"))
+    }
+
+    private val release = JSONObject().put("filename","圆桌派.S02E02.mkv").put("fileIndex", 7).put("magnet","magnet:?demo")
+    private val sample = JSONObject("""{"subfiles":[{"fileName":"圆桌派.S02E01.mkv","fileIndex":1},{"isDir":true,"subfiles":[{"fileName":"圆桌派.S02E02.mkv","fileIndex":7}]}]}""")
+
+    @Test fun selectsOnlyRequestedIndex() {
+        val task = prepareCloudTask(release,sample,"123")
+        assertEquals("[7]",task.getJSONArray("fileIndexes").toString())
+        assertEquals("123",task.getString("parentId"))
+    }
+    @Test fun rejectsChangedEpisode() {
+        assertThrows(DriveError::class.java) { prepareCloudTask(release.put("fileIndex",1),sample,"") }
+    }
+    @Test fun rejectsDuplicateFileIndex() {
+        sample.getJSONArray("subfiles").getJSONObject(0).put("fileIndex",7)
+        assertThrows(DriveError::class.java) { prepareCloudTask(release,sample,"") }
+    }
+    @Test fun refusesUnverifiedSingleFile() {
+        assertThrows(DriveError::class.java) { prepareCloudTask(release,JSONObject().put("fileName","wrong.mkv"),"") }
+    }
+
+    private fun mock(handler: (Request)->String) = OkHttpClient.Builder().addInterceptor { chain ->
+        Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+            .body(handler(chain.request()).toResponseBody()).build()
+    }.build()
+
+    @Test fun developerListsAndRenames() {
+        val api = DriveApi("demo","dummy",false,mock { request ->
+            assertEquals("dapi.guangyapan.com",request.url.host)
+            assertNull(request.header("Authorization"))
+            assertEquals(128,request.header("sign")!!.length)
+            if (request.url.encodedPath.endsWith("rename")) """{"code":0}"""
+            else """{"code":0,"data":{"total":1,"list":[{"fileId":"234","fileName":"剧集","resType":2}]}}"""
+        })
+        val folder = api.files("",0).files.single()
+        assertTrue(folder.folder)
+        api.rename(folder,"剧集2")
+        assertThrows(IllegalStateException::class.java) { api.cloud("list_task",JSONObject()) }
+    }
+    @Test fun smsAndCloudCallsUseSeparateHosts() {
+        val client = mock { request ->
+            if (request.url.host == "account.guangyapan.com") {
+                assertNull(request.header("Authorization"))
+                when (request.url.encodedPath.substringAfterLast('/')) {
+                    "verification" -> """{"verification_id":"example"}"""
+                    "verify" -> """{"verification_token":"test-proof"}"""
+                    "signin" -> """{"access_token":"demo-session"}"""
+                    else -> error("unexpected")
+                }
+            } else {
+                assertEquals("api.guangyapan.com",request.url.host)
+                assertEquals("Bearer demo-session",request.header("Authorization"))
+                """{"code":0,"data":{"list":[],"total":0}}"""
+            }
+        }
+        val login = DriveApi("test","",false,client)
+        val id = login.sendCode("test")
+        val api = DriveApi("test",login.signIn("test",id,"test"),true,client)
+        assertEquals(0L,api.files("",0).total)
+        api.cloud("list_task",JSONObject())
+    }
+    @Test fun handlesBusinessFailure() {
+        val api = DriveApi("test","test",false,mock { """{"code":18025}""" })
+        assertThrows(DriveError::class.java) { api.files("",0) }
+    }
+}
