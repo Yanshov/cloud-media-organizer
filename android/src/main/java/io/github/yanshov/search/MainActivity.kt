@@ -171,7 +171,7 @@ private fun KeyDialog(m: SearchModel, dismiss: () -> Unit) {
     var input by remember { mutableStateOf("") }
     var failed by remember { mutableStateOf(false) }
     fun save(value: String) { if (m.save(value)) dismiss() else failed = true }
-    AlertDialog(onDismissRequest = dismiss, title = { Text("设置 · v0.3.0") }, text = {
+    AlertDialog(onDismissRequest = dismiss, title = { Text("设置 · v0.3.1") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(if (m.configured) "已保存密钥。输入新密钥可以替换。" else "填写 TMDB API Key 或 Read Access Token，仅保存在这台设备。")
             OutlinedTextField(input, { input = it }, singleLine = true, label = { Text("TMDB 密钥") },

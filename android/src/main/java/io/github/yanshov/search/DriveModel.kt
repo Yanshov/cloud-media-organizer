@@ -4,35 +4,52 @@ import android.content.SharedPreferences
 import androidx.compose.runtime.*
 import kotlinx.coroutines.*
 import org.json.JSONArray
+import java.util.UUID
 
 class DriveModel(private val prefs: SharedPreferences, private val scope: CoroutineScope, private val log: ActivityLog) {
     val queue = CloudQueue(scope, log)
     private var challenge = ""
     var sentTo by mutableStateOf("")
     var seconds by mutableIntStateOf(0)
-    val direct get() = connected && loaded && api?.sms == true
+    val direct get() = connected && loaded && api != null
+    private val device by lazy {
+        prefs.getString("loginDevice", null) ?: UUID.randomUUID().toString().replace("-", "").also {
+            prefs.edit().putString("loginDevice", it).apply()
+        }
+    }
+    var loginApp by mutableStateOf(prefs.getString("loginApp", "").orEmpty())
+        private set
+
+    fun configure(id: String) {
+        if (busy || connected || (id.isNotEmpty() && !validLoginApp(id))) return
+        prefs.edit().putString("loginApp", id).apply()
+        loginApp = id
+        error = ""
+        sentTo = ""
+        challenge = ""
+    }
     val location get() = path.joinToString(" / ") { it.name }.ifEmpty { "全部文件" }
 
     fun submit(rows: List<Episode>) {
         if (direct && !busy) queue.start(api!!, path, rows.mapNotNull { it.current })
     }
 
-    fun send(id: String, phone: String) = runTask("短信请求失败，请检查网络与客户端权限") {
+    fun send(phone: String) = runTask("短信请求失败，请检查网络与客户端权限") {
         if (seconds > 0) return@runTask
         sentTo = ""
-        challenge = withContext(Dispatchers.IO) { DriveApi(id, "").sendCode(phone) }
+        challenge = withContext(Dispatchers.IO) { DriveApi(loginApp).sendCode(phone, device) }
         log.record("已请求短信验证")
-        sentTo = id + ":" + phone
+        sentTo = phone
         seconds = 60
         scope.launch { while (seconds > 0) { delay(1000); seconds-- } }
     }
 
-    fun login(id: String, phone: String, code: String) = runTask("验证失败，请检查验证码和网络") {
-        if (sentTo != id + ":" + phone) throw DriveError("号码或客户端已变更，请重新获取验证码")
-        val access = withContext(Dispatchers.IO) { DriveApi(id, "").signIn(phone, challenge, code) }
+    fun login(phone: String, code: String) = runTask("验证失败，请检查验证码和网络") {
+        if (sentTo != phone) throw DriveError("号码或客户端已变更，请重新获取验证码")
+        val access = withContext(Dispatchers.IO) { DriveApi(loginApp).signIn(phone, challenge, code, device) }
         challenge = ""
         sentTo = ""
-        save(id, access, true)
+        save(access)
     }
 
     private var api: DriveApi? = null
@@ -44,10 +61,25 @@ class DriveModel(private val prefs: SharedPreferences, private val scope: Corout
     var busy by mutableStateOf(false)
     var error by mutableStateOf("")
     var more by mutableStateOf(false)
-    var connected by mutableStateOf(prefs.contains("drive"))
+    var connected by mutableStateOf(prefs.contains("smsAccess"))
     var loaded by mutableStateOf(false)
 
-    init { if (connected) load() }
+    init {
+        if (prefs.contains("drive")) {
+            val old = runCatching { JSONArray(LocalKey.transform(prefs.getString("drive", "")!!, false)) }.getOrNull()
+            val change = prefs.edit().remove("drive")
+            if (old != null && old.optBoolean(2) && validLoginApp(old.optString(0)) && old.optString(1).isNotBlank()) {
+                val saved = runCatching { LocalKey.transform(old.getString(1), true) }.getOrNull()
+                if (saved != null) {
+                    loginApp = old.getString(0)
+                    change.putString("loginApp", loginApp).putString("smsAccess", saved)
+                    connected = true
+                }
+            }
+            change.apply()
+        }
+        if (connected) load()
+    }
 
     private fun runTask(fallback: String, task: suspend () -> Unit) {
         if (busy) return
@@ -62,17 +94,13 @@ class DriveModel(private val prefs: SharedPreferences, private val scope: Corout
         }
     }
 
-    fun connect(id: String, secret: String) = runTask("连接失败，请检查网络或设备安全设置") {
-        save(id, secret, false)
-    }
-
-    private suspend fun save(id: String, secret: String, sms: Boolean) {
-        val candidate = DriveApi(id, secret, sms)
+    private suspend fun save(access: String) {
+        val candidate = DriveApi(loginApp, access)
         val root = withContext(Dispatchers.IO) { candidate.files("", 0) }
-        val saved = LocalKey.transform(JSONArray(listOf(id, secret, sms)).toString(), true)
-        prefs.edit().putString("drive", saved).apply()
+        val saved = LocalKey.transform(access, true)
+        prefs.edit().putString("smsAccess", saved).apply()
         api = candidate
-        log.record(if (sms) "光鸭短信登录成功" else "光鸭开发者连接成功")
+        log.record("光鸭短信登录成功")
         connected = true
         display(root, emptyList(), 0)
     }
@@ -81,7 +109,7 @@ class DriveModel(private val prefs: SharedPreferences, private val scope: Corout
         if (busy || queue.running) return
         log.record("已断开光鸭")
         queue.clear()
-        prefs.edit().remove("drive").apply()
+        prefs.edit().remove("smsAccess").apply()
         api = null
         challenge = ""
         sentTo = ""
@@ -95,8 +123,8 @@ class DriveModel(private val prefs: SharedPreferences, private val scope: Corout
 
     fun load(target: List<DriveFile> = path, append: Boolean = false) = runTask("读取目录失败，请检查网络后重试") {
         if (api == null) {
-            val saved = JSONArray(LocalKey.transform(prefs.getString("drive", "")!!, false))
-            api = DriveApi(saved.getString(0), saved.getString(1), saved.optBoolean(2))
+            val access = LocalKey.transform(prefs.getString("smsAccess", "")!!, false)
+            api = DriveApi(loginApp, access)
         }
         val page = if (append) nextPage else 0
         val data = withContext(Dispatchers.IO) { api!!.files(target.lastOrNull()?.id.orEmpty(), page) }

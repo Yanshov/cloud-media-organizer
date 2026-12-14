@@ -18,8 +18,8 @@ class CloudTest {
     }
 
     @Test fun loginFailureDoesNotEchoResponse() {
-        val api = DriveApi("test", "", false, mock { """{"error":"sensitive-example"}""" })
-        val error = assertThrows(DriveError::class.java) { api.sendCode("test") }
+        val api = DriveApi("test", "", mock { """{"error":"sensitive-example"}""" })
+        val error = assertThrows(DriveError::class.java) { api.sendCode("test", "device") }
         assertFalse(error.message.orEmpty().contains("sensitive-example"))
     }
 
@@ -47,24 +47,51 @@ class CloudTest {
             .body(handler(chain.request()).toResponseBody()).build()
     }.build()
 
-    @Test fun developerListsAndRenames() {
-        val api = DriveApi("demo","dummy",false,mock { request ->
-            assertEquals("dapi.guangyapan.com",request.url.host)
-            assertNull(request.header("Authorization"))
-            assertEquals(128,request.header("sign")!!.length)
+    @Test fun rejectsMissingAndPersonalIdsBeforeSending() {
+        for (id in listOf("", "dvlp_example", "bad id")) {
+            val api = DriveApi(id, "", mock { error("unexpected network call") })
+            assertThrows(DriveError::class.java) { api.sendCode("example", "device") }
+        }
+    }
+    @Test fun interactiveChallengeStopsBeforeSending() {
+        var count = 0
+        val api = DriveApi("app", "", mock {
+            count++
+            """{"url":"https://example.invalid","captcha_token":"example"}"""
+        })
+        assertThrows(DriveError::class.java) { api.sendCode("example", "device") }
+        assertEquals(1, count)
+    }
+    @Test fun identifiesSms404() {
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val init = chain.request().url.encodedPath.endsWith("/init")
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(if (init) 200 else 404).message("mock")
+                .body("""{"captcha_token":"test"}""".toResponseBody()).build()
+        }.build()
+        val error = assertThrows(DriveError::class.java) { DriveApi("app", "", client).sendCode("example", "device") }
+        assertTrue(error.message.orEmpty().contains("发送短信 失败 · HTTP 404"))
+    }
+    @Test fun listsAndRenames() {
+        val api = DriveApi("demo","dummy",mock { request ->
+            assertEquals("api.guangyapan.com",request.url.host)
+            assertEquals("Bearer dummy", request.header("Authorization"))
             if (request.url.encodedPath.endsWith("rename")) """{"code":0}"""
             else """{"code":0,"data":{"total":1,"list":[{"fileId":"234","fileName":"剧集","resType":2}]}}"""
         })
         val folder = api.files("",0).files.single()
         assertTrue(folder.folder)
         api.rename(folder,"剧集2")
-        assertThrows(IllegalStateException::class.java) { api.cloud("list_task",JSONObject()) }
     }
     @Test fun smsAndCloudCallsUseSeparateHosts() {
         val client = mock { request ->
             if (request.url.host == "account.guangyapan.com") {
                 assertNull(request.header("Authorization"))
+                assertEquals("device", request.header("X-Device-Id"))
+                if (request.url.encodedPath.endsWith("/verification"))
+                    assertEquals("test-init", request.header("X-Captcha-Token"))
                 when (request.url.encodedPath.substringAfterLast('/')) {
+                    "init" -> """{"captcha_token":"test-init"}"""
                     "verification" -> """{"verification_id":"example"}"""
                     "verify" -> """{"verification_token":"test-proof"}"""
                     "signin" -> """{"access_token":"demo-session"}"""
@@ -76,14 +103,14 @@ class CloudTest {
                 """{"code":0,"data":{"list":[],"total":0}}"""
             }
         }
-        val login = DriveApi("test","",false,client)
-        val id = login.sendCode("test")
-        val api = DriveApi("test",login.signIn("test",id,"test"),true,client)
+        val login = DriveApi("test","",client)
+        val id = login.sendCode("test", "device")
+        val api = DriveApi("test",login.signIn("test",id,"test","device"),client)
         assertEquals(0L,api.files("",0).total)
         api.cloud("list_task",JSONObject())
     }
     @Test fun handlesBusinessFailure() {
-        val api = DriveApi("test","test",false,mock { """{"code":18025}""" })
+        val api = DriveApi("test","test",mock { """{"code":18025}""" })
         assertThrows(DriveError::class.java) { api.files("",0) }
     }
 }

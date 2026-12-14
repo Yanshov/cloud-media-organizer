@@ -14,31 +14,24 @@ import androidx.compose.ui.*
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 @Composable
 private fun DriveLogin(drive: DriveModel) {
-    var sms by remember { mutableStateOf(true) }
+    var setup by remember { mutableStateOf(false) }
     var digits by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
     val phone = "+86 " + digits
-    var client by remember { mutableStateOf("") }
-    var secret by remember { mutableStateOf("") }
+    val ready = validLoginApp(drive.loginApp)
     val focus = LocalFocusManager.current
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(22.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text("连接光鸭云盘", style = MaterialTheme.typography.headlineSmall)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(sms, { sms = true; drive.error = ""; client = ""; secret = "" }, { Text("短信登录") }, enabled = !drive.busy)
-            FilterChip(!sms, { sms = false; drive.error = ""; client = ""; code = "" }, { Text("开发者连接") }, enabled = !drive.busy)
-        }
-        Text(if (sms) "需要光鸭允许短信登录的客户端 ID。登录后，点入库直接提交到当前目录。"
-            else "在光鸭网页版「账号设置 → TOKEN 管理 → 成为开发者」获取本人的开发者凭据。需会员权限，仅浏览和改名。")
-        OutlinedTextField(client, { client = it.trim() }, Modifier.fillMaxWidth(),
-            label = { Text(if (sms) "客户端 ID · client_id" else "开发者 ID · client_id") }, singleLine = true, enabled = !drive.busy)
-        if (sms) {
+        Text("短信登录后，点入库直接提交到当前目录。")
+        if (!ready) {
+            Text("本机尚未配置光鸭短信登录应用，暂时无法发码。搜索、复制和分享资源仍可使用。")
+        } else {
             OutlinedTextField(digits, { digits = it.filter(Char::isDigit).take(11); code = "" },
                 Modifier.fillMaxWidth(), prefix = { Text("+86 ") }, label = { Text("手机号") },
                 singleLine = true, enabled = !drive.busy, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone))
@@ -46,25 +39,32 @@ private fun DriveLogin(drive: DriveModel) {
                 label = { Text("短信验证码") }, enabled = !drive.busy, singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                 trailingIcon = {
-                    TextButton({ drive.send(client, phone) },
-                        enabled = client.isNotBlank() && digits.length == 11 && !drive.busy && drive.seconds == 0) {
+                    TextButton({ drive.send(phone) },
+                        enabled = digits.length == 11 && !drive.busy && drive.seconds == 0) {
                         Text(if (drive.seconds > 0) "${drive.seconds} 秒" else "发送验证码")
                     }
                 })
-            Button({ focus.clearFocus(); drive.login(client, phone, code) }, Modifier.fillMaxWidth(),
-                enabled = !drive.busy && code.length >= 4 && drive.sentTo == client + ":" + phone) { Text("登录") }
+            Button({ focus.clearFocus(); drive.login(phone, code) }, Modifier.fillMaxWidth(),
+                enabled = !drive.busy && code.length >= 4 && drive.sentTo == phone) { Text("登录") }
             Text("验证码仅用于本次登录，登录授权在本机加密保存。若要求额外验证，请使用光鸭官方渠道。", style = MaterialTheme.typography.bodySmall)
-        } else {
-        OutlinedTextField(secret, { secret = it.trim() }, Modifier.fillMaxWidth(),
-            label = { Text("开发者密钥 · client_secret") }, singleLine = true, enabled = !drive.busy,
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
-        Text("凭据仅在本机用于连接你的云盘，验证成功后加密保存。请勿填写接收端 TOKEN 或账号密码。",
-            style = MaterialTheme.typography.bodySmall)
-        Button({ focus.clearFocus(); drive.connect(client, secret) }, Modifier.fillMaxWidth(),
-            enabled = !drive.busy && client.isNotBlank() && secret.isNotBlank()) {
-            Text(if (drive.busy) "正在读取根目录…" else "连接并查看文件")
         }
+        TextButton({ setup = true }, enabled = !drive.busy) { Text("登录应用设置") }
+        if (setup) {
+            var id by remember { mutableStateOf(drive.loginApp) }
+            AlertDialog(onDismissRequest = { setup = false }, title = { Text("登录应用设置") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("仅填写光鸭为此应用分配、允许短信登录的应用 ID。无需填写任何密钥。")
+                        OutlinedTextField(id, { id = it.trim() }, singleLine = true,
+                            label = { Text("登录应用 ID") }, isError = id.isNotEmpty() && !validLoginApp(id))
+                        if (id.isNotEmpty() && !validLoginApp(id)) Text("请检查格式，个人 TOKEN 管理里的 ID 不适用。")
+                    }
+                }, confirmButton = {
+                    TextButton({ drive.configure(id); code = ""; setup = false },
+                        enabled = validLoginApp(id) || (ready && id.isEmpty())) {
+                        Text(if (id.isEmpty() && ready) "清除" else "保存")
+                    }
+                }, dismissButton = { TextButton({ setup = false }) { Text("取消") } })
         }
         if (drive.error.isNotEmpty()) Text(drive.error)
     }
@@ -84,7 +84,7 @@ fun DrivePage(drive: DriveModel) {
         TextButton({ drive.load() }, enabled = !drive.busy) { Text("刷新") }
         TextButton({ disconnect = true }, enabled = !drive.busy && !drive.queue.running) { Text("断开") }
     }
-    if (drive.loaded) Text(if (drive.direct) "云添加目标 · 当前目录" else "开发者模式 · 浏览与改名", Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.bodySmall)
+    if (drive.loaded) Text("云添加目标 · 当前目录", Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.bodySmall)
     val crumbs = rememberScrollState()
     LaunchedEffect(path) { crumbs.scrollTo(crumbs.maxValue) }
     Row(Modifier.horizontalScroll(crumbs), verticalAlignment = Alignment.CenterVertically) {
