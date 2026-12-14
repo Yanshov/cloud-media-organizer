@@ -4,7 +4,6 @@ const workspaceIcons = {
     cinema: '<rect x="1" y="1" width="22" height="22" rx="6" stroke="none" fill="currentColor"/><path d="M6 7h12M10 11l5 3-5 3z" stroke="var(--button-text)" fill="var(--button-text)"/>',
     film: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M8 4l3 5m3-5 3 5M10 13l4 2-4 2z"/>',
     journal: '<rect x="4" y="3" width="16" height="18" rx="3"/><path d="M8 8h8m-8 4h8m-8 4h4"/>',
-    queue: '<path d="m3 6 2 2 3-4M3 13l2 2 3-4M3 20l2 2 3-4M12 6h9m-9 7h9m-9 7h9"/>',
     library: '<path d="M3 4h4v16H3zM10 4v16m3-15 4-1 4 15-4 1z"/>',
     emptyFilm:
         '<path d="M4 8 3 4l17-2 1 4zM4 8v11q0 2 2 2h13q2 0 2-2V8H4M8 3.5l3 3.6m3-4.4 3 3.7"/><path d="m10 12 5 2.5-5 2.5z" fill="currentColor"/>',
@@ -213,7 +212,17 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .workspace-movie-search button{padding:0 16px;height:40px;white-space:nowrap;flex:none}
 .movie-import-task h4,.movie-import-task p{margin:0}
 #movieImportTaskSummary,.movie-import-task-name,.movie-import-task-id{color:var(--muted);font-size:13px}
-#movieImportTaskSummary{margin:0 12px 0 auto}
+#movieImportTaskSummary{margin:0 var(--pad) 12px}
+.search-panel{display:flex;flex-direction:column;flex:1;min-height:0}
+.search-heading{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin:var(--pad)}
+.search-heading h3{padding:0}
+.search-tabs{display:flex;background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:3px}
+.search-tabs button{font-size:13px;background:transparent;border-color:transparent;color:var(--muted);padding:6px 12px}
+.search-tabs [aria-selected=true]{background:var(--surface);border-color:var(--border);color:var(--text);font-weight:600;box-shadow:0 1px 3px #0001}
+.search-nav{position:relative;display:flex}
+#searchButton{flex:1}
+#subtitlePane .search-nav #taskBadge{position:absolute;right:5px;top:50%;transform:translateY(-50%);justify-content:center;min-width:22px;min-height:22px;padding:2px 5px;border-radius:20px;background:var(--button);color:var(--button-text);font-size:12px}
+.search-nav:has(#taskBadge:not([hidden])) #searchButton{padding-right:40px}
 #movieImportTaskList{list-style:none;padding:0}
 .movie-import-task{display:grid;gap:3px;padding:8px 12px;overflow-wrap:anywhere;font-size:14px}
 .movie-import-task+.movie-import-task{border-top:1px solid var(--border)}
@@ -504,7 +513,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
     #workspaceSettings input,#workspaceSettings select{min-height:32px;padding-block:3px;margin-top:3px}
     #workspaceSettings .panel-actions{margin:3px 0}
 }
-#subtitlePane{grid-template-columns:clamp(178px,18cqw,252px) minmax(0,1fr);grid-template-rows:minmax(0,1fr);background:var(--surface)}
+#subtitlePane{grid-template-columns:180px minmax(0,1fr);grid-template-rows:minmax(0,1fr);background:var(--surface)}
 #subtitlePane>.workspace-card{border:0;border-radius:0;box-shadow:none;grid-column:2;grid-row:1}
 .workspace-sidebar{display:flex;flex-direction:column;min-height:0;gap:5px;padding:var(--pad) 12px;background:var(--panel);border-right:1px solid var(--border);overflow:auto;scrollbar-width:thin}
 .workspace-sidebar small{font-size:12px;color:var(--muted);margin:0 11px 4px}
@@ -516,8 +525,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 #subtitlePane .workspace-sidebar #subtitleImportDrop{padding:20px 5px;font-size:13px;background:var(--surface)}
 .workspace-sidebar #subtitleImportDrop strong{display:grid;justify-items:center;gap:8px;font-weight:500}
 .workspace-sidebar #subtitleImportDrop svg{width:24px;height:24px;margin:0}
-.workspace-sidebar #subtitleImportDrop span{font-size:11px}
-#selectionInfo{border-top:1px solid var(--border);margin-top:12px;padding:18px 10px 0;min-height:0;overflow:auto}
+.workspace-sidebar #subtitleImportDrop span{font-size:11px;word-spacing:-1px}
+#selectionInfo{border-top:1px solid var(--border);margin-top:12px;padding:18px 2px 0;min-height:0;overflow:auto}
 #selectionInfo:empty{display:none}
 #selectionInfo small{display:block;margin:0 0 8px}
 #subtitlePane #selectionInfo button{gap:5px;width:100%;font-size:13px;padding:8px 0}
@@ -579,7 +588,6 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .episode-line{gap:7px;grid-template-columns:16px 68px minmax(0,1fr) 15% 10% 72px;padding-inline:8px}
 #subtitlePane .tool-commandbar button{padding-inline:6px}
 .workspace-sidebar{padding-inline:9px}
-#selectionInfo{padding-inline:2px}
 #selectionInfo button svg{display:none}
 .workspace-sidebar #subtitleImportDrop span{display:none}
 }
@@ -616,14 +624,22 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         <div class="workspace-body">
           <nav class="workspace-sidebar" aria-label="工作区">
             <small>工作区</small>
-            <button id="organizeButton" type="button" aria-controls="organizeView">作品与字幕</button>
-            <button id="searchButton" type="button" aria-controls="searchView">影视搜索</button>
-            <button id="movieImportTaskButton" type="button" aria-controls="movieImportTasks"><span>入库任务</span></button>
-            <button id="previewButton" type="button" aria-controls="mediaPreviewPanel">整理预览</button>
+            <button id="organizeButton" type="button" aria-controls="organizeView">影视整理</button>
+            <div class="search-nav">
+              <button id="searchButton" type="button" aria-controls="searchView">资源搜索</button>
+              <button id="taskBadge" type="button" aria-controls="movieImportTasks" title="查看进行中的入库任务" hidden></button>
+            </div>
             <div id="selectionInfo"></div>
           </nav>
           <section id="searchView" class="workspace-card workspace-search-card" aria-labelledby="movieSearchTitle">
-            <h3 id="movieSearchTitle" class="workspace-card-title">影视搜索</h3>
+            <div class="search-heading">
+              <h3 id="movieSearchTitle" class="workspace-card-title">资源搜索</h3>
+              <div class="search-tabs" role="tablist" aria-label="资源搜索">
+                <button id="resultTab" type="button" role="tab" aria-controls="resultPanel">搜索结果</button>
+                <button id="movieImportTaskButton" type="button" role="tab" aria-controls="movieImportTasks"><span>入库任务</span></button>
+              </div>
+            </div>
+            <section id="resultPanel" class="search-panel" role="tabpanel" aria-labelledby="resultTab">
             <form id="movieSearch" class="workspace-movie-search" aria-label="搜索影视资源入库">
                 <input id="movieSearchQuery" type="search" placeholder="搜索片名或剧名" aria-label="电影名或剧名，可加年份" autocomplete="off" maxlength="160" required>
                 <button type="submit">搜索</button>
@@ -671,11 +687,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 </div></template>
             </section>
           </section>
-          <section id="movieImportTasks" class="workspace-card" aria-labelledby="movieImportTasksTitle" tabindex="-1" hidden>
-            <div class="workspace-log-header">
-                <h3 id="movieImportTasksTitle" class="workspace-card-title">入库任务</h3>
+          <section id="movieImportTasks" class="search-panel" role="tabpanel" aria-labelledby="movieImportTaskButton" hidden>
                 <p id="movieImportTaskSummary" role="status" hidden></p>
-            </div>
                 <ul id="movieImportTaskList" tabindex="0" aria-label="入库任务列表"></ul>
                 <template id="movieImportTaskRow"><li class="movie-import-task">
                     <h4></h4>
@@ -683,6 +696,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                     <p class="movie-import-task-status"></p>
                     <p class="movie-import-task-id" hidden></p>
                 </li></template>
+          </section>
           </section>
             <section id="subtitlePane" class="tool-pane" aria-labelledby="workspaceTitle" tabindex="0"></section>
             <section id="workspaceSettings" class="tool-pane" aria-labelledby="settingsTitle" hidden>
@@ -711,11 +725,9 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             workspaceTitle: 'cinema',
             organizeButton: 'library',
             searchButton: 'film',
-            previewButton: 'journal',
             movieSearchTitle: 'film',
             movieSearch: 'search',
             movieEmpty: 'emptyFilm',
-            movieImportTaskButton: 'queue',
             openDiagnostics: 'journal',
             settingsWorkspace: 'settings',
             closeWorkspace: 'x',
@@ -945,13 +957,36 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         const diagnostics = pane.querySelector('#subtitleDiagnostics');
         const sidebar = root.querySelector('.workspace-sidebar');
         const organizer = pane.querySelector('#organizeView');
-        const preview = pane.querySelector('#mediaPreviewPanel');
-        const previewButton = sidebar.querySelector('#previewButton');
         const drop = pane.querySelector('.subtitle-import-area');
         if (drop) sidebar.append(drop);
         header.querySelector('h2').after(movieSearch);
-        pane.prepend(sidebar, searchCard, movieImportTasks);
-        const views = [organizer, searchCard, movieImportTasks];
+        pane.prepend(sidebar, searchCard);
+        const views = [organizer, searchCard];
+        const taskBadge = sidebar.querySelector('#taskBadge');
+        const tabs = [...searchCard.querySelectorAll('[role="tab"]')];
+        const panels = tabs.map((tab) => root.getElementById(tab.getAttribute('aria-controls')));
+        const selectTab = (active) =>
+            tabs.forEach((tab, i) => {
+                tab.setAttribute('aria-selected', String(tab === active));
+                tab.tabIndex = tab === active ? 0 : -1;
+                panels[i].hidden = tab !== active;
+            });
+        for (const tab of tabs) {
+            tab.onclick = () => selectTab(tab);
+            tab.onkeydown = (event) => {
+                const next = {
+                    ArrowLeft: tabs.find((t) => t !== tab),
+                    ArrowRight: tabs.find((t) => t !== tab),
+                    Home: tabs[0],
+                    End: tabs[1],
+                }[event.key];
+                if (!next) return;
+                event.preventDefault();
+                selectTab(next);
+                next.focus();
+            };
+        }
+        selectTab(tabs[0]);
         const links = views.map((view) => sidebar.querySelector('[aria-controls="' + view.id + '"]'));
         const showView = (view) => {
             closeUtility();
@@ -964,27 +999,22 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             (view, i) =>
                 (links[i].onclick = () => {
                     showView(view);
-                    if (view === searchCard) movieSearch.querySelector('input').focus();
+                    if (view === searchCard) {
+                        selectTab(tabs[0]);
+                        movieSearch.querySelector('input').focus();
+                    }
                 })
         );
         showView(organizer);
-        movieSearch.addEventListener('submit', () => showView(searchCard));
-        previewButton.onclick = () => {
-            showView(organizer);
-            if (preview?.querySelector('#mediaPreview:not(:empty)')) {
-                preview.open = true;
-                preview.scrollIntoView({ block: 'nearest' });
-            } else {
-                const generate = pane.querySelector('#previewMedia');
-                if (generate && !generate.disabled) generate.click();
-                else {
-                    pane.querySelector('#scanMedia')?.focus();
-                    if (!pane.querySelector('#scanMedia')?.disabled)
-                        pane.querySelector('#subtitleTask').textContent = '请先识别并检查，再生成整理预览';
-                }
-            }
+        movieSearch.addEventListener('submit', () => {
+            showView(searchCard);
+            selectTab(tabs[0]);
+        });
+        taskBadge.onclick = () => {
+            showView(searchCard);
+            selectTab(tabs[1]);
+            tabs[1].focus();
         };
-        previewButton.title = '查看整理预览，首次生成前请先识别并检查';
         drop?.addEventListener('click', () => showView(organizer), true);
         drop?.addEventListener('drop', () => showView(organizer), true);
         if (diagnostics) dialog.append(diagnostics);
@@ -1011,6 +1041,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             showOrganizer: () => showView(organizer),
             movieResults,
             movieImportTasks,
+            taskBadge,
             movieImportTaskButton: root.querySelector('#movieImportTaskButton span'),
             get: (name) => {
                 if (!elements.has(name))

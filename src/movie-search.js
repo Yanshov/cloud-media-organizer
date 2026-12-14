@@ -545,7 +545,7 @@ async function importMovieRelease(release, folder, session, request = requestJso
 }
 
 /** Shows import progress for this page, including after a new search replaces the result cards. */
-function createMovieImportTaskList(panel, button) {
+function createMovieImportTaskList(panel, button, badge) {
     const summary = panel.querySelector('#movieImportTaskSummary');
     const list = panel.querySelector('#movieImportTaskList');
     const template = panel.querySelector('#movieImportTaskRow');
@@ -576,6 +576,9 @@ function createMovieImportTaskList(panel, button) {
                 ['failed', 'attention', 'submitted'].includes(state)
             );
             const active = tasks.size - finished.length;
+            badge.hidden = !active;
+            badge.textContent = String(active);
+            badge.ariaLabel = '查看进行中的入库任务，共 ' + active + ' 项';
             button.textContent = active ? `入库任务 (${active})` : '入库任务';
             for (const [oldRow] of finished.slice(0, Math.max(0, finished.length - 200))) {
                 tasks.delete(oldRow);
@@ -603,7 +606,7 @@ function initMovieSearch(ui, log, processImport) {
     const template = section.querySelector('#movieSearchCard');
     const seasonTemplate = section.querySelector('#movieSearchSeason');
     const releaseTemplate = section.querySelector('#movieSearchRelease');
-    const addTask = createMovieImportTaskList(ui.movieImportTasks, ui.movieImportTaskButton);
+    const addTask = createMovieImportTaskList(ui.movieImportTasks, ui.movieImportTaskButton, ui.taskBadge);
     const submitted = new Map();
     const submitting = new Set();
     const directoryQueues = new Map();
