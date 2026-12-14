@@ -709,10 +709,10 @@ function initSubtitles(flow) {
         }
     };
     flow.finishMovieImport = createMovieImportProcessor(
-        () => {
-            const config = settings();
+        (options) => {
+            const config = phoneOptions(settings(), options);
             config.preparedCandidates = new Map();
-            const ai = configuredAI();
+            const ai = options?.ai !== false && configuredAI();
             if (ai) config.reviewCandidates = createSubtitleReviewer(ai, config.language, diag);
             return config;
         },

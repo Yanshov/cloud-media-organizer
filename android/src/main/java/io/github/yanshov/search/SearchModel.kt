@@ -56,7 +56,24 @@ data class Episode(val number: Int, val title: String) {
 }
 
 class SearchModel(app: Application) : AndroidViewModel(app) {
-    private val prefs = app.getSharedPreferences("search", 0)
+    var resetScroll by mutableStateOf(false)
+    var driveOpen by mutableStateOf(false)
+    var pending by mutableStateOf(emptyList<Episode>())
+    var links by mutableStateOf(emptyList<String>())
+    val prefs = app.getSharedPreferences("search", 0)
+    val link = DriveLink(viewModelScope)
+    var tasks by mutableStateOf(false)
+    var options by mutableStateOf(JSONObject(prefs.getString("options","{}")!!))
+    fun option(id: String, value: Any) {
+        options = JSONObject(options.toString()).put(id, value)
+        prefs.edit().putString("options", options.toString()).apply()
+    }
+    fun clearCache() {
+        stop()
+        catalog = emptyList()
+        submitted = ""
+        error = "历史和查询缓存已清理"
+    }
     private var key = runCatching { LocalKey.transform(prefs.getString("key", "")!!, false) }.getOrDefault("")
     var configured by mutableStateOf(key.isNotBlank())
     var ready by mutableStateOf(false)
@@ -107,6 +124,7 @@ class SearchModel(app: Application) : AndroidViewModel(app) {
         if (!ready || !configured) return
         if (action.isNotEmpty()) stop()
         query = title.trim()
+        resetScroll = true
         submitted = query
         if (query.isNotEmpty()) setHistory((listOf(query) + recent).distinct().take(8))
         catalog = emptyList()
@@ -181,5 +199,5 @@ class SearchModel(app: Application) : AndroidViewModel(app) {
         episodes = emptyList()
     }
 
-    override fun onCleared() = engine.close()
+    override fun onCleared() { link.stop(); engine.close() }
 }

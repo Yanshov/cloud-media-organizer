@@ -424,7 +424,7 @@ function createMovieImportProcessor(settings, service, log) {
         );
     };
     return async (entries) => {
-        const config = settings();
+        const config = settings(entries[0]?.job.batch?.phoneOptions);
         const pausedDownloads = new Set();
         const directories = new Map();
         const destinations = new Map();
