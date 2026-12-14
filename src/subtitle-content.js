@@ -652,7 +652,14 @@ function subtitleProjectVideo(text) {
     }
     return names.size === 1 ? [...names][0] : '';
 }
-function subtitleValidateContent(row, bytes, ext, language, log = () => {}) {
+// Some online SRT releases use a single hyphen. Only repair numbered cue headers.
+function normalizeOnlineSrt(text) {
+    return text.replace(
+        /(^|(?:\r?\n){2})([ \t]*\d+[ \t]*\r?\n[ \t]*\d+:\d{2}:\d{2}[,.]\d{2,3})[ \t]*-[ \t]*(\d+:\d{2}:\d{2}[,.]\d{2,3}[ \t]*)(?=\r?\n)/g,
+        '$1$2 --> $3'
+    );
+}
+function subtitleValidateContent(row, bytes, ext, language, log = () => {}, online = false) {
     if (!bytes.length || bytes.length > SUBTITLE_LIMIT || !['srt', 'ass', 'ssa', 'vtt'].includes(ext))
         throw new Error('仅支持单个 SRT、ASS、SSA、VTT 字幕，不导入压缩包或不完整字幕对');
     let decoded;
@@ -661,7 +668,9 @@ function subtitleValidateContent(row, bytes, ext, language, log = () => {}) {
     } catch {
         throw new Error('字幕文本解码失败（UTF-8 / UTF-16 / GB18030），未上传');
     }
-    const { text, encoding } = decoded;
+    const { encoding } = decoded;
+    const text = online && ext === 'srt' ? normalizeOnlineSrt(decoded.text) : decoded.text;
+    const repaired = text !== decoded.text;
     const description = `编码 ${encoding.toUpperCase()}，${bytes.length} 字节`;
     log('字幕解码', description);
     if (
@@ -692,6 +701,7 @@ function subtitleValidateContent(row, bytes, ext, language, log = () => {}) {
     return {
         text,
         encoding: description,
+        repaired,
         ...timing,
         projectVideoName: /^(?:ass|ssa)$/.test(ext) ? subtitleProjectVideo(text) : '',
         work: { status: 'unconfirmed', reason: '正文格式和语言通过，作品归属未确认' },
@@ -715,7 +725,20 @@ function subtitleVerificationMessage(result) {
 }
 /** Checks subtitle bytes and prepares the file that can be previewed and written. */
 function prepareSubtitleWrite(row, { bytes, ext, originalName, candidate, work }, language, log) {
-    const { text, ...verification } = subtitleValidateContent(row, bytes, ext, language, log);
+    const { text, repaired, ...verification } = subtitleValidateContent(
+        row,
+        bytes,
+        ext,
+        language,
+        log,
+        !!candidate
+    );
+    if (repaired) {
+        const bom = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
+        bytes = new TextEncoder().encode(bom ? '\uFEFF' + text : text);
+        if (bytes.length > SUBTITLE_LIMIT) throw new Error('修复后字幕超出大小限制，未上传');
+        log?.('时间轴修复', '已将在线 SRT 单横线时间轴转为标准格式 · UTF-8 · ' + bytes.length + ' 字节');
+    }
     const formatIssue = subtitleCandidate3dIssue(candidate, originalName, verification.projectVideoName);
     if (formatIssue) throw new Error(formatIssue);
     if (work) verification.work = work;

@@ -3648,6 +3648,39 @@ test('local import and online candidates prepare the same subtitle and reject in
     await assert.rejects(prepare(row, invalid), /返回了 HTML 页面/);
 });
 
+test('online SRT repairs numbered hyphen timestamps without changing dialogue or valid files', async () => {
+    const { prepareOnlineSubtitle } = loadMatcher();
+    const row = {
+        node: { id: 'e6', name: 'Who.Is.America.S01E06.1080p.mkv', durationSeconds: 17 },
+        parsed: { query: '谁是美国？', tv: true, season: 1, episode: 6 },
+    };
+    const candidate = {
+        name: 'Who.Is.America.S01E06.720p.srt.srt',
+        ext: 'srt',
+        titleMatched: true,
+        language: 'zh-cn',
+    };
+    const prepare = (bytes) =>
+        prepareOnlineSubtitle(
+            row,
+            candidate,
+            { language: 'zh-cn' },
+            { fetchFile: async () => ({ result: { ext: 'srt', fileName: candidate.name }, bytes }) },
+            () => {},
+            () => {}
+        );
+    const source =
+        '\uFEFF1\r\n00:00:09,163-00:00:13,518\r\n对白-内容\r\n00:00:01,000-00:00:02,000\r\n\r\n2\r\n00:00:13,597-00:00:16,076\r\n第二句\r\n';
+    const fixed = await prepare(Buffer.from(source));
+    const expected = Buffer.from(source.replace('163-00', '163 --> 00').replace('597-00', '597 --> 00'));
+    assert.deepEqual(Buffer.from(fixed.bytes), expected);
+    const normal = await prepare(expected);
+    assert.equal(normal.bytes, expected);
+    assert.equal(fixed.digest, normal.digest);
+    await assert.rejects(prepare(Buffer.from(source.replace('09,163', '69,163'))), /时间轴异常/);
+    await assert.rejects(prepare(Buffer.from('时间段\n00:00:09,163-00:00:13,518\n文字')), /缺少字幕时间轴/);
+});
+
 test('a season match must cover every selected episode before the work can be confirmed', () => {
     const { mediaCoversSelectedSeason } = loadMatcher();
     const group = Array.from({ length: 8 }, (_, index) => ({

@@ -2097,13 +2097,13 @@ function initSubtitles(flow) {
                 diag(
                     '整季候选缺集',
                     group[0].parsed.query +
-                        ' · 已确认可用中文字幕 ' +
+                        ' · 找到待核验的中文字幕候选 ' +
                         (group.length - missing.length) +
                         '/' +
                         group.length +
-                        ' · 未找到可用中文字幕：' +
+                        ' · 未找到可自动匹配的中文字幕：' +
                         episodes.join('、') +
-                        ' · 已保留已确认候选，可先补齐可用集，其余集可导入字幕或继续单独查找'
+                        ' · 候选通过正文检查后可补齐，其余集可导入字幕或单独查找'
                 );
             }
             const sourceFailures = rows.filter((row) =>
