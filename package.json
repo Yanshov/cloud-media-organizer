@@ -8,7 +8,7 @@
   },
   "scripts": {
     "build": "node scripts/build.cjs",
-    "check": "node --test scripts/subtitle-matching.test.cjs scripts/android-search.test.cjs && node scripts/build.cjs --check",
+    "check": "node --test scripts/subtitle-matching.test.cjs && node scripts/build.cjs --check",
     "format": "prettier --write \"src/*.js\" \"scripts/*.cjs\"",
     "format:check": "prettier --check \"src/*.js\" \"scripts/*.cjs\" && node scripts/build.cjs --check"
   },

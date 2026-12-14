@@ -4,8 +4,6 @@
 
 **当前版本 v2.0.34** · [安装完整脚本](https://raw.githubusercontent.com/Yanshov/cloud-media-organizer/main/cloud-media-organizer-v3.user.js) · [2.0 发布说明](https://github.com/Yanshov/cloud-media-organizer/releases/tag/v2.0.0)
 
-[安卓云影搜索及云盘说明](android/README.md)
-
 ## 安装
 
 1. 在桌面浏览器安装 Tampermonkey，打开上方的完整脚本链接并确认安装。
