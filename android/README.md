@@ -1,4 +1,4 @@
-# 云影搜索 0.1.0
+# 云影搜索 0.1.1
 
 Android 8.0 及以上，请把 Android System WebView 更新至较新版本。首次打开在设置中填写自己的 TMDB API Key 或 Read Access Token。片名与年份用于查找作品，选季后可查整季或单集，勾选多集可批量换候选。资源由 Torrentio 返回，可复制候选链接。未接入网盘和字幕。
 

@@ -137,7 +137,7 @@ private fun KeyDialog(m: SearchModel, dismiss: () -> Unit) {
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
             if (failed) Text("密钥保存失败，请检查设备安全设置", color = MaterialTheme.colorScheme.error)
             if (m.configured) TextButton({ save("") }) { Text("移除密钥") }
-            Text("界面改编自 MovieLove · MIT\nThis product uses the TMDB API but is not endorsed or certified by TMDB.",
+            Text("This product uses the TMDB API but is not endorsed or certified by TMDB.",
                 color = muted, fontSize = 12.sp)
         }
     }, confirmButton = { TextButton({ save(input) }, enabled = input.isNotBlank()) { Text("保存") } },
