@@ -17,17 +17,8 @@ class DriveModel(private val prefs: SharedPreferences, private val scope: Corout
             prefs.edit().putString("loginDevice", it).apply()
         }
     }
-    var loginApp by mutableStateOf(prefs.getString("loginApp", "").orEmpty())
-        private set
-
-    fun configure(id: String) {
-        if (busy || connected || (id.isNotEmpty() && !validLoginApp(id))) return
-        prefs.edit().putString("loginApp", id).apply()
-        loginApp = id
-        error = ""
-        sentTo = ""
-        challenge = ""
-    }
+    private val loginApp = BuildConfig.GUANGYA_LOGIN_APP_ID
+    val smsAvailable = validLoginApp(loginApp)
     val location get() = path.joinToString(" / ") { it.name }.ifEmpty { "全部文件" }
 
     fun submit(rows: List<Episode>) {
@@ -65,14 +56,15 @@ class DriveModel(private val prefs: SharedPreferences, private val scope: Corout
     var loaded by mutableStateOf(false)
 
     init {
+        // Never reuse a previously typed account ID as the app's login configuration.
+        if (prefs.contains("loginApp")) prefs.edit().remove("loginApp").apply()
         if (prefs.contains("drive")) {
             val old = runCatching { JSONArray(LocalKey.transform(prefs.getString("drive", "")!!, false)) }.getOrNull()
             val change = prefs.edit().remove("drive")
             if (old != null && old.optBoolean(2) && validLoginApp(old.optString(0)) && old.optString(1).isNotBlank()) {
                 val saved = runCatching { LocalKey.transform(old.getString(1), true) }.getOrNull()
                 if (saved != null) {
-                    loginApp = old.getString(0)
-                    change.putString("loginApp", loginApp).putString("smsAccess", saved)
+                    change.putString("smsAccess", saved)
                     connected = true
                 }
             }

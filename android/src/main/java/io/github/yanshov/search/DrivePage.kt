@@ -19,53 +19,34 @@ import androidx.compose.ui.unit.dp
 
 @Composable
 private fun DriveLogin(drive: DriveModel) {
-    var setup by remember { mutableStateOf(false) }
     var digits by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
     val phone = "+86 " + digits
-    val ready = validLoginApp(drive.loginApp)
     val focus = LocalFocusManager.current
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(22.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text("连接光鸭云盘", style = MaterialTheme.typography.headlineSmall)
+        if (!drive.smsAvailable) {
+            Text("当前版本尚未获得光鸭短信登录授权，暂时无法在这里登录。")
+            Text("在搜索页找到资源后，点「云添加」复制或分享链接，再到光鸭云盘完成添加。")
+            return@Column
+        }
         Text("短信登录后，点入库直接提交到当前目录。")
-        if (!ready) {
-            Text("本机尚未配置光鸭短信登录应用，暂时无法发码。搜索、复制和分享资源仍可使用。")
-        } else {
-            OutlinedTextField(digits, { digits = it.filter(Char::isDigit).take(11); code = "" },
-                Modifier.fillMaxWidth(), prefix = { Text("+86 ") }, label = { Text("手机号") },
-                singleLine = true, enabled = !drive.busy, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone))
-            OutlinedTextField(code, { code = it.filter(Char::isDigit).take(8) }, Modifier.fillMaxWidth(),
-                label = { Text("短信验证码") }, enabled = !drive.busy, singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                trailingIcon = {
-                    TextButton({ drive.send(phone) },
-                        enabled = digits.length == 11 && !drive.busy && drive.seconds == 0) {
-                        Text(if (drive.seconds > 0) "${drive.seconds} 秒" else "发送验证码")
-                    }
-                })
-            Button({ focus.clearFocus(); drive.login(phone, code) }, Modifier.fillMaxWidth(),
-                enabled = !drive.busy && code.length >= 4 && drive.sentTo == phone) { Text("登录") }
-            Text("验证码仅用于本次登录，登录授权在本机加密保存。若要求额外验证，请使用光鸭官方渠道。", style = MaterialTheme.typography.bodySmall)
-        }
-        TextButton({ setup = true }, enabled = !drive.busy) { Text("登录应用设置") }
-        if (setup) {
-            var id by remember { mutableStateOf(drive.loginApp) }
-            AlertDialog(onDismissRequest = { setup = false }, title = { Text("登录应用设置") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("仅填写光鸭为此应用分配、允许短信登录的应用 ID。无需填写任何密钥。")
-                        OutlinedTextField(id, { id = it.trim() }, singleLine = true,
-                            label = { Text("登录应用 ID") }, isError = id.isNotEmpty() && !validLoginApp(id))
-                        if (id.isNotEmpty() && !validLoginApp(id)) Text("请检查格式，个人 TOKEN 管理里的 ID 不适用。")
-                    }
-                }, confirmButton = {
-                    TextButton({ drive.configure(id); code = ""; setup = false },
-                        enabled = validLoginApp(id) || (ready && id.isEmpty())) {
-                        Text(if (id.isEmpty() && ready) "清除" else "保存")
-                    }
-                }, dismissButton = { TextButton({ setup = false }) { Text("取消") } })
-        }
+        OutlinedTextField(digits, { digits = it.filter(Char::isDigit).take(11); code = "" },
+            Modifier.fillMaxWidth(), prefix = { Text("+86 ") }, label = { Text("手机号") },
+            singleLine = true, enabled = !drive.busy, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone))
+        OutlinedTextField(code, { code = it.filter(Char::isDigit).take(8) }, Modifier.fillMaxWidth(),
+            label = { Text("短信验证码") }, enabled = !drive.busy, singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+            trailingIcon = {
+                TextButton({ drive.send(phone) },
+                    enabled = digits.length == 11 && !drive.busy && drive.seconds == 0) {
+                    Text(if (drive.seconds > 0) "${drive.seconds} 秒" else "发送验证码")
+                }
+            })
+        Button({ focus.clearFocus(); drive.login(phone, code) }, Modifier.fillMaxWidth(),
+            enabled = !drive.busy && code.length >= 4 && drive.sentTo == phone) { Text("登录") }
+        Text("验证码仅用于本次登录，登录授权在本机加密保存。若要求额外验证，请使用光鸭官方渠道。", style = MaterialTheme.typography.bodySmall)
         if (drive.error.isNotEmpty()) Text(drive.error)
     }
 }
@@ -150,7 +131,7 @@ fun ImportDialog(m: SearchModel) {
     val context = LocalContext.current
     val content = links.joinToString("\n")
     AlertDialog(onDismissRequest = close, title = { Text("云添加 · ${links.size} 条链接") },
-        text = { Text("短信登录后可以直接入库。相同种子已合并。请在光鸭的云添加中核对目录和要保存的文件。") },
+        text = { Text("相同种子已合并。请在光鸭的云添加中核对目录和要保存的文件。") },
         confirmButton = { Button({
             clipboard.setText(AnnotatedString(content))
             close()

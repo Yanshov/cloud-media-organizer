@@ -17,23 +17,49 @@ internal fun validLoginApp(id: String) =
 class DriveApi(private val clientId: String, private val access: String = "",
     private val http: OkHttpClient = OkHttpClient.Builder().followRedirects(false)
         .retryOnConnectionFailure(false).callTimeout(20, TimeUnit.SECONDS).build()) {
+    private fun loginResponse(stage: String, status: Int, raw: String): JSONObject {
+        val body = runCatching { JSONObject(raw) }.getOrNull()
+        val data = body?.optJSONObject("data")
+        val reasons = listOfNotNull(body, data).flatMap { node ->
+            listOf(node.text("error"), node.text("code")).map { it.trim().lowercase() }
+        }.filterNot { it.isBlank() || it == "0" }
+        if (status !in 200..299 || body == null || reasons.isNotEmpty() || !body.optBoolean("success", true)) {
+            // Report only known categories. A response may contain phone numbers or tokens.
+            val hint = when {
+                status == 429 || reasons.any { it in setOf("too_many_requests", "rate_limit_exceeded") } ->
+                    "请求过于频繁，请稍后再试"
+                reasons.any { it in setOf("invalid_client", "unauthorized_client", "client_not_found", "invalid_client_id") } ->
+                    "光鸭未识别或未授权此登录应用"
+                reasons.any { it in setOf("captcha_required", "captcha_invalid") } ->
+                    "光鸭要求人机验证，请使用官方渠道"
+                reasons.any { it in setOf("invalid_verification_code", "verification_code_expired") } ->
+                    "验证码无效或已过期"
+                status == 404 -> "服务未说明具体原因"
+                body == null -> "响应格式异常"
+                else -> "光鸭未接受本次请求"
+            }
+            throw DriveError("${stage}失败 · HTTP $status · $hint")
+        }
+        if (data != null) {
+            for (key in listOf("url", "captcha_url", "captcha_token", "verification_id", "verification_token", "access_token")) {
+                if (body.text(key).isBlank() && data.text(key).isNotBlank()) body.put(key, data.text(key))
+            }
+        }
+        return body
+    }
+
     private fun request(builder: Request.Builder, data: JSONObject, stage: String = "光鸭请求"): JSONObject {
         val request = builder.post(data.toString().toRequestBody("application/json".toMediaType())).build()
         http.newCall(request).execute().use { response ->
+            if (stage != "光鸭请求") return loginResponse(stage, response.code, response.body?.string().orEmpty())
             if (!response.isSuccessful) {
                 val hint = when (response.code) {
-                    404 -> "，未找到接口，请核对登录应用配置和网络"
                     429 -> "，请求过于频繁，请稍后再试"
                     else -> ""
                 }
                 throw DriveError("$stage 失败 · HTTP ${response.code}$hint")
             }
             val body = JSONObject(response.body!!.string())
-            if (stage != "光鸭请求") {
-                if (body.has("error") || body.optInt("code", 0) != 0)
-                    throw DriveError("$stage 未通过验证，请检查客户端权限、验证码或额外验证要求")
-                return body
-            }
             val code = if (!body.has("code") && body.has("data") && body.optString("msg").equals("success", true)) 0 else body.getInt("code")
             if (code != 0) throw DriveError(when (code) {
                 18010 -> "请求过于频繁，请稍后再试"

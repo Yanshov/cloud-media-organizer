@@ -11,10 +11,17 @@ android {
         applicationId = namespace
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "0.3.1"
+        versionCode = 8
+        versionName = "0.3.2"
+        val loginApp = providers.gradleProperty("guangyaLoginAppId").orNull.orEmpty().trim()
+        require(loginApp.isEmpty() || (loginApp.matches(Regex("[a-zA-Z0-9_-]{1,128}")) &&
+            !loginApp.startsWith("dvlp_", ignoreCase = true))) { "光鸭登录应用 ID 格式错误" }
+        buildConfigField("String", "GUANGYA_LOGIN_APP_ID", "\"$loginApp\"")
     }
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

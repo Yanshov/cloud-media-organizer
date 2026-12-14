@@ -62,15 +62,43 @@ class CloudTest {
         assertThrows(DriveError::class.java) { api.sendCode("example", "device") }
         assertEquals(1, count)
     }
-    @Test fun identifiesSms404() {
+    @Test fun wrappedLoginFieldsAndEmptyErrorAreAccepted() {
+        val api = DriveApi("app", "", mock {
+            if (it.url.encodedPath.endsWith("/init")) """{"code":0,"error":"","data":{"captcha_token":"test"}}"""
+            else """{"error":null,"data":{"verification_id":"ok"}}"""
+        })
+        assertEquals("ok", api.sendCode("example", "device"))
+    }
+
+    @Test fun wrappedChallengeDoesNotSendSms() {
+        val api = DriveApi("app", "", mock {
+            assertTrue(it.url.encodedPath.endsWith("/init"))
+            """{"captcha_token":"test","data":{"url":"https://example.invalid"}}"""
+        })
+        assertThrows(DriveError::class.java) { api.sendCode("example", "device") }
+    }
+
+    private fun smsFailure(body: String): String {
         val client = OkHttpClient.Builder().addInterceptor { chain ->
             val init = chain.request().url.encodedPath.endsWith("/init")
             Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
                 .code(if (init) 200 else 404).message("mock")
-                .body("""{"captcha_token":"test"}""".toResponseBody()).build()
+                .body((if (init) """{"captcha_token":"test"}""" else body).toResponseBody()).build()
         }.build()
         val error = assertThrows(DriveError::class.java) { DriveApi("app", "", client).sendCode("example", "device") }
-        assertTrue(error.message.orEmpty().contains("发送短信 失败 · HTTP 404"))
+        return error.message.orEmpty()
+    }
+
+    @Test fun identifiesSms404() {
+        val failure = smsFailure("<html>Not found</html>")
+        assertTrue(failure.contains("发送短信失败 · HTTP 404"))
+        assertFalse(failure.contains("未找到接口"))
+    }
+
+    @Test fun handlesUnknownAppWithoutEchoingServerBody() {
+        val failure = smsFailure("""{"error":"invalid_client","message":"sensitive-example"}""")
+        assertTrue(failure.contains("未识别或未授权"))
+        assertFalse(failure.contains("sensitive-example"))
     }
     @Test fun listsAndRenames() {
         val api = DriveApi("demo","dummy",mock { request ->

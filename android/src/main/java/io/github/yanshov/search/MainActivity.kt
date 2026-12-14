@@ -171,7 +171,7 @@ private fun KeyDialog(m: SearchModel, dismiss: () -> Unit) {
     var input by remember { mutableStateOf("") }
     var failed by remember { mutableStateOf(false) }
     fun save(value: String) { if (m.save(value)) dismiss() else failed = true }
-    AlertDialog(onDismissRequest = dismiss, title = { Text("设置 · v0.3.1") }, text = {
+    AlertDialog(onDismissRequest = dismiss, title = { Text("设置 · v${BuildConfig.VERSION_NAME}") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(if (m.configured) "已保存密钥。输入新密钥可以替换。" else "填写 TMDB API Key 或 Read Access Token，仅保存在这台设备。")
             OutlinedTextField(input, { input = it }, singleLine = true, label = { Text("TMDB 密钥") },
@@ -229,6 +229,7 @@ private fun MovieCardHorizontal(movie: JSONObject, enabled: Boolean, onClick: ()
 private fun Details(m: SearchModel, item: JSONObject) {
     val idle = m.action.isEmpty()
     val tv = item.text("type") == "tv"
+    var expanded by remember(item) { mutableStateOf(true) }
     val rows = m.episodes
     val direct = m.drive.direct
     fun submit(targets: List<Episode>) {
@@ -249,8 +250,7 @@ private fun Details(m: SearchModel, item: JSONObject) {
                 }
             }
             Text(item.text("genres"), color = muted, fontSize = 13.sp)
-            var expanded by remember { mutableStateOf(false) }
-            Text(item.text("overview").ifEmpty { "暂无简介" }, Modifier.clickable { expanded = !expanded }.padding(vertical = 8.dp),
+            Text(item.text("overview").ifEmpty { "暂无简介" }, Modifier.clickable(onClickLabel = if (expanded) "收起简介" else "展开简介") { expanded = !expanded }.padding(vertical = 8.dp),
                 maxLines = if (expanded) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis, fontSize = 14.sp)
         }
         if (direct) item { Text("入库目录 · " + m.drive.location, color = muted) }
