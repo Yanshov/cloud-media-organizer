@@ -133,6 +133,7 @@ const SUBTITLE_RELEASE_EPISODE_MAP = {
 // TMDB also lists these as work aliases, which carry no season number on their own.
 const SUBTITLE_SEASON_ALIASES = {
     '31724:2': ['コードギアス 反逆のルルーシュR2'],
+    '60833:2': ['Mahouka Koukou no Rettousei: Raihousha Hen'],
     '82739:2': [
         '青春猪头少年不会梦到圣诞服女郎',
         '青春豬頭少年不會夢到聖誕服女郎',
@@ -650,6 +651,9 @@ function subtitleEpisodeName(name, parsed) {
         )
         .replace(/^[ ._\[\]-]+|[ ._\[\]-]+$/g, '')
         .trim();
+    // Keep the chapter for the work check when a season tag appears before it.
+    if (!marker && sourceSeason != null && /^[ ._]*-[ ._]+\d/.test(numbered?.[0] || ''))
+        title = title.replace(/([ ._-])(?:S|Season[ ._-]*)\d{1,2}[ ._]+(?=\p{L})/iu, '$1');
     const seriesTitle = mediaSeriesSearchTitle(title);
     if (seriesTitle?.season === season) title = seriesTitle.query;
     const aliases = new Set([parsed.query, ...(parsed.aliases || [])].filter(Boolean).map(subtitleTitleKey));
@@ -880,6 +884,13 @@ function subtitleArchiveEpisodeMatch(
     // A parent may label a multi-season bundle. A single-season subfolder supplies member context.
     const folderSeasons = new Set(folders.map(mediaSeasonNumber).filter((number) => number != null));
     const numbering = subtitleEpisodeName(name, parsed);
+    // The member season takes precedence over the scope of the selected videos.
+    if (
+        numbering.sourceSeason != null &&
+        numbering.episode != null &&
+        numbering.sourceSeason !== parsed.season
+    )
+        return { matched: false, outOfScope: true };
     const generic =
         !numbering.title ||
         /^(?:subtitles?|字幕|中文|简中|繁中|chs|cht|zh(?:[-_. ]?(?:cn|tw))?)[ ._-]*$/i.test(numbering.title);
@@ -893,11 +904,15 @@ function subtitleArchiveEpisodeMatch(
             return subtitleWorkIdentity(parsed, [], title).titleMatched;
         });
     const hasWork = !work.hardMismatch && (sameVideo || work.titleMatched || (generic && packageMatched));
+    const spansSeasons = new Set(fields.flatMap((field) => [...mediaSeasonNumbers(field)])).size > 1;
+    const fractionalSeason =
+        spansSeasons && /(?:^|[ ._\[-])S\d{1,2}\.\d\s+(?:-\s+)?\p{L}/iu.test(numbering.stem);
+    if (fractionalSeason) return { matched: false, outOfScope: true };
     const context = folderSeasons.values().next().value ?? season;
     const numbers = resolveSubtitleEpisode(
         numbering,
         parsed,
-        context ?? (generic && selectedSeason && parsed.season > 0 ? parsed.season : null)
+        context ?? (generic && selectedSeason && !spansSeasons && parsed.season > 0 ? parsed.season : null)
     );
     const folderMismatch =
         folderSeasons.size > 1 ||

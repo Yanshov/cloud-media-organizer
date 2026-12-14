@@ -4009,6 +4009,103 @@ test('a manual mapping survives reload and is scoped to the work and release fil
     );
 });
 
+test('multi-season Mahouka archive matches the real Visitor Arc filenames to season 2', async () => {
+    const matcher = loadMatcher();
+    const title = 'Mahouka Koukou no Rettousei';
+    const archive =
+        '[SUB][Mahouka Koukou no Rettousei][魔法科高中的劣等生][S1-S3+Movie][BD][DMG&SumiSora&VCB].zip';
+    const video = (season, episode) => ({
+        node: {
+            name:
+                '[Malos] The Irregular at Magic High School - S0' +
+                season +
+                'E' +
+                String(episode).padStart(2, '0') +
+                'v2 [BD 1080p HEVC FLAC].mkv',
+        },
+        parsed: {
+            query: '魔法科高校的劣等生',
+            aliases: [title, 'The Irregular at Magic High School'],
+            tmdbId: '60833',
+            year: '2014',
+            workResolved: true,
+            tv: true,
+            season,
+            episode,
+            seasons: [26, 13, 13].map((episode_count, index) => ({
+                season_number: index + 1,
+                episode_count,
+            })),
+        },
+    });
+    const rows = Array.from({ length: 13 }, (_, index) => video(2, index + 1));
+    const filename = (part) => title + ' ' + part + ' (BD 720p HEVC AAC).DMG&VCB.chs.ass';
+    const time = (second) =>
+        '0:' +
+        String(Math.floor(second / 60)).padStart(2, '0') +
+        ':' +
+        String(second % 60).padStart(2, '0') +
+        '.00';
+    const dialogue = Array.from(
+        { length: 120 },
+        (_, index) =>
+            'Dialogue: 0,' +
+            time(index * 10) +
+            ',' +
+            time(index * 10 + 4) +
+            ',Default,,0,0,0,,画面上是中文字幕。'
+    );
+    const bytes = new TextEncoder().encode(
+        '[Script Info]\nScriptType: v4.00+\n[Events]\n' + dialogue.join('\n')
+    );
+    const entry = (name) => ({ name, label: name, ext: 'ass', archiveName: archive, bytes });
+    const members = rows.map(({ parsed }) =>
+        entry(filename('S2 Raihousha Hen - ' + String(parsed.episode).padStart(2, '0')))
+    );
+    const first = entry(filename('S1 - 01'));
+    const fractional = entry(filename('S1.5 Yuutousei - 05'));
+    const movie = entry(filename('S2.5 - Hoshi o Yobu Shoujo'));
+    const special = entry(filename('S3 Tsuioku Hen - 01-03'));
+    const generic = entry('第01话.chs.ass');
+    const plan = await matcher.planSubtitleImport(
+        {
+            entries: [first, ...members, fractional, movie, special, generic],
+            language: 'zh-cn',
+            confirmed: new Set(),
+            assignments: new Map(),
+        },
+        [...rows, video(3, 1), video(3, 3), video(3, 5)],
+        () => {},
+        () => {}
+    );
+    const ready = plan.filter(({ state }) => state === 'ready');
+    assert.deepEqual(
+        Array.from(ready, ({ row, episodeMatch }) => [
+            row.parsed.season,
+            row.parsed.episode,
+            episodeMatch.sourceSeason,
+        ]),
+        rows.map(({ parsed }) => [2, parsed.episode, 2]),
+        JSON.stringify(Array.from(plan, ({ name, state, reason }) => [name, state, reason]))
+    );
+    assert.ok(
+        [first, fractional, movie].every(({ name }) => plan.find((item) => item.name === name).ignored)
+    );
+    assert.match(plan.find(({ name }) => name === special.name).reason, /合并多集/);
+    assert.equal(plan.find(({ name }) => name === generic.name).state, 'unmatched');
+    assert.equal(onlineChoices(matcher, rows[0], members[0].name, { archiveFields: [archive] }).length, 1);
+    assert.equal(
+        onlineChoices(matcher, video(3, 1), members[0].name, { archiveFields: [archive] }).length,
+        0
+    );
+
+    const both = [video(1, 1), rows[0], video(3, 1)];
+    assert.equal(matcher.matchSubtitleImport(first.name, both, archive, { manual: true }).row, both[0]);
+    assert.equal(matcher.matchSubtitleImport(members[0].name, both, archive, { manual: true }).row, both[1]);
+    const third = filename('S3 - 01');
+    assert.equal(matcher.matchSubtitleImport(third, both, archive, { manual: true }).row, both[2]);
+});
+
 test('a season subfolder disambiguates an archive that spans multiple seasons', () => {
     const matcher = loadMatcher();
     const name = '[Moozzi2] Saiki Kusuo no Sainan - 10 (BD 1920x1080 x.264 Flac).sc.ass';

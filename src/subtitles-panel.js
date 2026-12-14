@@ -83,7 +83,8 @@ function matchSubtitleImport(
     if (
         marks.length > 1 ||
         (parsed.endEpisode && parsed.endEpisode !== parsed.episode) ||
-        /E\d+(?:[ ._-]*[-~][ ._-]*(?:E)?|\s*E)\d+/i.test(stem)
+        /E\d+(?:[ ._-]*[-~][ ._-]*(?:E)?|\s*E)\d+/i.test(stem) ||
+        /\s-\s+\d{1,3}\s*[-~]\s*\d{1,3}(?![a-z0-9])/i.test(stem)
     )
         return { reason: '暂不支持合并多集字幕' };
     if (target) {
