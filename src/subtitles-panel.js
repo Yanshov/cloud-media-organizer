@@ -557,12 +557,12 @@ function initSubtitles(flow) {
         mediaOrganizerMarkup() +
             `
             <div class="panel-actions">
-                <button id="readSubtitles">查找并补齐字幕</button>
+                <button id="readSubtitles" title="查找并补齐本次范围内所有缺失的字幕，不受分页和勾选影响">补齐全部缺失字幕</button>
                 <button id="reviewSubtitleDeletes" disabled>删除字幕<span id="subtitleDeleteCount"></span></button>
                 <button id="stopSubtitles" hidden>停止</button>
             </div>
             <input id="subtitleImportFiles" type="file" accept=".srt,.ass,.ssa,.vtt,.zip,.rar" multiple hidden>
-            <button id="subtitleImportDrop" type="button"><strong>拖放字幕文件，或点击选择</strong><span>SRT、ASS、SSA、VTT、ZIP、RAR</span></button>
+            <button id="subtitleImportDrop" type="button"><strong>拖放或选择字幕</strong><span>SRT · ASS · SSA · VTT · ZIP · RAR</span></button>
             <p id="subtitleTask">等待操作</p>
             <p id="subtitleScope"></p>
             <p id="subtitleProgress" role="status">先在网页勾选视频或文件夹。</p>
@@ -1063,6 +1063,162 @@ function initSubtitles(flow) {
             }
         host.append(box);
     };
+    const seasonFilters = new Map();
+    function seasonList(box, rows, states, pendingFill) {
+        const key = rows[0].groupKey;
+        const make = (parent, tag, text = '', cls = '') => {
+            const el = document.createElement(tag);
+            if (cls) el.className = cls;
+            el.textContent = text;
+            parent.append(el);
+            return el;
+        };
+        const entries = rows.map((row, index) => {
+            const state = awaitingCheck(row)
+                ? row.checkState
+                : pendingFill(row)
+                  ? 'ready'
+                  : subtitleCoverageState(row);
+            const canSearch = states.get(String(row.node.id)).canSearch;
+            const label =
+                {
+                    waiting: '待检查',
+                    checking: '检查中',
+                    interrupted: '未检查完成',
+                    ready: '待补齐',
+                    complete: '已有字幕',
+                    missing: '缺字幕',
+                    unconfirmed: '待确认',
+                }[state] || '待检查';
+            return { row, index, state, label, canSearch };
+        });
+        const count = (state) => entries.filter((entry) => entry.state === state).length;
+        const meter = make(box, 'div', '', 'episode-meter');
+        if (entries.length <= 90)
+            for (const entry of entries) make(meter, 'i', '', entry.state === 'complete' ? 'done' : '');
+        make(meter, 'span', '已有字幕 ' + count('complete') + ' / ' + entries.length);
+        const filters = make(box, 'div', '', 'episode-filters');
+        const list = make(box, 'div', '', 'episode-list');
+        const head = make(list, 'div', '', 'episode-line head');
+        const checkbox = (line, name) => {
+            const input = make(line, 'input');
+            input.type = 'checkbox';
+            input.setAttribute('aria-label', name);
+            return input;
+        };
+        const all = checkbox(head, '选择本页可补齐的集');
+        for (const label of ['季集', '视频文件', '字幕状态', '来源', '操作'])
+            make(head, 'span', label, label === '来源' ? 'source' : '');
+        const options = new Map([
+            ['', '全部'],
+            ['missing', '缺字幕'],
+            ['complete', '已有字幕'],
+        ]);
+        for (const { state, label } of entries) options.set(state, label);
+        for (const [state, label] of options) {
+            const n = state ? count(state) : entries.length;
+            if (!n) continue;
+            const button = make(filters, 'button', label + '  ' + n);
+            button.type = 'button';
+            button.dataset.filter = state;
+        }
+        const pager = make(filters, 'select');
+        pager.setAttribute('aria-label', '切换页码，翻页清空勾选');
+        const run = make(filters, 'button', '补齐所选');
+        run.type = 'button';
+        const selection = new Set();
+        const pad = (n) => String(n).padStart(2, '0');
+        let visible = [];
+        const update = () => {
+            const n = selection.size;
+            all.disabled = busy || !visible.length;
+            all.checked = n > 0 && n === visible.length;
+            all.indeterminate = n > 0 && !all.checked;
+            run.disabled = busy || !n;
+            run.textContent = n ? '补齐所选 (' + n + ')' : '补齐所选';
+        };
+        const draw = (filter, requested = 0) => {
+            const filtered = filter ? entries.filter((entry) => entry.state === filter) : entries;
+            const pageSize = 7;
+            const pages = Math.ceil(filtered.length / pageSize);
+            const page = Math.min(requested, pages - 1);
+            seasonFilters.set(key, { filter, page });
+            pager.hidden = pages < 2;
+            if (pager.length !== pages) {
+                pager.replaceChildren();
+                for (let i = 0; i < pages; i++) pager.add(new Option(i + 1 + ' / ' + pages, i));
+            }
+            pager.selectedIndex = page;
+            pager.onchange = () => draw(filter, pager.selectedIndex);
+            selection.clear();
+            visible = [];
+            list.replaceChildren(head);
+            for (const button of filters.querySelectorAll('[data-filter]'))
+                button.setAttribute('aria-pressed', String(button.dataset.filter === filter));
+            for (const { row, state, label, canSearch, index: i } of filtered.slice(
+                page * pageSize,
+                (page + 1) * pageSize
+            )) {
+                const line = make(list, 'div', '', 'episode-line');
+                const p = row.parsed;
+                const id =
+                    p.episode == null
+                        ? '—'
+                        : (p.season == null ? '' : 'S' + pad(p.season)) +
+                          'E' +
+                          pad(p.episode) +
+                          (p.endEpisode > p.episode ? '–' + pad(p.endEpisode) : '');
+                const check = checkbox(line, '选择 ' + id + ' ' + row.node.name);
+                check.dataset.index = i;
+                check.disabled = busy || !canSearch || state !== 'missing' || coveredForSearch(row);
+                if (!check.disabled) visible.push(check);
+                make(line, 'strong', id).title = id;
+                make(line, 'span', row.node.name).title = row.path || row.node.name;
+                const reason = row.error || row.searchMessage || row.embedded?.message;
+                const badge = make(line, 'span', label, 'state' + (state === 'complete' ? ' done' : ''));
+                badge.title = reason ? safeDiagnostic(reason) : label;
+                const source = row.embedded?.chinese
+                    ? '内嵌'
+                    : row.verifiedSubtitleCandidate?.source ||
+                      (row.complete ? '外置' : row.selectedCandidate?.source || '—');
+                make(line, 'span', source, 'source').title = source;
+                if (canSearch) {
+                    const action = make(
+                        line,
+                        'button',
+                        coveredForSearch(row) ? '另找字幕' : row.cardSearched ? '重新查找' : '查找字幕'
+                    );
+                    action.type = 'button';
+                    action.disabled = busy;
+                    action.dataset.index = i;
+                } else make(line, 'span', '');
+            }
+            update();
+        };
+        filters.onclick = (event) => {
+            const filter = event.target.dataset.filter;
+            if (filter !== undefined) {
+                draw(filter);
+            } else if (event.target === run && selection.size && !busy)
+                runSubtitleSearch(null, new Set(selection));
+        };
+        list.onchange = ({ target }) => {
+            if (busy) return;
+            for (const input of target === all ? visible : [target]) {
+                input.checked = target.checked;
+                const row = entries[input.dataset.index].row;
+                if (input.checked) selection.add(row);
+                else selection.delete(row);
+            }
+            update();
+        };
+        list.onclick = ({ target }) => {
+            if (target.tagName === 'BUTTON' && !busy) runSubtitleSearch(entries[target.dataset.index].row);
+        };
+        const saved = seasonFilters.get(key);
+        if (saved && (!saved.filter || count(saved.filter))) draw(saved.filter, saved.page);
+        else draw('');
+    }
     const render = () => {
         const states = flow.videoStates();
         const scope = ui.get('subtitleScope');
@@ -1195,6 +1351,13 @@ function initSubtitles(flow) {
         const groups = new Map(
             groupBatch(inventory, (row) => row.groupKey).map((rows) => [rows[0].groupKey, rows])
         );
+        const jump = ui.get('selectionInfo');
+        jump.replaceChildren();
+        if (groups.size && !seasonView && !importDraft) {
+            const label = document.createElement('small');
+            label.textContent = '当前选区 · ' + inventory.length + ' 个视频';
+            jump.append(label);
+        }
         if (seasonView && !groups.has(seasonView.key)) seasonView = null;
         if (importDraft) {
             showImport(trackFocus, addButton);
@@ -1251,6 +1414,17 @@ function initSubtitles(flow) {
                 heading.textContent = title;
                 heading.title = title;
                 box.append(heading);
+                const link = document.createElement('button');
+                link.type = 'button';
+                const caption = document.createElement('span');
+                caption.textContent = title;
+                link.title = title;
+                link.append(workspaceIcon('film'), caption);
+                link.onclick = () => {
+                    ui.showOrganizer();
+                    box.scrollIntoView({ block: 'nearest' });
+                };
+                jump.append(link);
                 const finished = rows.filter((row) => row.organized).length;
                 const uncertain = rows.filter((row) => row.organizePending).length;
                 const edit = rows
@@ -1316,44 +1490,8 @@ function initSubtitles(flow) {
                         .find((control) => control.dataset.subtitleFocus === 'subtitle-back')
                         ?.focus({ preventScroll: true });
                 };
-                if (!season) {
-                    for (const row of rows) box.append(renderRow(row));
-                } else {
-                    const completed = rows.filter(covered);
-                    const unchecked = rows.filter(awaitingCheck);
-                    const unknown = rows.filter(
-                        (row) =>
-                            !covered(row) &&
-                            !awaitingCheck(row) &&
-                            subtitleCoverageState(row) === 'unconfirmed'
-                    );
-                    const missing = rows.filter(
-                        (row) =>
-                            !covered(row) && !awaitingCheck(row) && subtitleCoverageState(row) === 'missing'
-                    );
-                    const summary = document.createElement('p');
-                    summary.className = 'subtitle-group-count';
-                    summary.textContent = '共 ' + rows.length + ' 集';
-                    box.append(summary);
-                    const count = (label, subset, includeRange = true) => {
-                        const line = document.createElement('p');
-                        const range =
-                            includeRange && first.parsed.season != null
-                                ? subtitleEpisodeRangeSummary(subset)
-                                : '';
-                        line.textContent = label + ' ' + subset.length + ' 集' + (range ? ' · ' + range : '');
-                        box.append(line);
-                    };
-                    const allEmbedded = completed.length && completed.every((row) => row.embedded?.chinese);
-                    if (completed.length) count(allEmbedded ? '有字幕（内嵌中文）' : '有字幕', completed);
-                    const stillMissing = missing.filter(
-                        (row) => !pendingFill(row) && !(row.cardSearched && row.autoCandidates?.length)
-                    );
-                    if (stillMissing.length) count('未发现中文字幕', stillMissing);
-                    if (unknown.length) count('字幕情况未确认', unknown);
-                    if (unchecked.length)
-                        count(scan?.interrupted ? '未检查完成' : '待检查／检查中', unchecked);
-                }
+                if (season) seasonList(box, rows, states, pendingFill);
+                else for (const row of rows) box.append(renderRow(row));
                 if (checkedScope !== null) {
                     const actionRows = rows.filter(
                         (row) =>
@@ -1363,9 +1501,11 @@ function initSubtitles(flow) {
                             subtitleCanSupplement(row) &&
                             !coveredForSearch(row)
                     );
-                    const alternate = rows.filter(
-                        (row) => states.get(String(row.node.id))?.canSearch && coveredForSearch(row)
-                    );
+                    const alternate = season
+                        ? []
+                        : rows.filter(
+                              (row) => states.get(String(row.node.id))?.canSearch && coveredForSearch(row)
+                          );
                     if (alternate.length) {
                         const picker = alternate.length > 1 ? document.createElement('select') : null;
                         if (picker) {
@@ -2338,7 +2478,7 @@ function initSubtitles(flow) {
         }
         return checkedScope !== null;
     };
-    const runSubtitleSearch = (target) =>
+    const runSubtitleSearch = (target, selection) =>
         flow.run(async () => {
             try {
                 await flow.requireScope();
@@ -2351,7 +2491,9 @@ function initSubtitles(flow) {
             seasonView = null;
             searching = true;
             const rows = inventory.filter(
-                (row) => videoState(row).canSearch && (target ? row === target : !coveredForSearch(row))
+                (row) =>
+                    videoState(row).canSearch &&
+                    (target ? row === target : (!selection || selection.has(row)) && !coveredForSearch(row))
             );
             if (!rows.length) {
                 status(target ? '此视频暂不可查找字幕。' : '当前没有需要查找字幕的视频。');
@@ -2984,6 +3126,7 @@ function initSubtitles(flow) {
     /** Creates subtitle rows from the organizer's selected videos and their linked files. */
     flow.seed = (context, collected, mediaRows) => {
         const works = new Map(mediaRows.map((row) => [String(row.node.id), row]));
+        seasonFilters.clear();
         inventory = collected.videos
             .filter((node) => !mediaSkipBonusVideo(node))
             .map((node) => {

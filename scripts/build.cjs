@@ -55,7 +55,7 @@ const stringExpression = (source) => {
         encodedLength += characterLength;
     }
     if (chunk) chunks.push(JSON.stringify(chunk));
-    return '[\n    ' + chunks.join(',\n    ') + "\n  ].join('')";
+    return '[\n\t\t' + chunks.join(',\n\t\t') + "\n\t].join('')";
 };
 const compressedRarWorker = transformSync(rarWorker, {
     charset: 'utf8',
@@ -95,10 +95,16 @@ async function build() {
         '/*\n' +
         licenses.replace(/\*\//g, '* /') +
         '\n*/\n';
-    const formatted = await format(preamble + compiled, { ...prettier, filepath: filename, tabWidth: 2 });
+    const formatted = await format(preamble + compiled, {
+        ...prettier,
+        filepath: filename,
+        tabWidth: 2,
+        useTabs: true,
+        printWidth: 128,
+    });
     if (formatted.split(workerPlaceholder).length !== 2)
         throw new Error('Missing or repeated RAR worker placeholder');
-    const output = formatted.replace(workerPlaceholder, () => '// prettier-ignore\n  ' + workerSource);
+    const output = formatted.replace(workerPlaceholder, () => '// prettier-ignore\n\t' + workerSource);
     new vm.Script(output, { filename });
     const target = path.join(root, filename);
     if (process.argv.includes('--check')) {
