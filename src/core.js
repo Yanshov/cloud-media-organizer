@@ -1,6 +1,6 @@
-const VERSION = '2.0.31';
+const VERSION = '2.0.32';
 const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
-const nativeFetch = page.fetch.bind(page);
+const nativeFetch = /* @__PURE__ */ page.fetch.bind(page);
 const capture = { token: '' };
 const GUANGYA_API = {
     create: '/userres/v2/get_res_center_token',

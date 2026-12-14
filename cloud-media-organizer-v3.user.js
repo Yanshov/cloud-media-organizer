@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      2.0.31
+// @version      2.0.32
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,9 +180,9 @@ SOFTWARE.
 */
 (() => {
   'use strict';
-  const VERSION = '2.0.31';
+  const VERSION = '2.0.32';
   const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
-  const nativeFetch = page.fetch.bind(page);
+  const nativeFetch = /* @__PURE__ */ page.fetch.bind(page);
   const capture = { token: '' };
   const GUANGYA_API = {
     create: '/userres/v2/get_res_center_token',
@@ -2853,7 +2853,6 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
     credential = credential.trim();
     if (!credential) throw new Error('请先填写 TMDB API Key 或 API Read Access Token');
     if (tmdbClients.has(credential)) return tmdbClients.get(credential);
-    const cache = /* @__PURE__ */ new Map();
     const request = paced(250, async (path, params = {}) => {
       const url = new URL('https://api.themoviedb.org/3' + path);
       for (const [key, value] of Object.entries({ language: 'zh-CN', ...params }))
@@ -2866,85 +2865,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         throw new Error('TMDB 查询失败：' + (data.status_message || data.status_code));
       return data;
     });
-    const get = (path, params = {}) => {
-      const key = JSON.stringify([path, params]);
-      const saved = cache.get(key);
-      if (saved && Date.now() - saved.time < 6e5) return saved.promise;
-      const entry = {
-        time: Date.now(),
-        promise: request(path, params).catch((error) => {
-          if (cache.get(key) === entry) cache.delete(key);
-          throw error;
-        }),
-      };
-      cache.delete(key);
-      cache.set(key, entry);
-      evict(cache, 500);
-      return entry.promise;
-    };
-    const client = {
-      get,
-      clearCache() {
-        const size = cache.size;
-        cache.clear();
-        return size;
-      },
-      async search(query, earlyStop = null, { onPage, check = () => {}, maxPages = 5 } = {}) {
-        const candidates = /* @__PURE__ */ new Map();
-        const searchLanguage = async (language) => {
-          const params = { query, include_adult: 'false', language };
-          const append = (results) => {
-            for (const item of results) {
-              if (!['movie', 'tv'].includes(item.media_type)) continue;
-              const id = item.media_type + ':' + item.id;
-              const previous = candidates.get(id);
-              const titleAliases = [
-                ...new Set(
-                  [
-                    ...(previous?.titleAliases || []),
-                    item.title,
-                    item.name,
-                    item.original_title,
-                    item.original_name,
-                  ].filter(Boolean)
-                ),
-              ];
-              candidates.set(id, { ...(previous || item), titleAliases });
-            }
-          };
-          const loadPage = async (page2) => {
-            check();
-            const started = Date.now();
-            const result = await get('/search/multi', page2 === 1 ? params : { ...params, page: page2 });
-            check();
-            append(result.results || []);
-            onPage?.(candidates.values(), { language, page: page2, elapsed: Date.now() - started });
-            return result;
-          };
-          const first = await loadPage(1);
-          const maxPage = Math.min(first.total_pages || 1, maxPages);
-          for (let page2 = 2; page2 <= maxPage; page2++) {
-            if (earlyStop && (await earlyStop([...candidates.values()]))) break;
-            await loadPage(page2);
-          }
-        };
-        await searchLanguage('zh-CN');
-        check();
-        const exactTitle = () =>
-          [...candidates.values()].some((item) =>
-            item.titleAliases.some((title) => titleKey(title) === titleKey(query))
-          );
-        if (!exactTitle()) {
-          try {
-            await searchLanguage('en-US');
-          } catch (error) {
-            check();
-            if (error.stop || !candidates.size) throw error;
-          }
-        }
-        return [...candidates.values()];
-      },
-    };
+    const client = createSearchClient(request);
     tmdbClients.set(credential, client);
     evict(tmdbClients, 2);
     return client;
@@ -4243,7 +4164,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
     }
     return identified;
   }
-  const mediaRecords = (() => {
+  const mediaRecords = /* @__PURE__ */ (() => {
     const storageKey = 'cross-drive-media-records-v2';
     const entries = new Map(GM_getValue(storageKey, []));
     const workSeasons = /* @__PURE__ */ new Map();
@@ -4426,6 +4347,88 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
     }
     check();
     return result;
+  }
+  function createSearchClient(request) {
+    const cache = /* @__PURE__ */ new Map();
+    const get = (path, params = {}) => {
+      const key = JSON.stringify([path, params]);
+      const saved = cache.get(key);
+      if (saved && Date.now() - saved.time < 6e5) return saved.promise;
+      const entry = {
+        time: Date.now(),
+        promise: request(path, params).catch((error) => {
+          if (cache.get(key) === entry) cache.delete(key);
+          throw error;
+        }),
+      };
+      cache.delete(key);
+      cache.set(key, entry);
+      evict(cache, 500);
+      return entry.promise;
+    };
+    return {
+      get,
+      clearCache() {
+        const size = cache.size;
+        cache.clear();
+        return size;
+      },
+      async search(query, earlyStop = null, { onPage, check = () => {}, maxPages = 5 } = {}) {
+        const candidates = /* @__PURE__ */ new Map();
+        const searchLanguage = async (language) => {
+          const params = { query, include_adult: 'false', language };
+          const append = (results) => {
+            for (const item of results) {
+              if (!['movie', 'tv'].includes(item.media_type)) continue;
+              const id = item.media_type + ':' + item.id;
+              const previous = candidates.get(id);
+              const titleAliases = [
+                ...new Set(
+                  [
+                    ...(previous?.titleAliases || []),
+                    item.title,
+                    item.name,
+                    item.original_title,
+                    item.original_name,
+                  ].filter(Boolean)
+                ),
+              ];
+              candidates.set(id, { ...(previous || item), titleAliases });
+            }
+          };
+          const loadPage = async (page2) => {
+            check();
+            const started = Date.now();
+            const result = await get('/search/multi', page2 === 1 ? params : { ...params, page: page2 });
+            check();
+            append(result.results || []);
+            onPage?.(candidates.values(), { language, page: page2, elapsed: Date.now() - started });
+            return result;
+          };
+          const first = await loadPage(1);
+          const maxPage = Math.min(first.total_pages || 1, maxPages);
+          for (let page2 = 2; page2 <= maxPage; page2++) {
+            if (earlyStop && (await earlyStop([...candidates.values()]))) break;
+            await loadPage(page2);
+          }
+        };
+        await searchLanguage('zh-CN');
+        check();
+        const exactTitle = () =>
+          [...candidates.values()].some((item) =>
+            item.titleAliases.some((title) => titleKey(title) === titleKey(query))
+          );
+        if (!exactTitle()) {
+          try {
+            await searchLanguage('en-US');
+          } catch (error) {
+            check();
+            if (error.stop || !candidates.size) throw error;
+          }
+        }
+        return [...candidates.values()];
+      },
+    };
   }
   function importTitleDistance(left, right, limit) {
     if (Math.abs(left.length - right.length) > limit) return Infinity;
@@ -4722,11 +4725,137 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
     }
     return best;
   }
-  function searchTorrentioMovie(imdbId, episode) {
+  function torrentioPath(imdbId, episode) {
     if (typeof imdbId !== 'string' || !/^tt\d{5,12}$/.test(imdbId)) throw new Error('TMDB 未提供 IMDb 编号');
-    const path = episode
-      ? 'series/' + imdbId + ':' + episode.season + ':' + episode.episode
-      : 'movie/' + imdbId;
+    return episode ? 'series/' + imdbId + ':' + episode.season + ':' + episode.episode : 'movie/' + imdbId;
+  }
+  async function loadImportWork(client, match, season, check) {
+    const { id, type } = match;
+    const detail = await mediaWorkBaseDetail(client, type, id, check);
+    const work = {
+      id,
+      type,
+      title: detail.title || detail.name || match.title,
+      year: (detail.first_air_date || detail.release_date || match.year || '').slice(0, 4),
+      detail,
+      imdbId: detail.imdb_id,
+    };
+    if (type !== 'tv') return work;
+    if (season == null) return { ...work, seasons: detail.seasons || [] };
+    if (!detail.seasons?.some((item) => item.season_number === season))
+      throw new Error('TMDB 未找到第 ' + season + ' 季');
+    const seriesPath = '/tv/' + id;
+    const [seasonDetail, ids] = await Promise.all([
+      client.get(seriesPath + '/season/' + season),
+      client.get(seriesPath + '/external_ids'),
+    ]);
+    check();
+    const seasonEpisodes = seasonDetail.episodes || [];
+    const episodes = seasonEpisodes
+      .map(({ episode_number }) => episode_number)
+      .filter((number) => Number.isSafeInteger(number) && number > 0);
+    return {
+      ...work,
+      imdbId: ids.imdb_id,
+      episodes: [...new Set(episodes)].sort((a, b) => a - b),
+      seasonEpisodes,
+      seasons: detail.seasons,
+    };
+  }
+  function verifiedTorrentioEpisode(work) {
+    const { season, episode } = work.episode;
+    if (work.id !== 205050 || work.imdbId !== 'tt28776190' || season !== 1 || episode < 26 || episode > 50)
+      return;
+    const original = work.seasonEpisodes.find(({ episode_number }) => episode_number === episode);
+    const releaseNumber = episode - 25;
+    const airDate = new Date(Date.UTC(2024, 9, 13 + (releaseNumber - 1) * 7)).toISOString().slice(0, 10);
+    if (original?.air_date !== airDate) return;
+    return {
+      tv: true,
+      season: 2,
+      episode: releaseNumber,
+      seasons: [
+        { season_number: 1, episode_count: 25 },
+        { season_number: 2, episode_count: 25 },
+      ],
+    };
+  }
+  async function loadImportEpisodeGroups(client, work, season, check) {
+    const byId = new Map(
+      work.seasonEpisodes
+        .filter(({ id }) => Number.isSafeInteger(id) && id > 0)
+        .map((episode) => [episode.id, episode])
+    );
+    const mapped = /* @__PURE__ */ new Map();
+    if (!byId.size) return mapped;
+    const language = { language: 'en-US' };
+    const { results } = await client.get('/tv/' + work.id + '/episode_groups', language);
+    check();
+    const alternatives = (Array.isArray(results) ? results : []).filter(
+      ({ type, group_count, id }) => [1, 6, 7].includes(type) && group_count > 1 && /^[a-f0-9]{24}$/i.test(id)
+    );
+    for (const { id } of alternatives) {
+      const { groups } = await client.get('/tv/episode_group/' + id, language);
+      check();
+      if (!Array.isArray(groups)) continue;
+      const numbered = groups
+        .flatMap(({ name, episodes }) => {
+          const label = String(name || '')
+            .normalize('NFKC')
+            .trim();
+          const match = /^(?:season\s+(\d+)|(\d+)(?:st|nd|rd|th)\s+season|第\s*(\d+)\s*季)$/i.exec(label);
+          if (!match || !Array.isArray(episodes) || !episodes.length) return [];
+          const episodeNumbers = new Set(episodes.map(({ order }) => order + 1));
+          if (episodeNumbers.size !== episodes.length || episodes.some((_, i) => !episodeNumbers.has(i + 1)))
+            return [];
+          return [{ season_number: Number(match[1] || match[2] || match[3]), episodes }];
+        })
+        .sort((a, b) => a.season_number - b.season_number);
+      if (numbered.length < 2 || numbered.some(({ season_number }, i) => season_number !== i + 1)) continue;
+      const seasons = numbered.map(({ season_number, episodes }) => ({
+        season_number,
+        episode_count: episodes.length,
+      }));
+      for (const { season_number, episodes } of numbered) {
+        for (const entry of episodes) {
+          const target = byId.get(entry.id);
+          if (!target || entry.season_number !== season || entry.episode_number !== target.episode_number)
+            continue;
+          const key = target.episode_number;
+          const previous = mapped.get(key);
+          const episode = entry.order + 1;
+          if (
+            previous === null ||
+            (previous && (previous.season !== season_number || previous.episode !== episode))
+          ) {
+            mapped.set(key, null);
+            continue;
+          }
+          mapped.set(key, { tv: true, season: season_number, episode, seasons });
+        }
+      }
+    }
+    return mapped;
+  }
+  function releaseEpisodeResolver(client, season, check, log) {
+    let episodeGroups;
+    return async (work) => {
+      if (season === 0) return;
+      const verified = verifiedTorrentioEpisode(work);
+      if (verified) return verified;
+      episodeGroups ??
+        (episodeGroups = loadImportEpisodeGroups(client, work, season, check).catch((error) => {
+          check();
+          log('TMDB 剧集分组读取失败 · ' + work.title + ' · ' + error.message);
+          episodeGroups = void 0;
+          return null;
+        }));
+      const mapped = await episodeGroups;
+      return mapped?.get(work.episode.episode);
+    };
+  }
+  function searchTorrentioMovie(imdbId, episode) {
+    const path = torrentioPath(imdbId, episode);
     return new Promise((resolve, reject) =>
       GM_xmlhttpRequest({
         method: 'GET',
@@ -5238,114 +5367,6 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
     if (!taskId) throw Object.assign(new Error('光鸭未返回任务号，请在「云添加」核对'), { uncertain: true });
     return { taskId, file, previousIds: new Set(existing.map((node) => node.id)) };
   }
-  async function loadImportWork(client, match, season, check) {
-    const { id, type } = match;
-    const detail = await mediaWorkBaseDetail(client, type, id, check);
-    const work = {
-      id,
-      type,
-      title: detail.title || detail.name || match.title,
-      year: (detail.first_air_date || detail.release_date || match.year || '').slice(0, 4),
-      detail,
-      imdbId: detail.imdb_id,
-    };
-    if (type !== 'tv') return work;
-    if (season == null) return { ...work, seasons: detail.seasons || [] };
-    if (!detail.seasons?.some((item) => item.season_number === season))
-      throw new Error('TMDB 未找到第 ' + season + ' 季');
-    const seriesPath = '/tv/' + id;
-    const [seasonDetail, ids] = await Promise.all([
-      client.get(seriesPath + '/season/' + season),
-      client.get(seriesPath + '/external_ids'),
-    ]);
-    check();
-    const seasonEpisodes = seasonDetail.episodes || [];
-    const episodes = seasonEpisodes
-      .map(({ episode_number }) => episode_number)
-      .filter((number) => Number.isSafeInteger(number) && number > 0);
-    return {
-      ...work,
-      imdbId: ids.imdb_id,
-      episodes: [...new Set(episodes)].sort((a, b) => a - b),
-      seasonEpisodes,
-      seasons: detail.seasons,
-    };
-  }
-  function verifiedTorrentioEpisode(work) {
-    const { season, episode } = work.episode;
-    if (work.id !== 205050 || work.imdbId !== 'tt28776190' || season !== 1 || episode < 26 || episode > 50)
-      return;
-    const original = work.seasonEpisodes.find(({ episode_number }) => episode_number === episode);
-    const releaseNumber = episode - 25;
-    const airDate = new Date(Date.UTC(2024, 9, 13 + (releaseNumber - 1) * 7)).toISOString().slice(0, 10);
-    if (original?.air_date !== airDate) return;
-    return {
-      tv: true,
-      season: 2,
-      episode: releaseNumber,
-      seasons: [
-        { season_number: 1, episode_count: 25 },
-        { season_number: 2, episode_count: 25 },
-      ],
-    };
-  }
-  async function loadImportEpisodeGroups(client, work, season, check) {
-    const byId = new Map(
-      work.seasonEpisodes
-        .filter(({ id }) => Number.isSafeInteger(id) && id > 0)
-        .map((episode) => [episode.id, episode])
-    );
-    const mapped = /* @__PURE__ */ new Map();
-    if (!byId.size) return mapped;
-    const language = { language: 'en-US' };
-    const { results } = await client.get('/tv/' + work.id + '/episode_groups', language);
-    check();
-    const alternatives = (Array.isArray(results) ? results : []).filter(
-      ({ type, group_count, id }) => [1, 6, 7].includes(type) && group_count > 1 && /^[a-f0-9]{24}$/i.test(id)
-    );
-    for (const { id } of alternatives) {
-      const { groups } = await client.get('/tv/episode_group/' + id, language);
-      check();
-      if (!Array.isArray(groups)) continue;
-      const numbered = groups
-        .flatMap(({ name, episodes }) => {
-          const label = String(name || '')
-            .normalize('NFKC')
-            .trim();
-          const match = /^(?:season\s+(\d+)|(\d+)(?:st|nd|rd|th)\s+season|第\s*(\d+)\s*季)$/i.exec(label);
-          if (!match || !Array.isArray(episodes) || !episodes.length) return [];
-          const episodeNumbers = new Set(episodes.map(({ order }) => order + 1));
-          if (episodeNumbers.size !== episodes.length || episodes.some((_, i) => !episodeNumbers.has(i + 1)))
-            return [];
-          return [{ season_number: Number(match[1] || match[2] || match[3]), episodes }];
-        })
-        .sort((a, b) => a.season_number - b.season_number);
-      if (numbered.length < 2 || numbered.some(({ season_number }, i) => season_number !== i + 1)) continue;
-      const seasons = numbered.map(({ season_number, episodes }) => ({
-        season_number,
-        episode_count: episodes.length,
-      }));
-      for (const { season_number, episodes } of numbered) {
-        for (const entry of episodes) {
-          const target = byId.get(entry.id);
-          if (!target || entry.season_number !== season || entry.episode_number !== target.episode_number)
-            continue;
-          const key = target.episode_number;
-          const previous = mapped.get(key);
-          const episode = entry.order + 1;
-          if (
-            previous === null ||
-            (previous && (previous.season !== season_number || previous.episode !== episode))
-          ) {
-            mapped.set(key, null);
-            continue;
-          }
-          mapped.set(key, { tv: true, season: season_number, episode, seasons });
-        }
-      }
-    }
-    return mapped;
-  }
   function createMovieImportTaskList(panel, button) {
     const summary = panel.querySelector('#movieImportTaskSummary');
     const list = panel.querySelector('#movieImportTaskList');
@@ -5834,24 +5855,14 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         loaded = false,
         busy = false,
         autoSelectFailures = false;
-      let episodeGroups;
-      const loadReleaseEpisode = async (work) => {
-        if (season === 0) return;
-        const verified = verifiedTorrentioEpisode(work);
-        if (verified) return verified;
-        const check = () => {
+      const loadReleaseEpisode = releaseEpisodeResolver(
+        client,
+        season,
+        () => {
           if (!isCurrent()) throw new Error('搜索已更新');
-        };
-        episodeGroups ??
-          (episodeGroups = loadImportEpisodeGroups(client, work, season, check).catch((error) => {
-            check();
-            log('TMDB 剧集分组读取失败 · ' + match.title + ' · ' + error.message);
-            episodeGroups = void 0;
-            return null;
-          }));
-        const mapped = await episodeGroups;
-        return mapped?.get(work.episode.episode);
-      };
+        },
+        log
+      );
       const selectableRows = () => seasonRows.filter(({ selection }) => !selection.disabled);
       const failedRows = () => selectableRows().filter((row) => row.importStage() === 'failed');
       const updateControls = (manualSelection = false) => {

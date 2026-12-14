@@ -1138,7 +1138,6 @@ function tmdbClient(credential) {
     credential = credential.trim();
     if (!credential) throw new Error('请先填写 TMDB API Key 或 API Read Access Token');
     if (tmdbClients.has(credential)) return tmdbClients.get(credential);
-    const cache = new Map();
     const request = paced(250, async (path, params = {}) => {
         const url = new URL('https://api.themoviedb.org/3' + path);
         for (const [key, value] of Object.entries({ language: 'zh-CN', ...params }))
@@ -1151,86 +1150,7 @@ function tmdbClient(credential) {
             throw new Error('TMDB 查询失败：' + (data.status_message || data.status_code));
         return data;
     });
-    const get = (path, params = {}) => {
-        const key = JSON.stringify([path, params]);
-        const saved = cache.get(key);
-        if (saved && Date.now() - saved.time < 600000) return saved.promise;
-        const entry = {
-            time: Date.now(),
-            promise: request(path, params).catch((error) => {
-                if (cache.get(key) === entry) cache.delete(key);
-                throw error;
-            }),
-        };
-        cache.delete(key);
-        cache.set(key, entry);
-        evict(cache, 500);
-        return entry.promise;
-    };
-    const client = {
-        get,
-        clearCache() {
-            const size = cache.size;
-            cache.clear();
-            return size;
-        },
-        async search(query, earlyStop = null, { onPage, check = () => {}, maxPages = 5 } = {}) {
-            const candidates = new Map();
-            const searchLanguage = async (language) => {
-                const params = { query, include_adult: 'false', language };
-                const append = (results) => {
-                    for (const item of results) {
-                        if (!['movie', 'tv'].includes(item.media_type)) continue;
-                        const id = item.media_type + ':' + item.id;
-                        const previous = candidates.get(id);
-                        const titleAliases = [
-                            ...new Set(
-                                [
-                                    ...(previous?.titleAliases || []),
-                                    item.title,
-                                    item.name,
-                                    item.original_title,
-                                    item.original_name,
-                                ].filter(Boolean)
-                            ),
-                        ];
-                        candidates.set(id, { ...(previous || item), titleAliases });
-                    }
-                };
-                const loadPage = async (page) => {
-                    check();
-                    const started = Date.now();
-                    const result = await get('/search/multi', page === 1 ? params : { ...params, page });
-                    check();
-                    append(result.results || []);
-                    onPage?.(candidates.values(), { language, page, elapsed: Date.now() - started });
-                    return result;
-                };
-                const first = await loadPage(1);
-                const maxPage = Math.min(first.total_pages || 1, maxPages);
-                for (let page = 2; page <= maxPage; page++) {
-                    if (earlyStop && (await earlyStop([...candidates.values()]))) break;
-                    await loadPage(page);
-                }
-            };
-            await searchLanguage('zh-CN');
-            check();
-            const exactTitle = () =>
-                [...candidates.values()].some((item) =>
-                    item.titleAliases.some((title) => titleKey(title) === titleKey(query))
-                );
-            // An English search alias may be absent from the localized and original names.
-            if (!exactTitle()) {
-                try {
-                    await searchLanguage('en-US');
-                } catch (error) {
-                    check();
-                    if (error.stop || !candidates.size) throw error;
-                }
-            }
-            return [...candidates.values()];
-        },
-    };
+    const client = createSearchClient(request);
     tmdbClients.set(credential, client);
     evict(tmdbClients, 2);
     return client;
@@ -2580,7 +2500,7 @@ async function identifyMediaAIFiles(group, ai) {
 }
 
 // Identification records contain no credentials or cloud-write state.
-const mediaRecords = (() => {
+const mediaRecords = /* @__PURE__ */ (() => {
     const storageKey = 'cross-drive-media-records-v2';
     const entries = new Map(GM_getValue(storageKey, []));
     const workSeasons = new Map();

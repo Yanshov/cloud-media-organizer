@@ -1,0 +1,265 @@
+package io.github.yanshov.search
+
+// Search list and poster cards adapted from jikuaiLee/MovieLove (MIT, see assets/MovieLove-LICENSE.txt).
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.*
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.*
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.*
+import coil.compose.AsyncImage
+import org.json.JSONObject
+
+private val night = Color(0xff0c111a)
+private val panel = Color(0xff182230)
+private val mint = Color(0xff79e5ca)
+private val muted = Color(0xffafbbca)
+private val searchColors = darkColorScheme(background = night, surface = panel, primary = mint,
+    onPrimary = night, surfaceContainer = panel, secondaryContainer = mint, onSecondaryContainer = night)
+
+class MainActivity : ComponentActivity() {
+    private val model by viewModels<SearchModel>()
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            MaterialTheme(colorScheme = searchColors) {
+                Surface(Modifier.fillMaxSize(), color = night) {
+                    Column(Modifier.safeDrawingPadding().imePadding()) {
+                        SearchApp(model)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchApp(m: SearchModel) {
+    var settings by remember { mutableStateOf(false) }
+    val list = rememberLazyListState()
+    val detail = m.detail
+    BackHandler(detail != null || m.action.isNotEmpty()) {
+        if (m.action.isNotEmpty()) m.stop() else m.back()
+    }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (detail != null) IconButton(m::back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
+        else Icon(Icons.Default.PlayArrow, null, Modifier.size(34.dp), tint = mint)
+        Text(detail?.text("title") ?: "云影搜索", Modifier.weight(1f), fontSize = 21.sp,
+            fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (m.action.isNotEmpty()) TextButton(m::stop) { Text("停止") }
+        else if (detail == null) IconButton({ settings = true }) { Icon(Icons.Default.Settings, "设置", tint = muted) }
+    }
+    if (settings) KeyDialog(m) { settings = false }
+    if (m.action.isNotEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth())
+    if (m.error.isNotBlank()) Text(m.error, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
+    if (detail != null) Details(m, detail)
+    else {
+        LaunchedEffect(m.submitted) { list.scrollToItem(0) }
+        val focus = LocalFocusManager.current
+        val submit = {
+            focus.clearFocus()
+            if (m.configured) m.search(m.query) else settings = true
+        }
+        OutlinedTextField(m.query, { m.query = it.take(160) }, Modifier.fillMaxWidth().padding(16.dp, 8.dp),
+            shape = RoundedCornerShape(24.dp), singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { submit() }),
+            placeholder = { Text("片名、剧名或年份", color = muted) },
+            leadingIcon = { Icon(Icons.Default.Search, null) },
+            trailingIcon = { Row(verticalAlignment = Alignment.CenterVertically) {
+                if (m.query.isNotEmpty()) IconButton({ m.query = "" }) { Icon(Icons.Default.Close, "清空") }
+                TextButton(submit, enabled = m.ready) { Text("搜索") }
+            } })
+        LazyColumn(state = list, contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (!m.configured) item {
+                Column(Modifier.fillMaxWidth().background(panel, RoundedCornerShape(20.dp)).padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Text("从一部作品开始", fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                    Text("连接 TMDB 后就能浏览本周热门、搜索电影和剧集，按季或逐集查找资源。", color = muted)
+                    Button({ settings = true }) { Text("设置 TMDB 密钥") }
+                }
+            } else {
+                if (m.recent.isNotEmpty()) item {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(m.recent) { word -> SuggestionChip({ m.search(word) }, { Text(word.take(22)) }) }
+                        item { TextButton({ m.setHistory(emptyList()) }) { Text("清除历史") } }
+                    }
+                }
+                item {
+                    Text(when {
+                        m.action == "catalog" -> "正在查找…"
+                        m.submitted.isBlank() -> "本周热门"
+                        m.catalog.isEmpty() && m.error.isEmpty() -> "未找到匹配作品，试试别名或去掉年份"
+                        else -> "搜索结果  ·  ${m.catalog.size}"
+                    }, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                }
+                items(m.catalog, key = { it.text("type") + it.text("id") }) { movie ->
+                    MovieCardHorizontal(movie, m.action.isEmpty()) { m.open(movie) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun KeyDialog(m: SearchModel, dismiss: () -> Unit) {
+    var input by remember { mutableStateOf("") }
+    var failed by remember { mutableStateOf(false) }
+    fun save(value: String) { if (m.save(value)) dismiss() else failed = true }
+    AlertDialog(onDismissRequest = dismiss, title = { Text("搜索设置") }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(if (m.configured) "已保存密钥。输入新密钥可以替换。" else "填写 TMDB API Key 或 Read Access Token，仅保存在这台设备。")
+            OutlinedTextField(input, { input = it }, singleLine = true, label = { Text("TMDB 密钥") },
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+            if (failed) Text("密钥保存失败，请检查设备安全设置", color = MaterialTheme.colorScheme.error)
+            if (m.configured) TextButton({ save("") }) { Text("移除密钥") }
+            Text("界面改编自 MovieLove · MIT\nThis product uses the TMDB API but is not endorsed or certified by TMDB.",
+                color = muted, fontSize = 12.sp)
+        }
+    }, confirmButton = { TextButton({ save(input) }, enabled = input.isNotBlank()) { Text("保存") } },
+        dismissButton = { TextButton(dismiss) { Text("取消") } })
+}
+
+@Composable
+private fun Art(path: String, modifier: Modifier) {
+    Box(modifier.background(Color(0xff233348)), contentAlignment = Alignment.Center) {
+        Icon(Icons.Default.PlayArrow, null, tint = muted)
+        if (path.startsWith("/")) AsyncImage("https://image.tmdb.org/t/p/w780$path", null,
+            Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+    }
+}
+
+@Composable
+private fun Meta(item: JSONObject) {
+    val kind = if (item.text("type") == "movie") "电影" else "剧集"
+    val score = item.optDouble("rating", 0.0)
+    Text(listOfNotNull(kind, item.text("year").ifBlank { null },
+        if (score > 0) "★ %.1f".format(score) else null,
+        if (item.optBoolean("fuzzy")) "近似匹配" else null).joinToString("   ·   "), color = mint, fontSize = 13.sp)
+}
+
+@Composable
+private fun MovieCardHorizontal(movie: JSONObject, enabled: Boolean, onClick: () -> Unit) {
+    Card(onClick, enabled = enabled, shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(containerColor = panel)) {
+        Row(Modifier.fillMaxWidth().height(144.dp)) {
+            Art(movie.text("poster"), Modifier.width(96.dp).fillMaxHeight())
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(movie.text("title"), fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Meta(movie)
+                Text(movie.text("overview").ifEmpty { "暂无简介" }, fontSize = 13.sp, color = muted,
+                    lineHeight = 19.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Details(m: SearchModel, item: JSONObject) {
+    val idle = m.action.isEmpty()
+    val tv = item.text("type") == "tv"
+    val rows = m.episodes
+    val selected = rows.filter { it.selected }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item {
+            Box(Modifier.fillMaxWidth().height(190.dp).clip(RoundedCornerShape(18.dp))) {
+                Art(item.text("backdrop").ifEmpty { item.text("poster") }, Modifier.fillMaxSize())
+                Column(Modifier.fillMaxWidth().align(Alignment.BottomStart)
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, night))).padding(16.dp)) {
+                    Spacer(Modifier.height(24.dp))
+                    Text(item.text("title"), fontSize = 24.sp, lineHeight = 29.sp, fontWeight = FontWeight.Bold)
+                    Meta(item)
+                }
+            }
+            Text(item.text("genres"), color = muted, fontSize = 13.sp)
+            var expanded by remember { mutableStateOf(false) }
+            Text(item.text("overview").ifEmpty { "暂无简介" }, Modifier.clickable { expanded = !expanded }.padding(vertical = 8.dp),
+                maxLines = if (expanded) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis, fontSize = 14.sp)
+        }
+        if (tv) item {
+            val seasons = item.list("seasons")
+            Text(if (seasons.isEmpty()) "暂无季集资料" else "选择季", fontWeight = FontWeight.Bold)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(seasons) { s ->
+                    val n = s.getInt("number")
+                    val name = if (n == 0) "特别篇" else "第 $n 季"
+                    FilterChip(m.season == n, { m.choose(n) }, {
+                        Text("$name · ${s.optInt("count")} 集")
+                    }, enabled = idle && (n != m.season || rows.isEmpty()))
+                }
+            }
+        }
+        if (tv && rows.isNotEmpty()) item {
+            val missing = rows.filter { it.current == null }
+            Text("已找到 ${rows.size - missing.size} / ${rows.size} 集", color = mint)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item { Button({ m.find(missing) }, enabled = idle && missing.isNotEmpty()) {
+                    Text(if (missing.size == rows.size) "查找整季" else "补查缺集")
+                } }
+                item { OutlinedButton({ m.find(selected) }, enabled = idle && selected.isNotEmpty()) {
+                    Text("批量下一候选 (${selected.size})")
+                } }
+                item { TextButton({ rows.forEach { it.selected = selected.size != rows.size } }, enabled = idle) {
+                    Text(if (selected.size == rows.size) "清空选择" else "全选")
+                } }
+            }
+        }
+        items(rows, key = { it.number }) { row -> ReleaseCard(row, idle) { m.find(listOf(row)) } }
+    }
+}
+
+@Composable
+private fun ReleaseCard(row: Episode, idle: Boolean, next: () -> Unit) {
+    val clipboard = LocalClipboardManager.current
+    val candidate = row.current
+    Column(Modifier.fillMaxWidth().background(panel, RoundedCornerShape(16.dp)).padding(12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (row.number != 0) {
+                Checkbox(row.selected, { row.selected = it }, enabled = idle)
+                Text("E%02d  ".format(row.number), color = mint)
+            }
+            Text(row.title, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        if (candidate != null) {
+            val pixels = candidate.optInt("resolution")
+            Text((if (pixels > 0) "${pixels}p  ·  " else "") + candidate.text("label"), color = mint)
+            Text(candidate.text("filename"), fontSize = 13.sp, lineHeight = 18.sp, color = muted)
+        }
+        if (row.issue.isNotEmpty()) Text(row.issue, color = MaterialTheme.colorScheme.error)
+        Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+            if (candidate != null) {
+                TextButton({ clipboard.setText(AnnotatedString(candidate.text("magnet"))) }) { Text("复制链接") }
+                TextButton({ row.index--; row.issue = "" }, enabled = idle && row.index > 0) { Text("上一个") }
+            }
+            TextButton(next, enabled = idle) {
+                Text(if (row.busy) "查找中…" else if (candidate == null) "查找资源" else "下一候选")
+            }
+        }
+    }
+}
