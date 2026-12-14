@@ -123,14 +123,14 @@ private fun SearchApp(m: SearchModel, list: LazyListState) {
             focus.clearFocus()
             if (m.configured) m.search(m.query) else settings = true
         }
-        OutlinedTextField(m.query, { m.query = it.take(160) }, Modifier.fillMaxWidth().padding(16.dp, 8.dp),
+        OutlinedTextField(m.query, m::updateQuery, Modifier.fillMaxWidth().padding(16.dp, 8.dp),
             shape = RoundedCornerShape(24.dp), singleLine = true,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { submit() }),
             placeholder = { Text("片名或剧名，可加年份", color = muted) },
             leadingIcon = { Icon(Icons.Default.Search, null) },
             trailingIcon = { Row(verticalAlignment = Alignment.CenterVertically) {
-                if (m.query.isNotEmpty()) IconButton({ m.query = "" }) { Icon(Icons.Default.Close, "清空") }
+                if (m.query.isNotEmpty()) IconButton({ m.updateQuery("") }) { Icon(Icons.Default.Close, "清空") }
                 TextButton(submit, enabled = m.ready) { Text("搜索") }
             } })
         LazyColumn(state = list, contentPadding = PaddingValues(16.dp),

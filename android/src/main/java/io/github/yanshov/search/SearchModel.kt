@@ -78,6 +78,7 @@ class SearchModel(app: Application) : AndroidViewModel(app) {
     var configured by mutableStateOf(key.isNotBlank())
     var ready by mutableStateOf(false)
     var query by mutableStateOf("")
+        private set
     var submitted by mutableStateOf("")
     var catalog by mutableStateOf(emptyList<JSONObject>())
     var detail by mutableStateOf<JSONObject?>(null)
@@ -118,6 +119,15 @@ class SearchModel(app: Application) : AndroidViewModel(app) {
         error = ""
         action = name
         engine.run(data.put("action", name), key)
+    }
+
+    fun updateQuery(value: String) {
+        query = value.take(160).ifBlank { "" }
+        if (query.isNotEmpty()) return
+        resetScroll = true
+        if (submitted.isNotEmpty() || action == "detail" || (catalog.isEmpty() && action.isEmpty())) {
+            search("")
+        }
     }
 
     fun search(title: String) {
