@@ -1782,6 +1782,7 @@ function initMediaOrganizer(flow) {
                         .filter(Boolean)
                         .join('\n\n');
                     ui.get('mediaPreviewPanel').open = true;
+                    results.scrollTop = 0;
                     flow.previewShown();
                     meter('预览完成', items.length, items.length);
                     progress(message);
@@ -1837,6 +1838,7 @@ function initMediaOrganizer(flow) {
                     .filter(Boolean)
                     .join('\n\n');
                 ui.get('mediaPreviewPanel').open = true;
+                results.scrollTop = 0;
                 flow.previewShown();
                 meter('预览就绪', items.length, items.length);
                 progress(

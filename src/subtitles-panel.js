@@ -557,7 +557,7 @@ function initSubtitles(flow) {
         mediaOrganizerMarkup() +
             `
             <div class="panel-actions">
-                <button id="readSubtitles" title="查找并补齐本次范围内所有缺失的字幕，不受分页和勾选影响">补齐全部缺失字幕</button>
+                <button id="readSubtitles" title="查找并补齐本次范围内所有缺失的字幕，不受筛选和勾选影响">补齐全部缺失字幕</button>
                 <button id="reviewSubtitleDeletes" disabled>删除字幕<span id="subtitleDeleteCount"></span></button>
                 <button id="stopSubtitles" hidden>停止</button>
             </div>
@@ -566,7 +566,7 @@ function initSubtitles(flow) {
             <p id="subtitleTask">等待操作</p>
             <p id="subtitleScope"></p>
             <p id="subtitleProgress" role="status">先在网页勾选视频或文件夹。</p>
-            <progress id="subtitleMeter" max="1" value="0" hidden style="width:100%;accent-color:#666"></progress>
+            <progress id="subtitleMeter" max="1" value="0" hidden></progress>
             <div id="subtitleResults" role="region" aria-labelledby="subtitleResultsTitle" tabindex="0">
                 <div id="subtitleRows"></div>
             </div>
@@ -1110,7 +1110,7 @@ function initSubtitles(flow) {
             input.setAttribute('aria-label', name);
             return input;
         };
-        const all = checkbox(head, '选择本页可补齐的集');
+        const all = checkbox(head, '选择本季当前筛选下全部可补齐的集');
         for (const label of ['季集', '视频文件', '字幕状态', '来源', '操作'])
             make(head, 'span', label, label === '来源' ? 'source' : '');
         const options = new Map([
@@ -1126,8 +1126,6 @@ function initSubtitles(flow) {
             button.type = 'button';
             button.dataset.filter = state;
         }
-        const pager = make(filters, 'select');
-        pager.setAttribute('aria-label', '切换页码，翻页清空勾选');
         const existing = entries
             .filter(
                 (item) =>
@@ -1156,28 +1154,15 @@ function initSubtitles(flow) {
             run.disabled = busy || !n;
             run.textContent = n ? '补齐所选 (' + n + ')' : '补齐所选';
         };
-        const draw = (filter, requested = 0) => {
+        const draw = (filter) => {
             const filtered = filter ? entries.filter((entry) => entry.state === filter) : entries;
-            const pageSize = 7;
-            const pages = Math.ceil(filtered.length / pageSize);
-            const page = Math.min(requested, pages - 1);
-            seasonFilters.set(key, { filter, page });
-            pager.hidden = pages < 2;
-            if (pager.length !== pages) {
-                pager.replaceChildren();
-                for (let i = 0; i < pages; i++) pager.add(new Option(i + 1 + ' / ' + pages, i));
-            }
-            pager.selectedIndex = page;
-            pager.onchange = () => draw(filter, pager.selectedIndex);
+            seasonFilters.set(key, filter);
             selection.clear();
             visible = [];
             list.replaceChildren(head);
             for (const button of filters.querySelectorAll('[data-filter]'))
                 button.setAttribute('aria-pressed', String(button.dataset.filter === filter));
-            for (const { row, state, label, canSearch, index: i } of filtered.slice(
-                page * pageSize,
-                (page + 1) * pageSize
-            )) {
+            for (const { row, state, label, canSearch, index: i } of filtered) {
                 const line = make(list, 'div', '', 'episode-line');
                 const p = row.parsed;
                 const id =
@@ -1235,8 +1220,7 @@ function initSubtitles(flow) {
             if (target.tagName === 'BUTTON' && !busy) runSubtitleSearch(entries[target.dataset.index].row);
         };
         const saved = seasonFilters.get(key);
-        if (saved && (!saved.filter || count(saved.filter))) draw(saved.filter, saved.page);
-        else draw('');
+        draw(saved && count(saved) ? saved : '');
     }
     const render = () => {
         const states = flow.videoStates();
@@ -1812,7 +1796,7 @@ function initSubtitles(flow) {
                 };
                 for (const entry of entries)
                     if (entry.error) diag('导入读取失败', entry.label + ' · ' + entry.error);
-                results.closest('.tool-surface')?.scrollTo(0, 0);
+                results.scrollTop = 0;
                 status('请选择导入目标。已确认有可用字幕的视频会自动跳过。');
             } catch (error) {
                 status('导入检测结束 · ' + error.message);
@@ -2688,6 +2672,7 @@ function initSubtitles(flow) {
         const preview = ui.get('subtitleDeletePreview');
         preview.hidden = false;
         preview.open = true;
+        results.scrollTop = 0;
         render();
         status(`待确认删除 · ${deletePlan.length} 项字幕`);
     };
@@ -2972,7 +2957,7 @@ function initSubtitles(flow) {
                     importDraft = null;
                     throw new Error('同套字幕包含重名文件，已停止');
                 }
-                results.closest('.tool-surface')?.scrollTo(0, 0);
+                results.scrollTop = 0;
                 status('统一字幕 · 可新增 ' + ready.length + ' / ' + targets.length + ' 集，原字幕保留');
             } else if (plan.some((entry) => entry.state === 'ready'))
                 await commitSubtitlePreview(draft, plan);
