@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      2.0.55
+// @version      2.0.56
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
 	'use strict';
-	const VERSION = '2.0.55';
+	const VERSION = '2.0.56';
 	const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
 	const nativeFetch = /* @__PURE__ */ page.fetch.bind(page);
 	const capture = { token: '' };
@@ -761,13 +761,17 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 #searchButton{flex:1}
 #subtitlePane .search-nav #taskBadge{position:absolute;right:5px;top:50%;transform:translateY(-50%);justify-content:center;min-width:22px;min-height:22px;padding:2px 5px;border-radius:20px;background:var(--button);color:var(--button-text);font-size:12px}
 .search-nav:has(#taskBadge:not([hidden])) #searchButton{padding-right:40px}
-#movieImportTaskList{flex:1;min-height:0;overflow:auto;list-style:none;padding:8px;margin:0 var(--pad) var(--pad);border:1px solid var(--border);border-radius:12px;background:var(--panel)}
-.movie-import-task{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"title status" "name status" "id status";align-items:center;gap:3px 14px;padding:12px 14px;overflow-wrap:anywhere;font-size:14px;background:var(--surface);border:1px solid var(--border);border-radius:9px}
+#movieImportTaskList{container:tasks / inline-size;flex:1;min-height:0;overflow:auto;list-style:none;padding:8px;margin:0 var(--pad) var(--pad);border:1px solid var(--border);border-radius:12px;background:var(--panel)}
+.movie-import-task{display:grid;grid-template-columns:minmax(0,1fr) fit-content(35%);grid-template-areas:"title status" "name status" "id status";align-items:center;gap:3px 14px;padding:12px 14px;overflow-wrap:anywhere;font-size:14px;background:var(--surface);border:1px solid var(--border);border-radius:9px}
 .movie-import-task+.movie-import-task{margin-top:8px}
 .movie-import-task h4{grid-area:title;font-size:14px;line-height:1.4}
 .movie-import-task-name{grid-area:name}
 .movie-import-task-id{grid-area:id}
-.movie-import-task-status{grid-area:status;justify-self:end;align-self:center;padding:5px 9px;border-radius:999px;background:var(--panel);font-size:12px;font-weight:600}
+.movie-import-task-status{grid-area:status;min-width:0;justify-self:end;align-self:center;padding:5px 9px;border-radius:12px;background:var(--panel);font-size:12px;font-weight:600}
+@container tasks (max-width:540px){
+    .movie-import-task{grid-template-columns:minmax(0,1fr);grid-template-areas:"title" "name" "id" "status"}
+    .movie-import-task-status{justify-self:start}
+}
 #movieResults{display:flex;flex-direction:column;min-height:0;flex:1;padding:0 var(--pad) var(--pad)}
 #movieSearchSummary{margin:0 0 6px;color:var(--muted);font-size:14px}
 #movieSearchResults{display:flex;flex:1;flex-direction:column;min-height:0;gap:12px;overflow:auto;overscroll-behavior:contain}
