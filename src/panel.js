@@ -164,7 +164,7 @@ function arrangeToolPane(pane) {
     footer.append(status, utilities);
     const surface = create('div', 'tool-surface');
     const organizer = create('section', 'workspace-card');
-    const title = create('h3', 'workspace-card-title', '作品与字幕');
+    const title = create('h3', 'workspace-card-title', '影视整理');
     title.id = 'subtitleResultsTitle';
     organizer.id = 'organizeView';
     commands.prepend(title);
@@ -223,10 +223,13 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 #searchButton{flex:1}
 #subtitlePane .search-nav #taskBadge{position:absolute;right:5px;top:50%;transform:translateY(-50%);justify-content:center;min-width:22px;min-height:22px;padding:2px 5px;border-radius:20px;background:var(--button);color:var(--button-text);font-size:12px}
 .search-nav:has(#taskBadge:not([hidden])) #searchButton{padding-right:40px}
-#movieImportTaskList{list-style:none;padding:0}
-.movie-import-task{display:grid;gap:3px;padding:8px 12px;overflow-wrap:anywhere;font-size:14px}
-.movie-import-task+.movie-import-task{border-top:1px solid var(--border)}
-.movie-import-task-status{font-weight:600}
+#movieImportTaskList{flex:1;min-height:0;overflow:auto;list-style:none;padding:8px;margin:0 var(--pad) var(--pad);border:1px solid var(--border);border-radius:12px;background:var(--panel)}
+.movie-import-task{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"title status" "name status" "id status";align-items:center;gap:3px 14px;padding:12px 14px;overflow-wrap:anywhere;font-size:14px;background:var(--surface);border:1px solid var(--border);border-radius:9px}
+.movie-import-task+.movie-import-task{margin-top:8px}
+.movie-import-task h4{grid-area:title;font-size:14px;line-height:1.4}
+.movie-import-task-name{grid-area:name}
+.movie-import-task-id{grid-area:id}
+.movie-import-task-status{grid-area:status;justify-self:end;align-self:center;padding:5px 9px;border-radius:999px;background:var(--panel);font-size:12px;font-weight:600}
 #movieResults{display:flex;flex-direction:column;min-height:0;flex:1;padding:0 var(--pad) var(--pad)}
 #movieSearchSummary{margin:0 0 6px;color:var(--muted);font-size:14px}
 #movieSearchResults{display:flex;flex:1;flex-direction:column;min-height:0;gap:12px;overflow:auto;overscroll-behavior:contain}
@@ -281,7 +284,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .workspace-empty strong{font-size:17px;font-weight:600;color:var(--text)}
 .workspace-empty svg{width:64px;height:64px;margin-bottom:10px;padding:15px;stroke-width:1.4;border-radius:19px;color:var(--text);background:linear-gradient(150deg,var(--surface),var(--panel));box-shadow:inset 0 0 0 1px var(--border),0 4px 9px #0001,0 0 0 7px var(--panel)}
 #movieEmpty{padding-bottom:68px}
-#movieImportTaskList:empty::after{content:"暂无入库任务";display:block;text-align:center;color:var(--muted);padding:32px}
+#movieImportTaskList:empty::after{content:"暂无入库任务";display:grid;place-items:center;min-height:140px;color:var(--muted);font-size:14px}
 .workspace-search-card:has(#movieResults:not([hidden])) #movieEmpty,
 .tool-main:has(#subtitleRows:not(:empty),#mediaRows:not([hidden]):not(:empty),#mediaPreview:not(:empty),#subtitleDeletePreview:not([hidden])) .workspace-empty{display:none}
 .workspace-utility{position:absolute;z-index:3;top:58px;right:16px;width:min(560px,calc(100% - 20px));height:min(360px,calc(100% - 68px));box-shadow:0 12px 30px #0003}

@@ -1858,7 +1858,7 @@ test(
         await season.batch.onclick();
         assert.match(season.progressText.textContent, /等待云添加 2/);
         assert.equal(taskSummary.textContent, '进行中 2 · 待处理 0');
-        assert.equal(movieImportTaskButton.textContent, '入库任务 (2)');
+        assert.equal(movieImportTaskButton.textContent, '入库任务');
         assert.equal(taskBadge.hidden, false);
         assert.equal(taskBadge.textContent, '2');
         await timers.shift()();

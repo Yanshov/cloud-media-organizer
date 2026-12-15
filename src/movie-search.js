@@ -579,7 +579,8 @@ function createMovieImportTaskList(panel, button, badge) {
             badge.hidden = !active;
             badge.textContent = String(active);
             badge.ariaLabel = '查看进行中的入库任务，共 ' + active + ' 项';
-            button.textContent = active ? `入库任务 (${active})` : '入库任务';
+            button.textContent = '入库任务';
+            button.title = active ? `入库任务，有 ${active} 项正在进行` : '查看入库任务';
             for (const [oldRow] of finished.slice(0, Math.max(0, finished.length - 200))) {
                 tasks.delete(oldRow);
                 oldRow.remove();
