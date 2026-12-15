@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      2.0.53
+// @version      2.0.54
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
 	'use strict';
-	const VERSION = '2.0.53';
+	const VERSION = '2.0.54';
 	const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
 	const nativeFetch = /* @__PURE__ */ page.fetch.bind(page);
 	const capture = { token: '' };
@@ -1054,11 +1054,14 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 #subtitleRows .episode-filters button{border:0;font-size:13px;margin:0;padding:5px 10px}
 #subtitleRows .episode-filters button[aria-pressed=true]{font-weight:600;background:var(--rail)}
 #subtitleRows .episode-filters button:last-child{margin-left:auto;border:1px solid var(--border)}
-.episode-meter{display:flex;align-items:center;gap:4px;font-size:12px;color:var(--muted);margin:6px 0}
-.episode-meter i{height:4px;flex:1;border-radius:4px;background:var(--border)}
+.episode-header,.episode-summary{display:flex;align-items:center;gap:12px;min-width:0}
+.episode-header{justify-content:space-between;flex-wrap:wrap;row-gap:2px}
+.episode-summary{margin-left:auto;justify-content:flex-end;text-align:right;max-width:100%;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.episode-summary span{white-space:nowrap}
+#subtitleRows .episode-summary #subtitleProgress{max-width:none;line-height:1.5}
+.episode-meter{display:flex;gap:min(4px,.55%);margin:8px 0 10px}
+.episode-meter i{height:4px;flex:1;border-radius:4px;background:linear-gradient(to right,var(--text) var(--filled,0%),var(--border) var(--filled,0%))}
 .episode-meter .done{background:var(--text)}
-.episode-meter span{margin-left:6px;white-space:nowrap}
-#subtitleRows .episode-meter #subtitleProgress{margin:0 0 0 8px;line-height:1.5}
 .episode-line{display:grid;align-items:center;grid-template-columns:18px 78px minmax(0,1fr) 14% 11% 80px;gap:12px;padding:7px 12px;border-bottom:1px solid color-mix(in srgb,var(--border) 55%,transparent);font-size:14px;min-height:clamp(38px,5.5cqh,58px)}
 .episode-line:hover,.episode-line:has(:checked){background:var(--panel)}
 .episode-line>span,.episode-line>strong{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
@@ -14105,7 +14108,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 		};
 		results.addEventListener('scroll', refreshEpisodes, { passive: true });
 		if (typeof ResizeObserver === 'function') new ResizeObserver(refreshEpisodes).observe(results);
-		function seasonList(box, rows, states, pendingFill) {
+		function seasonList(box, heading, rows, states, pendingFill) {
 			const key = rows[0].groupKey;
 			const make = (parent, tag, text = '', cls = '') => {
 				const el = document.createElement(tag);
@@ -14131,8 +14134,19 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			});
 			const counts = /* @__PURE__ */ new Map();
 			const count = (state) => counts.get(state) || 0;
+			const header = make(box, 'div', '', 'episode-header');
+			header.append(heading);
+			const summary = make(header, 'div', '', 'episode-summary');
 			const meter2 = make(box, 'div', '', 'episode-meter');
-			if (entries.length <= 90) for (const entry of entries) make(meter2, 'i', '', entry.state === 'complete' ? 'done' : '');
+			meter2.setAttribute('aria-hidden', 'true');
+			const blocks = Math.min(entries.length, 90);
+			for (let i = 0; i < blocks; i++) {
+				const start = Math.floor((i * entries.length) / blocks);
+				const end = Math.floor(((i + 1) * entries.length) / blocks);
+				const complete = entries.slice(start, end).filter((entry) => entry.state === 'complete').length;
+				const block = make(meter2, 'i', '', complete === end - start ? 'done' : '');
+				if (complete && complete < end - start) block.style.setProperty('--filled', (100 * complete) / (end - start) + '%');
+			}
 			const filters = make(box, 'div', '', 'episode-filters');
 			const list = make(box, 'div', '', 'episode-list');
 			const head = make(list, 'div', '', 'episode-line head');
@@ -14154,7 +14168,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				options.set(state, label);
 				counts.set(state, count(state) + 1);
 			}
-			make(meter2, 'span', '已有字幕 ' + count('complete') + ' / ' + entries.length);
+			make(summary, 'span', '已有字幕 ' + count('complete') + ' / ' + entries.length);
 			for (const [state, label] of options) {
 				const n = state ? count(state) : entries.length;
 				if (!n) continue;
@@ -14345,10 +14359,10 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			};
 			const appendActionSummary = (footer, messages) => {
 				if (!messages.length) return;
-				const summary = document.createElement('p');
-				summary.className = 'subtitle-action-summary';
-				summary.textContent = messages.join(' · ');
-				footer.prepend(summary);
+				const summary2 = document.createElement('p');
+				summary2.className = 'subtitle-action-summary';
+				summary2.textContent = messages.join(' · ');
+				footer.prepend(summary2);
 			};
 			if (episodeMenu.hidePopover && episodeMenu.matches(':popover-open')) episodeMenu.hidePopover();
 			episodeWindows.clear();
@@ -14592,7 +14606,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 							.find((control) => control.dataset.subtitleFocus === 'subtitle-back')
 							?.focus({ preventScroll: true });
 					};
-					if (season) seasonList(box, rows, states, pendingFill);
+					if (season) seasonList(box, heading, rows, states, pendingFill);
 					else for (const row of rows) box.append(renderRow(row));
 					if (checkedScope !== null) {
 						const actionRows = rows.filter(
@@ -14701,8 +14715,8 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 					if (footer.childElementCount) box.append(footer);
 					host.append(box);
 				}
-			const episodeMeter = host.querySelector(':scope > .subtitle-card:only-child > .episode-meter');
-			if (episodeMeter && !host.hidden) episodeMeter.append(progressText);
+			const summary = host.querySelector(':scope > .subtitle-card:only-child > .episode-header > .episode-summary');
+			if (summary && !host.hidden) summary.append(progressText);
 			else if (!progressText.isConnected) scope.after(progressText);
 			results.scrollTop = scrollTop;
 			refreshEpisodes();

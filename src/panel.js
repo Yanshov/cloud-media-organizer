@@ -512,11 +512,14 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 #subtitleRows .episode-filters button{border:0;font-size:13px;margin:0;padding:5px 10px}
 #subtitleRows .episode-filters button[aria-pressed=true]{font-weight:600;background:var(--rail)}
 #subtitleRows .episode-filters button:last-child{margin-left:auto;border:1px solid var(--border)}
-.episode-meter{display:flex;align-items:center;gap:4px;font-size:12px;color:var(--muted);margin:6px 0}
-.episode-meter i{height:4px;flex:1;border-radius:4px;background:var(--border)}
+.episode-header,.episode-summary{display:flex;align-items:center;gap:12px;min-width:0}
+.episode-header{justify-content:space-between;flex-wrap:wrap;row-gap:2px}
+.episode-summary{margin-left:auto;justify-content:flex-end;text-align:right;max-width:100%;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.episode-summary span{white-space:nowrap}
+#subtitleRows .episode-summary #subtitleProgress{max-width:none;line-height:1.5}
+.episode-meter{display:flex;gap:min(4px,.55%);margin:8px 0 10px}
+.episode-meter i{height:4px;flex:1;border-radius:4px;background:linear-gradient(to right,var(--text) var(--filled,0%),var(--border) var(--filled,0%))}
 .episode-meter .done{background:var(--text)}
-.episode-meter span{margin-left:6px;white-space:nowrap}
-#subtitleRows .episode-meter #subtitleProgress{margin:0 0 0 8px;line-height:1.5}
 .episode-line{display:grid;align-items:center;grid-template-columns:18px 78px minmax(0,1fr) 14% 11% 80px;gap:12px;padding:7px 12px;border-bottom:1px solid color-mix(in srgb,var(--border) 55%,transparent);font-size:14px;min-height:clamp(38px,5.5cqh,58px)}
 .episode-line:hover,.episode-line:has(:checked){background:var(--panel)}
 .episode-line>span,.episode-line>strong{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}

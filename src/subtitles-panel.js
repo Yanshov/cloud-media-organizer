@@ -1166,7 +1166,7 @@ function initSubtitles(flow) {
     };
     results.addEventListener('scroll', refreshEpisodes, { passive: true });
     if (typeof ResizeObserver === 'function') new ResizeObserver(refreshEpisodes).observe(results);
-    function seasonList(box, rows, states, pendingFill) {
+    function seasonList(box, heading, rows, states, pendingFill) {
         const key = rows[0].groupKey;
         const make = (parent, tag, text = '', cls = '') => {
             const el = document.createElement(tag);
@@ -1196,10 +1196,20 @@ function initSubtitles(flow) {
         });
         const counts = new Map();
         const count = (state) => counts.get(state) || 0;
+        const header = make(box, 'div', '', 'episode-header');
+        header.append(heading);
+        const summary = make(header, 'div', '', 'episode-summary');
         const meter = make(box, 'div', '', 'episode-meter');
-        if (entries.length <= 90)
-            for (const entry of entries) make(meter, 'i', '', entry.state === 'complete' ? 'done' : '');
-
+        meter.setAttribute('aria-hidden', 'true');
+        const blocks = Math.min(entries.length, 90);
+        for (let i = 0; i < blocks; i++) {
+            const start = Math.floor((i * entries.length) / blocks);
+            const end = Math.floor(((i + 1) * entries.length) / blocks);
+            const complete = entries.slice(start, end).filter((entry) => entry.state === 'complete').length;
+            const block = make(meter, 'i', '', complete === end - start ? 'done' : '');
+            if (complete && complete < end - start)
+                block.style.setProperty('--filled', (100 * complete) / (end - start) + '%');
+        }
         const filters = make(box, 'div', '', 'episode-filters');
         const list = make(box, 'div', '', 'episode-list');
         const head = make(list, 'div', '', 'episode-line head');
@@ -1221,7 +1231,7 @@ function initSubtitles(flow) {
             options.set(state, label);
             counts.set(state, count(state) + 1);
         }
-        make(meter, 'span', '已有字幕 ' + count('complete') + ' / ' + entries.length);
+        make(summary, 'span', '已有字幕 ' + count('complete') + ' / ' + entries.length);
         for (const [state, label] of options) {
             const n = state ? count(state) : entries.length;
             if (!n) continue;
@@ -1686,7 +1696,7 @@ function initSubtitles(flow) {
                         .find((control) => control.dataset.subtitleFocus === 'subtitle-back')
                         ?.focus({ preventScroll: true });
                 };
-                if (season) seasonList(box, rows, states, pendingFill);
+                if (season) seasonList(box, heading, rows, states, pendingFill);
                 else for (const row of rows) box.append(renderRow(row));
                 if (checkedScope !== null) {
                     const actionRows = rows.filter(
@@ -1820,8 +1830,10 @@ function initSubtitles(flow) {
                 if (footer.childElementCount) box.append(footer);
                 host.append(box);
             }
-        const episodeMeter = host.querySelector(':scope > .subtitle-card:only-child > .episode-meter');
-        if (episodeMeter && !host.hidden) episodeMeter.append(progressText);
+        const summary = host.querySelector(
+            ':scope > .subtitle-card:only-child > .episode-header > .episode-summary'
+        );
+        if (summary && !host.hidden) summary.append(progressText);
         else if (!progressText.isConnected) scope.after(progressText);
         results.scrollTop = scrollTop;
         refreshEpisodes();
