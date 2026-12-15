@@ -16,7 +16,7 @@ function loadMatcher(storage = new Map(), fetchRequest = fetch, binaryRequest, e
     const matcher = vm.runInNewContext(
         '(() => {\n' +
             body +
-            '\nreturn { diagnosticSummary, diagnosticGroups, shortEpisodeName, subtitleValidateContent,createSearchClient,subtitleRequestPool,subtitleCandidateArchive,subtitleScore,seasonSubtitleTeam,downloadPanelSubtitle,searchSubtitleSources,subtitleImportPreference, createMovieImportQueue, createMovieImportProcessor,  subtitle3dIssue, subtitleCandidateFilter, subtitleAICandidate, subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaCoversSelectedSeason, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, cachedDriveChildren, sharePendingDirectoryReads, mediaClassificationRoot, mediaDestinationConflict, prepareSeasonSubtitleWrites, mediaOrganizerWriter, executeMediaRenameWave, mediaSubtitleLinks, mediaFileHistory, mediaRecords, inspectExistingSubtitles, subtitleCoverageState, subtitleCoveredForLanguage, subtitleCanSupplement, subtitleOrganizeHints, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, inferMediaTrailingEpisodes, mediaShorterTitles, searchImportWorks, initMovieSearch, selectMovieRelease, importMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
+            '\nreturn { readableLog, shortEpisodeName, subtitleValidateContent,createSearchClient,subtitleRequestPool,subtitleCandidateArchive,subtitleScore,seasonSubtitleTeam,downloadPanelSubtitle,searchSubtitleSources,subtitleImportPreference, createMovieImportQueue, createMovieImportProcessor,  subtitle3dIssue, subtitleCandidateFilter, subtitleAICandidate, subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaCoversSelectedSeason, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, cachedDriveChildren, sharePendingDirectoryReads, mediaClassificationRoot, mediaDestinationConflict, prepareSeasonSubtitleWrites, mediaOrganizerWriter, executeMediaRenameWave, mediaSubtitleLinks, mediaFileHistory, mediaRecords, inspectExistingSubtitles, subtitleCoverageState, subtitleCoveredForLanguage, subtitleCanSupplement, subtitleOrganizeHints, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, inferMediaTrailingEpisodes, mediaShorterTitles, searchImportWorks, initMovieSearch, selectMovieRelease, importMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
         {
             window: { fetch: fetchRequest },
             AbortController,
@@ -4500,28 +4500,26 @@ test('danmaku content falls back to a normal candidate and is not counted as exi
     assert.equal(calls, 2);
     assert.equal(chosen.candidate, files[1]);
 });
-test('log summary separates task runs, groups repeated episode failures and keeps raw lines', () => {
-    const { diagnosticSummary, diagnosticGroups } = loadMatcher();
+test('plain log shortens routine progress and keeps failures visible', () => {
+    const { readableLog } = loadMatcher();
     const batch =
-        '目录字幕检查（视频） · 总量 24 · 上限 8 · 峰值 8 · 耗时 0.86 秒 · 成功 24 · 失败 0 · 跳过 0 · 未派发 0 · 超时 0 · 限流 0';
-    const ok = diagnosticSummary('批量统计', batch);
-    assert.equal(ok.kind, 'ok');
-    assert.equal(ok.title, '目录字幕检查');
-    assert.equal(diagnosticSummary('批量统计', batch.replace('失败 0', '失败 1')).kind, 'issue');
-    assert.equal(diagnosticSummary('批量统计', batch.replace('总量 24', '总量 0')), null);
-    const task = {};
-    const records = ['12', '15'].map((n) => {
-        const line = '龙门镖局.S01E' + n + '.mp4 · 未找到匹配字幕';
-        return { task, line, summary: diagnosticSummary('补齐未完成', line) };
-    });
-    records.push({ ...records[0], task: {} }, { task, line: batch, summary: ok });
-    const groups = diagnosticGroups(records, 'issue');
-    assert.equal(groups.length, 2);
-    assert.equal(groups[1][1].size, 1);
-    const result = [...groups[1][1].values()][0];
-    assert.deepEqual([...result.episodes], ['S01E12', 'S01E15']);
-    assert.equal(result.lines.length, 2);
-    assert.equal(diagnosticGroups(records, 'ok').length, 1);
+        '选区扫描（目录/文件） · 总量 24 · 上限 8 · 峰值 8 · 耗时 0.86 秒 · 成功 24 · 失败 0 · 跳过 0 · 未派发 0 · 超时 0 · 限流 0';
+    assert.equal(readableLog('影视整理', batch), '[选区扫描] 成功 24/24，0.86 秒');
+    assert.match(
+        readableLog('影视整理', batch.replace('失败 0', '失败 1').replace('超时 0', '超时 1')),
+        /失败 1，超时 1/
+    );
+    assert.equal(readableLog('影视整理', batch.replace('总量 24', '总量 0')), '');
+    assert.equal(readableLog('字幕解码', 'UTF-8'), '');
+    assert.match(readableLog('字幕解码', '解码失败'), /解码失败/);
+    assert.match(
+        readableLog('影视整理', '龙门镖局.S01E12 · Failed to fetch (api.themoviedb.org)'),
+        /S01E12 · 无法连接 TMDB/
+    );
+    assert.match(
+        readableLog('字幕检查', '已检查 24/24 · 已确认中文字幕 22 · 字幕情况未确认 2'),
+        /22 个有中文字幕，2 个暂时无法确认/
+    );
 });
 test('short display names preserve original names for duplicate episodes', () => {
     const { shortEpisodeName } = loadMatcher();

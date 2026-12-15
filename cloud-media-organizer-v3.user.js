@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      2.0.48
+// @version      2.0.49
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
 	'use strict';
-	const VERSION = '2.0.48';
+	const VERSION = '2.0.49';
 	const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
 	const nativeFetch = /* @__PURE__ */ page.fetch.bind(page);
 	const capture = { token: '' };
@@ -949,16 +949,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .workspace-log-header .panel-actions{margin:0 12px 0 auto;gap:6px}
 .workspace-log-header button{padding:4px 8px;font-size:14px}
 :is(#subtitleLog,#movieImportTaskList){flex:1;min-height:0;width:calc(100% - 24px);margin:0 12px 12px;overflow:auto;overscroll-behavior:contain;border:1px solid var(--border);border-radius:7px;background:var(--field)}
-#subtitleDiagnostics{background:var(--surface);width:min(660px,calc(100% - 32px));height:min(560px,calc(100% - 80px));border:1px solid var(--border);border-radius:14px}
-#logFilters{display:flex;gap:4px;padding:0 14px 12px;border-bottom:1px solid var(--border)}
-#logFilters button{padding:5px 14px;border:0;background:transparent;color:var(--muted);font-size:14px}
-#logFilters button[aria-pressed=true]{background:var(--rail);color:var(--text);font-weight:600}
-#logSummary{overflow:auto;padding:8px 16px 16px;font-size:14px;line-height:1.5;overscroll-behavior:contain}
-#logSummary summary{font-weight:600;padding:10px 0;overflow-wrap:anywhere}
-#logSummary details+details{border-top:1px solid var(--border);margin-top:10px}
-.log-entry{display:grid;grid-template-columns:32% 1fr;gap:10px;overflow-wrap:anywhere;padding:7px 10px;font-size:13px;color:var(--muted)}
-.log-entry.issue{background:var(--panel);border-left:3px solid var(--text);color:var(--text)}
-#subtitleLog{resize:none;font:13px/1.65 Consolas,monospace;padding:10px;margin-top:12px}
+#subtitleDiagnostics{background:var(--surface);width:min(660px,calc(100% - 32px));height:min(400px,calc(100% - 80px));border:1px solid var(--border);border-radius:14px}
+#subtitleLog{resize:none;font:14px/1.85 "Microsoft YaHei UI",sans-serif;font-variant-numeric:tabular-nums;padding:12px 14px;overflow-wrap:anywhere}
 .episode-menu{position:fixed;inset:auto;margin:0;padding:5px;background:var(--surface);border:1px solid var(--border);border-radius:10px;box-shadow:0 5px 20px #0002}
 .episode-menu button{display:block;width:100%;border:none;padding:7px 14px;font-size:14px}
 
@@ -13314,56 +13306,60 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 		initSubtitles(flow);
 		initMediaOrganizer(flow);
 	}
-	function diagnosticSummary(event, message) {
+	function readableLog(event, message) {
 		const batch = /^(.*?) · 总量 (\d+) · .*?耗时 ([\d.]+) 秒 · 成功 (\d+) · 失败 (\d+) · 跳过 (\d+)/.exec(message);
 		if (batch) {
 			const [, stage, total, time, success, failed, skipped] = batch;
-			if (total === '0') return null;
-			const issues = message.match(/(?:未派发|超时|限流) [1-9]\d*/g) || [];
-			const hasIssues = issues.length > 0 || +failed > 0;
-			if (+failed) issues.unshift('失败 ' + failed);
-			if (+skipped) issues.push('跳过 ' + skipped);
-			return {
-				kind: hasIssues ? 'issue' : +success ? 'ok' : 'info',
-				title: stage.replace(/（[^）]*）$/, ''),
-				detail: [success + '/' + total, ...issues, time + ' 秒'].join(' · '),
-			};
-		}
-		if (
-			['现有字幕确认', '已核验记录复用', '检查文件', '识别记录', '现有字幕', '正文检查', '字幕时长', '字幕解码'].includes(event)
-		)
-			return null;
-		const text = event + ' ' + message;
-		const issue =
-			/失败(?!\s*0\b)|未通过|未完成|待确认|中断|未发现可用|连接错误|出错|异常|冲突|无法|不一致|无效|未找到|超时(?!\s*0\b)|HTTP [45]\d\d|Failed to fetch/i.test(
-				text
+			const exceptions = message.match(/(?:未派发|超时|限流) [1-9]\d*/g) || [];
+			if (+failed) exceptions.unshift('失败 ' + failed);
+			if (+skipped) exceptions.push('跳过 ' + skipped);
+			if (!exceptions.length && (total === '0' || stage.startsWith('目录字幕检查'))) return '';
+			return (
+				'[' +
+				stage.replace(/（[^）]*）$/, '') +
+				'] ' +
+				['成功 ' + success + '/' + total, ...exceptions, time + ' 秒'].join('，')
 			);
-		if (!issue && !/成功|已删除|已完成|已确认|结束|结果|字幕检查|目录扫描|预览就绪|已清空/.test(text)) return null;
-		if (!issue && /成功$|已删除$/.test(event)) return { kind: 'ok', title: event, detail: '已完成' };
-		return {
-			kind: issue ? 'issue' : /成功|已删除|已完成/.test(text) ? 'ok' : 'info',
-			title: event,
-			detail: message,
-		};
-	}
-	function diagnosticGroups(records, filter) {
-		const groups = /* @__PURE__ */ new Map();
-		for (const { task, summary, line } of records) {
-			if (!summary || (filter !== 'all' && filter !== summary.kind)) continue;
-			if (!groups.has(task)) groups.set(task, /* @__PURE__ */ new Map());
-			const items = groups.get(task);
-			const detail =
-				summary.kind === 'issue'
-					? summary.detail.replace(/^.*?(?:S\d{1,3})?E\d{1,4}\b[^·]*?\.([a-z0-9]{2,4})\s*·\s*/i, '')
-					: summary.detail;
-			const key = JSON.stringify([summary.kind, summary.title, detail]);
-			if (!items.has(key)) items.set(key, { ...summary, detail, episodes: /* @__PURE__ */ new Set(), lines: [] });
-			const item = items.get(key);
-			const episode = summary.kind === 'issue' && summary.detail.match(/(?:S\d{1,3})?E\d{1,4}\b/i)?.[0];
-			if (episode && detail !== summary.detail) item.episodes.add(episode);
-			item.lines.push(line);
 		}
-		return [...groups].reverse();
+		if (event === '检查开始') return '[开始检查] 正在读取选中的视频和字幕';
+		if (event === '字幕检查')
+			message = message
+				.replace(/已检查 (\d+\/\d+) · 已确认中文字幕 (\d+)/, '已检查 $1 个视频，$2 个有中文字幕')
+				.replace(/ · 字幕情况未确认 (\d+)/, '，$1 个暂时无法确认');
+		if (event === '目录扫描')
+			message = message.replace(
+				/读取视频 (\d+)，参与检查 (\d+)，附加内容跳过 (\d+)，已关联字幕 (\d+) 组/,
+				(_, all, checked, skip, linked) =>
+					'找到 ' +
+					all +
+					' 个视频，检查 ' +
+					checked +
+					' 个' +
+					(+skip ? '，跳过 ' + skip + ' 个附加视频' : '') +
+					'，其中 ' +
+					linked +
+					' 个关联了字幕'
+			);
+		if (!/失败|异常|超时|无法|不符|无效|错误|未通过|中断|未完成|待确认|乱码|HTTP [45]\d\d|Failed to fetch/i.test(message)) {
+			if (
+				[
+					'检查文件',
+					'识别记录',
+					'现有字幕',
+					'正文检查',
+					'字幕时长',
+					'字幕解码',
+					'已核验记录复用',
+					'现有字幕确认',
+					'内嵌字幕',
+				].includes(event)
+			)
+				return '';
+		}
+		message = message
+			.replace(/Failed to fetch \(api\.themoviedb\.org\)/gi, '无法连接 TMDB，请检查网络')
+			.replace(/Failed to fetch/gi, '网络请求失败');
+		return '[' + event + '] ' + message;
 	}
 	function shortEpisodeName(row, duplicate) {
 		const name = row.node.name;
@@ -13406,9 +13402,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             </section>
             <section id="subtitleDiagnostics" class="workspace-card workspace-utility" aria-labelledby="subtitleDiagnosticsTitle" tabindex="-1" hidden>
                 <div class="workspace-log-header"><h3 id="subtitleDiagnosticsTitle" class="workspace-card-title">日志</h3><div class="panel-actions"><button id="copySubtitleLog">复制完整日志</button><button id="clearSubtitleLog">清空日志</button></div></div>
-<div id="logFilters"><button data-view="all" aria-pressed="true">概览</button><button data-view="issue">异常</button><button data-view="ok">成功</button><button data-view="raw">详细</button></div>
-<div id="logSummary" tabindex="0"></div>
-                <textarea hidden id="subtitleLog" readonly spellcheck="false" aria-label="字幕运行日志"></textarea>
+                <textarea placeholder="运行任务后，日志会显示在这里。" id="subtitleLog" readonly spellcheck="false" aria-label="字幕运行日志"></textarea>
             </section>
 `,
 			'subtitle'
@@ -13478,20 +13472,12 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			ui.get('subtitleDeleteList').textContent = '';
 		};
 		const logLines = [];
-		const newTask = () => ({ time: /* @__PURE__ */ new Date().toLocaleTimeString(), start: Date.now() });
-		let task = newTask(),
-			searchTask = newTask();
 		const diag = (event, detail = '') => {
 			const message = safeDiagnostic(detail);
-			const line = `${/* @__PURE__ */ new Date().toLocaleTimeString()} [${event}]${message ? ' ' + message : ''}`;
-			if (event === '影视入库' && message.startsWith('搜索作品 · ')) searchTask = newTask();
-			const group = event === '影视入库' ? searchTask : task;
-			group.name || (group.name = event === '影视入库' ? message.split(' · ').slice(0, 2).join(' · ') : event);
-			if (event === '检查文件' && !group.work) {
-				group.work = true;
-				group.name = '影视整理 · ' + (message.split('/').at(-2) || '选区');
-			}
-			logLines.push({ line, task: group, summary: diagnosticSummary(event, message) });
+			const time = /* @__PURE__ */ new Date().toLocaleTimeString();
+			const line = time + ' [' + event + ']' + (message ? ' ' + message : '');
+			const display = readableLog(event, message);
+			logLines.push({ line, display: display ? time + ' ' + display : '' });
 			if (logLines.length > 2e3) {
 				const oldest = logLines.findIndex(({ line: line2 }) => !/\[(批量统计|检查开始|字幕检查|检查复用)\]/.test(line2));
 				logLines.splice(Math.max(0, oldest), 1);
@@ -13700,14 +13686,14 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			});
 			header.append(actions);
 			if (plan) {
-				const filters2 = document.createElement('div');
-				filters2.className = 'subtitle-import-actions';
-				filters2.setAttribute('role', 'group');
-				filters2.setAttribute('aria-label', '按字幕检测结果筛选');
+				const filters = document.createElement('div');
+				filters.className = 'subtitle-import-actions';
+				filters.setAttribute('role', 'group');
+				filters.setAttribute('aria-label', '按字幕检测结果筛选');
 				const view = byState[draft.view].length ? draft.view : Object.keys(label).find((state) => byState[state].length);
 				for (const [state, title] of Object.entries(label)) {
 					const entries = byState[state];
-					const button = addButton(filters2, title + ' ' + entries.length, 'import-view-' + state, () => {
+					const button = addButton(filters, title + ' ' + entries.length, 'import-view-' + state, () => {
 						draft.view = state;
 						draft.page = 0;
 						draft.assigning = null;
@@ -13716,7 +13702,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 					button.disabled = busy || !entries.length;
 					button.setAttribute('aria-pressed', String(state === view));
 				}
-				header.append(filters2);
+				header.append(filters);
 				const visible = byState[view] || [];
 				const pageSize = 40;
 				const pageCount = Math.ceil(visible.length / pageSize);
@@ -13927,7 +13913,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			const count = (state) => counts.get(state) || 0;
 			const meter2 = make(box, 'div', '', 'episode-meter');
 			if (entries.length <= 90) for (const entry of entries) make(meter2, 'i', '', entry.state === 'complete' ? 'done' : '');
-			const filters2 = make(box, 'div', '', 'episode-filters');
+			const filters = make(box, 'div', '', 'episode-filters');
 			const list = make(box, 'div', '', 'episode-list');
 			const head = make(list, 'div', '', 'episode-line head');
 			const checkbox = (line, name) => {
@@ -13952,11 +13938,11 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			for (const [state, label] of options) {
 				const n = state ? count(state) : entries.length;
 				if (!n) continue;
-				const button = make(filters2, 'button', label + '  ' + n);
+				const button = make(filters, 'button', label + '  ' + n);
 				button.type = 'button';
 				button.dataset.filter = state;
 			}
-			const run = make(filters2, 'button', '补齐所选');
+			const run = make(filters, 'button', '补齐所选');
 			run.type = 'button';
 			const saved = seasonFilters.get(key);
 			const selection = saved?.selection || /* @__PURE__ */ new Set();
@@ -13970,10 +13956,10 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				run.disabled = busy || !n;
 				run.textContent = n ? '补齐所选 (' + n + ')' : '补齐所选';
 			};
-			const draw = (filter2) => {
-				const filtered = filter2 ? entries.filter((entry) => entry.state === filter2) : entries;
-				if (seasonFilters.get(key)?.filter !== filter2) selection.clear();
-				seasonFilters.set(key, { filter: filter2, selection });
+			const draw = (filter) => {
+				const filtered = filter ? entries.filter((entry) => entry.state === filter) : entries;
+				if (seasonFilters.get(key)?.filter !== filter) selection.clear();
+				seasonFilters.set(key, { filter, selection });
 				const language = ui.get('subtitleLanguage').value;
 				selectable = filtered
 					.filter((item) => item.canSearch && item.state === 'missing' && !subtitleCoveredForLanguage(item.row, language))
@@ -13981,8 +13967,8 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				const allowed = new Set(selectable);
 				for (const row of selection) if (!allowed.has(row)) selection.delete(row);
 				list.replaceChildren(head);
-				for (const button of filters2.querySelectorAll('[data-filter]'))
-					button.setAttribute('aria-pressed', String(button.dataset.filter === filter2));
+				for (const button of filters.querySelectorAll('[data-filter]'))
+					button.setAttribute('aria-pressed', String(button.dataset.filter === filter));
 				const renderLine = ({ row, state, label, canSearch, index: i }) => {
 					const reason = row.error || row.searchMessage || row.embedded?.message;
 					const source = row.embedded?.chinese
@@ -14081,10 +14067,10 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				}
 				update();
 			};
-			filters2.onclick = (event) => {
-				const filter2 = event.target.dataset.filter;
-				if (filter2 !== void 0) {
-					draw(filter2);
+			filters.onclick = (event) => {
+				const filter = event.target.dataset.filter;
+				if (filter !== void 0) {
+					draw(filter);
 				} else if (event.target === run && selection.size && !busy) runSubtitleSearch(null, new Set(selection));
 			};
 			list.onchange = ({ target }) => {
@@ -15661,8 +15647,6 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 		};
 		ui.get('clearSubtitleLog').onclick = () => {
 			logLines.length = 0;
-			task = newTask();
-			searchTask = newTask();
 			ui.get('subtitleLog').value = '';
 			diag('日志', '已清空');
 		};
@@ -15768,81 +15752,27 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 		};
 		flow.run = createPanelTask(ui, (busy2, stoppable) => {
 			active = busy2;
-			if (!busy2) task.elapsed = ((Date.now() - task.start) / 1e3).toFixed(1) + ' 秒';
 			if (busy2) {
-				task = newTask();
 				stopped = false;
 				cancelled = false;
 			}
 			for (const setControls of flow.controls) setControls(busy2, stoppable);
 			flow.writeLog();
 		});
-		const logBox = ui.get('subtitleLog'),
-			summaryBox = ui.get('logSummary'),
-			filters = ui.get('logFilters');
-		let filter = 'all';
+		const logBox = ui.get('subtitleLog');
 		const rawLog = () => logLines.map((record) => record.line).join('\n');
-		filters.onclick = ({ target }) => {
-			if (!target.dataset.view) return;
-			filter = target.dataset.view;
-			for (const button of filters.children) button.setAttribute('aria-pressed', String(button === target));
-			summaryBox.scrollTop = 0;
-			flow.writeLog();
-		};
 		flow.writeLog = () => {
 			logQueued = false;
 			if (logBox.closest('#subtitleDiagnostics')?.hidden) return;
-			logBox.hidden = filter !== 'raw';
-			summaryBox.hidden = !logBox.hidden;
-			if (!logBox.hidden) {
-				const follow = logBox.scrollHeight - logBox.clientHeight - logBox.scrollTop < 20;
-				logBox.value = rawLog();
-				if (follow) logBox.scrollTop = logBox.scrollHeight;
-				return;
-			}
-			const fragment = document.createDocumentFragment();
-			const add = (parent, tag, text) => {
-				const el = document.createElement(tag);
-				el.textContent = text;
-				parent.append(el);
-				return el;
-			};
-			for (const [task2, items] of diagnosticGroups(logLines, filter)) {
-				const count = [...items.values()].filter((item) => item.kind === 'issue').length;
-				const group = add(fragment, 'details', '');
-				group.open = task2.open?.[filter] ?? (!!count || filter !== 'all' || fragment.childElementCount === 1);
-				const header = add(
-					group,
-					'summary',
-					[task2.time, task2.name || '运行记录', count ? '异常 ' + count : '', task2.elapsed].filter(Boolean).join(' · ')
-				);
-				header.onclick = () => {
-					task2.open || (task2.open = {});
-					task2.open[filter] = !group.open;
-				};
-				for (const item of items.values()) {
-					const row = add(group, 'div', '');
-					row.className = 'log-entry ' + item.kind;
-					add(row, 'b', { ok: '✓ ', issue: '! ', info: '· ' }[item.kind] + item.title);
-					const episodes = [...item.episodes];
-					const prefix = episodes.length ? episodes.slice(0, 5).join('、') + (episodes.length > 5 ? ' 等' : '') + ' · ' : '';
-					add(row, 'span', prefix + item.detail + (item.lines.length > 1 ? ' × ' + item.lines.length : ''));
-					row.title = item.lines[0];
-				}
-			}
-			if (!fragment.childElementCount)
-				add(
-					fragment,
-					'p',
-					filter === 'issue'
-						? '暂无异常'
-						: filter === 'ok'
-							? '暂无成功记录'
-							: logLines.length
-								? '处理中，详细日志可查看每一步。'
-								: '暂无运行记录'
-				);
-			summaryBox.replaceChildren(fragment);
+			const value = logLines
+				.map((record) => record.display)
+				.filter(Boolean)
+				.join('\n');
+			if (logBox.value === value) return;
+			const top = logBox.scrollTop;
+			const follow = logBox.scrollHeight - logBox.clientHeight - top < 20;
+			logBox.value = value;
+			logBox.scrollTop = follow ? logBox.scrollHeight : top;
 		};
 		ui.onOpenDiagnostics = flow.writeLog;
 		flow.flushLog = () => {

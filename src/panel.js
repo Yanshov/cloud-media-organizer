@@ -407,16 +407,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .workspace-log-header .panel-actions{margin:0 12px 0 auto;gap:6px}
 .workspace-log-header button{padding:4px 8px;font-size:14px}
 :is(#subtitleLog,#movieImportTaskList){flex:1;min-height:0;width:calc(100% - 24px);margin:0 12px 12px;overflow:auto;overscroll-behavior:contain;border:1px solid var(--border);border-radius:7px;background:var(--field)}
-#subtitleDiagnostics{background:var(--surface);width:min(660px,calc(100% - 32px));height:min(560px,calc(100% - 80px));border:1px solid var(--border);border-radius:14px}
-#logFilters{display:flex;gap:4px;padding:0 14px 12px;border-bottom:1px solid var(--border)}
-#logFilters button{padding:5px 14px;border:0;background:transparent;color:var(--muted);font-size:14px}
-#logFilters button[aria-pressed=true]{background:var(--rail);color:var(--text);font-weight:600}
-#logSummary{overflow:auto;padding:8px 16px 16px;font-size:14px;line-height:1.5;overscroll-behavior:contain}
-#logSummary summary{font-weight:600;padding:10px 0;overflow-wrap:anywhere}
-#logSummary details+details{border-top:1px solid var(--border);margin-top:10px}
-.log-entry{display:grid;grid-template-columns:32% 1fr;gap:10px;overflow-wrap:anywhere;padding:7px 10px;font-size:13px;color:var(--muted)}
-.log-entry.issue{background:var(--panel);border-left:3px solid var(--text);color:var(--text)}
-#subtitleLog{resize:none;font:13px/1.65 Consolas,monospace;padding:10px;margin-top:12px}
+#subtitleDiagnostics{background:var(--surface);width:min(660px,calc(100% - 32px));height:min(400px,calc(100% - 80px));border:1px solid var(--border);border-radius:14px}
+#subtitleLog{resize:none;font:14px/1.85 "Microsoft YaHei UI",sans-serif;font-variant-numeric:tabular-nums;padding:12px 14px;overflow-wrap:anywhere}
 .episode-menu{position:fixed;inset:auto;margin:0;padding:5px;background:var(--surface);border:1px solid var(--border);border-radius:10px;box-shadow:0 5px 20px #0002}
 .episode-menu button{display:block;width:100%;border:none;padding:7px 14px;font-size:14px}
 
