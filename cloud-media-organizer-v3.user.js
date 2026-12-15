@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      2.0.39
+// @version      2.0.40
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
 	'use strict';
-	const VERSION = '2.0.39';
+	const VERSION = '2.0.40';
 	const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
 	const nativeFetch = /* @__PURE__ */ page.fetch.bind(page);
 	const capture = { token: '' };
@@ -824,7 +824,16 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .workspace-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;flex:1;gap:6px;padding:16px;text-align:center;color:var(--muted);font-size:14px}
 .workspace-empty strong{font-size:17px;font-weight:600;color:var(--text)}
 .workspace-empty svg{width:64px;height:64px;margin-bottom:10px;padding:15px;stroke-width:1.4;border-radius:19px;color:var(--text);background:linear-gradient(150deg,var(--surface),var(--panel));box-shadow:inset 0 0 0 1px var(--border),0 4px 9px #0001,0 0 0 7px var(--panel)}
-#movieEmpty{padding-bottom:68px}
+@container(min-height:380px){
+    #subtitlePane>.workspace-card{position:relative}
+    .workspace-empty{position:absolute;inset-inline:var(--pad);top:calc(50% + 16px);transform:translateY(-50%);pointer-events:none}
+}
+@container(height < 380px){
+    .workspace-empty{justify-content:flex-start;padding-block:10px}
+    #resultPanel:has(#movieResults[hidden]){overflow:auto}
+    #organizeView .tool-main .tool-list-heading{min-height:21px}
+    #movieEmpty{margin-top:26px}
+}
 #movieImportTaskList:empty::after{content:"暂无入库任务";display:grid;place-items:center;min-height:140px;color:var(--muted);font-size:14px}
 .workspace-search-card:has(#movieResults:not([hidden])) #movieEmpty,
 .tool-main:has(#subtitleRows:not(:empty),#mediaRows:not([hidden]):not(:empty),#mediaPreview:not(:empty),#subtitleDeletePreview:not([hidden])) .workspace-empty{display:none}
