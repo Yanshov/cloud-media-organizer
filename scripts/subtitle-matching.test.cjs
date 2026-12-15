@@ -4292,10 +4292,10 @@ test('season scoring respects release, team, pack and timing independently of fo
         seasonPackVerified: true,
     };
     row.subtitleTeam = m.seasonSubtitleTeam([{ parsed: row.parsed, verifiedSubtitle: sub }]);
-    assert.equal(m.subtitleScore(row, sub, language, { end: 1390, duration: 1440 }), 180);
+    assert.equal(m.subtitleScore(row, sub, language, { end: 1390, duration: 1440 }), 370);
     assert.equal(
         m.subtitleScore(row, { ...sub, ext: 'srt', name: sub.name.replace('.ass', '.srt') }, language),
-        150
+        340
     );
     const other = { name: '刀剑神域.S02E14.BluRay.简英.srt', language: 'zh-cn', titleMatched: true };
     row.candidates = [other, { ...sub, hardMismatch: true }];
@@ -4773,4 +4773,75 @@ test('CID drive reader requests only the three byte ranges using one download UR
     assert.equal(result, crypto.createHash('sha1').update(Buffer.alloc(61440)).digest('hex').toUpperCase());
     assert.equal(urls, 1);
     assert.deepEqual(ranges, ['bytes=0-20479', 'bytes=40000-60479', 'bytes=99520-119999']);
+});
+
+test('Anime series keeps related movies, respects year and tolerates failed extra lookup', async () => {
+    const m = loadMatcher();
+    const series = {
+        media_type: 'tv',
+        id: 1,
+        name: '刀剑神域',
+        first_air_date: '2012-07-08',
+        genre_ids: [16],
+    };
+    const movie = { media_type: 'movie', id: 1, title: '刀剑神域：序列之争', release_date: '2017-02-18' };
+    const other = { media_type: 'movie', id: 2, title: '剧场版 刀剑神域 进击篇', release_date: '2021-10-30' };
+    const client = {
+        search: async () => [series],
+        get: async (path) => {
+            assert.equal(path, '/search/movie');
+            return { results: [movie, movie, other, { ...movie, id: 3, title: '无关作品' }] };
+        },
+    };
+    const list = async (q) => Array.from(await m.searchImportWorks(client, q), (x) => x.type + x.id);
+    assert.deepEqual(await list('刀剑神域'), ['tv1', 'movie1', 'movie2']);
+    assert.deepEqual(await list('刀剑神域 2017'), ['movie1']);
+    client.get = async () => {
+        throw Error('offline');
+    };
+    assert.deepEqual(await list('刀剑神域'), ['tv1']);
+    client.search = async () => [series, other, movie, movie];
+    assert.deepEqual(await list('刀剑神域'), ['tv1', 'movie2', 'movie1']);
+});
+
+test('Chinese subtitle sources overlap, remove duplicates and prefer reliable bilingual releases', async () => {
+    const m = loadMatcher();
+    const row = {
+        node: { name: '刀剑神域.S02E14.mkv' },
+        parsed: { query: '刀剑神域', tv: true, season: 2, episode: 14 },
+    };
+    const single = {
+        source: '迅雷',
+        name: '刀剑神域.S02E14.chs.ass',
+        language: 'zh-cn',
+        titleMatched: true,
+        ext: 'ass',
+    };
+    const dual = {
+        ...single,
+        source: 'OpenSubtitles',
+        name: '刀剑神域.S02E14.中英双语.ass',
+        bilingual: true,
+    };
+    let started = false;
+    const config = { language: 'zh-cn,zh-tw,zh', open: true, key: 'fixture', thunder: true };
+    const service = {
+        search: async () => {
+            started = true;
+            return [dual, dual];
+        },
+        thunderSearch: async () => {
+            await Promise.resolve();
+            assert.ok(started);
+            return [single];
+        },
+    };
+    await m.searchSubtitleSources(row, config, service);
+    assert.equal(row.candidates.length, 2);
+    assert.equal(row.selectedCandidate, dual);
+    service.search = async () => {
+        throw Object.assign(Error('offline'), { phase: 'subtitle-source' });
+    };
+    await m.searchSubtitleSources(row, config, service);
+    assert.equal(row.selectedCandidate, single);
 });

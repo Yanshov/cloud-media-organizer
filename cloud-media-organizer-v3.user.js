@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      2.0.51
+// @version      2.0.52
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
 	'use strict';
-	const VERSION = '2.0.51';
+	const VERSION = '2.0.52';
 	const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
 	const nativeFetch = /* @__PURE__ */ page.fetch.bind(page);
 	const capture = { token: '' };
@@ -4510,6 +4510,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 			return {
 				match: { id: item.id, type, title, year, ...(type === 'tv' ? { firstAirDate: date } : {}) },
 				names,
+				animation: item.genre_ids?.includes(16),
 			};
 		};
 		const matchesYear = (year) => !wantedYear || year === wantedYear;
@@ -4567,6 +4568,37 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 		)
 			.map(readMatch)
 			.filter(Boolean);
+		const series = results.filter(({ match, names }) => match.type === 'tv' && names.includes(queryKey));
+		const anime = series.some((item) => item.animation);
+		const related = ({ match, names }) =>
+			match.type === 'movie' &&
+			matchesYear(match.year) &&
+			names.some((name) => {
+				const base = name.replace(/^(?:新?剧场版|新?劇場版|电影版|電影版|themovie)/, '');
+				return (
+					base.startsWith(queryKey) &&
+					(queryChars.length >= 3 ||
+						base !== name ||
+						/^(?:剧场版|劇場版|电影版|電影版|themovie)/.test(base.slice(queryKey.length)))
+				);
+			});
+		if (anime && client.get && !results.some(related)) {
+			check?.();
+			try {
+				const page2 = await client.get('/search/movie', {
+					query: searchTitle,
+					include_adult: 'false',
+					...(wantedYear ? { primary_release_year: wantedYear } : {}),
+				});
+				for (const item of page2.results || []) {
+					const movie = readMatch({ ...item, media_type: 'movie' });
+					if (movie && related(movie)) results.push(movie);
+				}
+			} catch (error) {
+				if (error.stop) throw error;
+			}
+			check?.();
+		}
 		for (const result of results) {
 			const { match, names } = result;
 			const { type, year } = match;
@@ -4595,6 +4627,12 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 			best.push(type === 'tv' && wantedYear ? { ...match, seasonYear: wantedYear } : match);
 		}
 		if (bestRank > 0 && literal.length) return literal;
+		if (series.length && best.length && (!wantedYear || bestRank > 0 || anime)) {
+			const unique = /* @__PURE__ */ new Map();
+			for (const match of [...best, ...results.filter(related).map((item) => item.match)])
+				unique.set(match.type + ':' + match.id, match);
+			return [...unique.values()];
+		}
 		if (best.length) return bestRank === 0 && best.some((match) => match.type === 'movie') ? [...best, ...sequels] : best;
 		for (const result of results) collectNear(result);
 		if (maxDistance && ![...near.values()].some(({ distance }) => distance === 1)) {
@@ -8061,9 +8099,13 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			bilingual,
 		};
 	}
+	const CHINESE_SUBTITLES = 'zh-cn,zh-tw,zh';
 	function subtitlePreference(candidate, language) {
 		const info = subtitleFileInfo(candidate.name, candidate.language);
-		return (language !== 'en' && info.language === 'zh-cn' ? 15 : 0) + (info.bilingual || candidate.bilingual ? 10 : 0);
+		return (
+			(language !== 'en' && info.language === 'zh-cn' ? 15 : 0) +
+			(info.bilingual || candidate.bilingual ? (language === CHINESE_SUBTITLES ? 200 : 10) : 0)
+		);
 	}
 	function subtitleTeam(name) {
 		const tag = /^[\[【]([^\]】]{2,40})[\]】]/u.exec(name || '')?.[1]?.trim();
@@ -10544,18 +10586,20 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 							],
 						];
 						if (config.assrtKey) sources.push(['射手网', true, () => prepareAssrt(rows, config, verify)]);
-						for (const [name, enabled, run] of sources) {
-							if (!enabled || unavailableSources.has(name)) continue;
-							try {
-								await run();
-							} catch (error) {
-								check();
-								verify();
-								if (!isSubtitleSourceError(error)) throw error;
-								if (subtitleSourcePaused(error)) unavailableSources.set(name, error.message);
-								log('整季来源失败', `${parsed.query} · ${name} · ${error.message}；单集仍可补查其他来源`);
-							}
-						}
+						await Promise.all(
+							sources.map(async ([name, enabled, run]) => {
+								if (!enabled || unavailableSources.has(name)) return;
+								try {
+									await run();
+								} catch (error) {
+									check();
+									verify();
+									if (!isSubtitleSourceError(error)) throw error;
+									if (subtitleSourcePaused(error)) unavailableSources.set(name, error.message);
+									log('整季来源失败', `${parsed.query} · ${name} · ${error.message}；单集仍可补查其他来源`);
+								}
+							})
+						);
 						check();
 						verify();
 					})();
@@ -11352,6 +11396,19 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				);
 			}
 		}
+		const reports = [];
+		const pendingOpen =
+			!resume && !row.seasonCacheHit && config.open && config.key && !service.searchUnavailable?.('OpenSubtitles')
+				? Promise.resolve()
+						.then(() => {
+							check();
+							return service.search(row, config, (report) => reports.push(report));
+						})
+						.then(
+							(files) => ({ files }),
+							(error) => ({ error })
+						)
+				: null;
 		if (
 			!resume &&
 			!row.selectedCandidate &&
@@ -11417,7 +11474,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			}
 			selectSubtitleCandidate(row, config.language);
 			const selected = row.selectedCandidate;
-			if (selected) {
+			if (selected && !(name === 'OpenSubtitles' && pendingOpen)) {
 				const reason = '已有可靠字幕，省去重复查询';
 				mark({ skipped: reason, deferred: true });
 				log('来源跳过', `${name}：${reason}`);
@@ -11448,7 +11505,12 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 						.filter((candidate) => candidate.source === name)
 						.map((candidate) => candidate.url || candidate.fileId || candidate.name)
 				);
-				const fresh = found.filter((candidate) => !known.has(candidate.url || candidate.fileId || candidate.name));
+				const fresh = found.filter((candidate) => {
+					const id = candidate.url || candidate.fileId || candidate.name;
+					if (known.has(id)) return false;
+					known.add(id);
+					return true;
+				});
 				source.count = (earlier.count || 0) + fresh.length;
 				row.candidates.push(...fresh);
 				log('来源', `${name} 返回 ${found.length} 个文件候选`);
@@ -11462,7 +11524,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 					(source.excluded || (source.excluded = {})).重复 = (source.excluded.重复 || 0) + found.length - fresh.length;
 				log(
 					'来源判断',
-					`${row.node.name} · ${name} · 返回 ${found.length}，AI 排除 ${source.rejected}，保留 ${source.count} · ${row.selectedCandidate ? '产生可靠候选，后续来源暂缓' : source.count ? '只有待确认候选，继续下一来源' : '没有可用候选，继续下一来源'}`
+					`${row.node.name} · ${name} · 返回 ${found.length}，AI 排除 ${source.rejected}，保留 ${source.count} · ${row.selectedCandidate ? '已有可靠候选' : source.count ? '只有待确认候选，继续下一来源' : '没有可用候选，继续下一来源'}`
 				);
 			} catch (error) {
 				check();
@@ -11504,7 +11566,13 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				report
 			)
 		);
-		await run('OpenSubtitles', config.open, config.key, (report) => service.search(row, config, report));
+		await run('OpenSubtitles', config.open, config.key, async (report) => {
+			if (!pendingOpen) return service.search(row, config, report);
+			const result = await pendingOpen;
+			for (const entry of reports) report(entry);
+			if (result.error) throw result.error;
+			return result.files;
+		});
 		check();
 		selectSubtitleCandidate(row, config.language);
 		row.searchMessage = subtitleSearchMessage(row);
@@ -13551,7 +13619,6 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             <section id="subtitleSettings" title="ZIP、RAR 只提取通过核验的文本字幕。">
             <label><input id="useThunder" type="checkbox" checked>迅雷</label>
             <label><span class="credential-head"><span>射手网 Token</span><a href="https://assrt.net/usercp.php" target="_blank" rel="noopener noreferrer">assrt.net ↗</a></span><input id="assrtKey" placeholder="选填，填写后启用整季搜索" type="password" autocomplete="off"></label>
-            <label>字幕语言<select id="subtitleLanguage" title="按发行版本、同季字幕组、字幕包、时长和语言综合选择。"><option value="zh-cn,zh-tw,zh">中文（简体 / 繁体）</option><option value="zh-cn">简体中文</option><option value="zh-tw">繁体中文</option><option value="en">英文</option></select></label>
 
             <label><input id="useOpenSubtitles" type="checkbox">OpenSubtitles</label>
             <label><span class="credential-head"><span>API Key</span><a href="https://www.opensubtitles.com/en/consumers" target="_blank" rel="noopener noreferrer">获取 API ↗</a></span><input id="openSubtitlesKey" placeholder="API Key" type="password" autocomplete="off"></label>
@@ -13599,11 +13666,10 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 		ui.get('useOpenSubtitles').checked = prefs.open === true;
 		ui.get('useThunder').checked = prefs.thunder !== false;
 		ui.get('assrtKey').value = prefs.assrtKey || '';
-		ui.get('subtitleLanguage').value = prefs.language || 'zh-cn,zh-tw,zh';
 		const settings = () => ({
 			assrtKey: ui.get('assrtKey').value.trim(),
 			key: ui.get('openSubtitlesKey').value.trim(),
-			language: ui.get('subtitleLanguage').value,
+			language: CHINESE_SUBTITLES,
 			open: ui.get('useOpenSubtitles').checked,
 			thunder: ui.get('useThunder').checked,
 		});
@@ -14122,7 +14188,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				const filtered = filter ? entries.filter((entry) => entry.state === filter) : entries;
 				if (seasonFilters.get(key)?.filter !== filter) selection.clear();
 				seasonFilters.set(key, { filter, selection });
-				const language = ui.get('subtitleLanguage').value;
+				const language = CHINESE_SUBTITLES;
 				selectable = filtered
 					.filter((item) => item.canSearch && item.state === 'missing' && !subtitleCoveredForLanguage(item.row, language))
 					.map((item) => item.row);
@@ -14648,7 +14714,6 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				'subtitlePassword',
 				'useOpenSubtitles',
 				'useThunder',
-				'subtitleLanguage',
 				'assrtKey',
 			])
 				ui.get(id).disabled = value;
@@ -14969,7 +15034,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			meter(0, rows.length);
 			diag(
 				'查找开始',
-				`v${VERSION} · 视频 ${rows.length}，语言 ${config.language}，启用来源：${[config.assrtKey && '射手网整季包', config.thunder && '迅雷', config.open && config.key && 'OpenSubtitles'].filter(Boolean).join('、') || '无'}`
+				`v${VERSION} · 视频 ${rows.length}，中文字幕，启用来源：${[config.assrtKey && '射手网整季包', config.thunder && '迅雷', config.open && config.key && 'OpenSubtitles'].filter(Boolean).join('、') || '无'}`
 			);
 			const searchedGroups = new Set(rows.map((row) => row.groupKey));
 			const unconfirmed = inventory.filter(
@@ -15816,23 +15881,6 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 		ui.get('openSubtitlesKey').onchange = () => {
 			service.logout();
 			ui.get('subtitleLoginState').textContent = '未登录';
-		};
-		ui.get('subtitleLanguage').onchange = () => {
-			preparedCandidates.clear();
-			flow.invalidate('字幕语言已更改');
-			scan = null;
-			searching = false;
-			seasonView = null;
-			importDraft = null;
-			importPicker = null;
-			inventory = [];
-			drive = null;
-			subtitleContext = null;
-			checkedScope = null;
-			deleteSelection.clear();
-			clearDeletePreview();
-			render();
-			status('语言已更改，请重新查找。');
 		};
 		ui.get('saveSubtitleSettings').onclick = () => {
 			GM_setValue('cross-drive-subtitle-settings', settings());

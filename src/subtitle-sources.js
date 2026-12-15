@@ -535,21 +535,23 @@ function createSubtitleService({ wait = (ms) => sleep(ms), check = () => {}, log
                     ];
                     if (config.assrtKey)
                         sources.push(['射手网', true, () => prepareAssrt(rows, config, verify)]);
-                    for (const [name, enabled, run] of sources) {
-                        if (!enabled || unavailableSources.has(name)) continue;
-                        try {
-                            await run();
-                        } catch (error) {
-                            check();
-                            verify();
-                            if (!isSubtitleSourceError(error)) throw error;
-                            if (subtitleSourcePaused(error)) unavailableSources.set(name, error.message);
-                            log(
-                                '整季来源失败',
-                                `${parsed.query} · ${name} · ${error.message}；单集仍可补查其他来源`
-                            );
-                        }
-                    }
+                    await Promise.all(
+                        sources.map(async ([name, enabled, run]) => {
+                            if (!enabled || unavailableSources.has(name)) return;
+                            try {
+                                await run();
+                            } catch (error) {
+                                check();
+                                verify();
+                                if (!isSubtitleSourceError(error)) throw error;
+                                if (subtitleSourcePaused(error)) unavailableSources.set(name, error.message);
+                                log(
+                                    '整季来源失败',
+                                    `${parsed.query} · ${name} · ${error.message}；单集仍可补查其他来源`
+                                );
+                            }
+                        })
+                    );
                     check();
                     verify();
                 })();
@@ -1450,6 +1452,24 @@ async function searchSubtitleSources(row, config, service, log = () => {}, check
             );
         }
     }
+    // Overlap network reads, but merge results and run candidate checks in source order.
+    const reports = [];
+    const pendingOpen =
+        !resume &&
+        !row.seasonCacheHit &&
+        config.open &&
+        config.key &&
+        !service.searchUnavailable?.('OpenSubtitles')
+            ? Promise.resolve()
+                  .then(() => {
+                      check();
+                      return service.search(row, config, (report) => reports.push(report));
+                  })
+                  .then(
+                      (files) => ({ files }),
+                      (error) => ({ error })
+                  )
+            : null;
     if (
         !resume &&
         !row.selectedCandidate &&
@@ -1523,7 +1543,7 @@ async function searchSubtitleSources(row, config, service, log = () => {}, check
         }
         selectSubtitleCandidate(row, config.language);
         const selected = row.selectedCandidate;
-        if (selected) {
+        if (selected && !(name === 'OpenSubtitles' && pendingOpen)) {
             const reason = '已有可靠字幕，省去重复查询';
             mark({ skipped: reason, deferred: true });
             log('来源跳过', `${name}：${reason}`);
@@ -1555,9 +1575,12 @@ async function searchSubtitleSources(row, config, service, log = () => {}, check
                     .filter((candidate) => candidate.source === name)
                     .map((candidate) => candidate.url || candidate.fileId || candidate.name)
             );
-            const fresh = found.filter(
-                (candidate) => !known.has(candidate.url || candidate.fileId || candidate.name)
-            );
+            const fresh = found.filter((candidate) => {
+                const id = candidate.url || candidate.fileId || candidate.name;
+                if (known.has(id)) return false;
+                known.add(id);
+                return true;
+            });
             source.count = (earlier.count || 0) + fresh.length;
             row.candidates.push(...fresh);
             log('来源', `${name} 返回 ${found.length} 个文件候选`);
@@ -1572,7 +1595,7 @@ async function searchSubtitleSources(row, config, service, log = () => {}, check
                 (source.excluded ||= {}).重复 = (source.excluded.重复 || 0) + found.length - fresh.length;
             log(
                 '来源判断',
-                `${row.node.name} · ${name} · 返回 ${found.length}，AI 排除 ${source.rejected}，保留 ${source.count} · ${row.selectedCandidate ? '产生可靠候选，后续来源暂缓' : source.count ? '只有待确认候选，继续下一来源' : '没有可用候选，继续下一来源'}`
+                `${row.node.name} · ${name} · 返回 ${found.length}，AI 排除 ${source.rejected}，保留 ${source.count} · ${row.selectedCandidate ? '已有可靠候选' : source.count ? '只有待确认候选，继续下一来源' : '没有可用候选，继续下一来源'}`
             );
         } catch (error) {
             check();
@@ -1614,7 +1637,13 @@ async function searchSubtitleSources(row, config, service, log = () => {}, check
             report
         )
     );
-    await run('OpenSubtitles', config.open, config.key, (report) => service.search(row, config, report));
+    await run('OpenSubtitles', config.open, config.key, async (report) => {
+        if (!pendingOpen) return service.search(row, config, report);
+        const result = await pendingOpen;
+        for (const entry of reports) report(entry);
+        if (result.error) throw result.error;
+        return result.files;
+    });
     check();
     selectSubtitleCandidate(row, config.language);
     row.searchMessage = subtitleSearchMessage(row);

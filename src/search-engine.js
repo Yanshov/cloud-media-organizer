@@ -152,6 +152,7 @@ async function searchImportWorks(client, input, { onExactMovie, onPage, check } 
         return {
             match: { id: item.id, type, title, year, ...(type === 'tv' ? { firstAirDate: date } : {}) },
             names,
+            animation: item.genre_ids?.includes(16),
         };
     };
     const matchesYear = (year) => !wantedYear || year === wantedYear;
@@ -209,6 +210,37 @@ async function searchImportWorks(client, input, { onExactMovie, onPage, check } 
     )
         .map(readMatch)
         .filter(Boolean);
+    const series = results.filter(({ match, names }) => match.type === 'tv' && names.includes(queryKey));
+    const anime = series.some((item) => item.animation);
+    const related = ({ match, names }) =>
+        match.type === 'movie' &&
+        matchesYear(match.year) &&
+        names.some((name) => {
+            const base = name.replace(/^(?:新?剧场版|新?劇場版|电影版|電影版|themovie)/, '');
+            return (
+                base.startsWith(queryKey) &&
+                (queryChars.length >= 3 ||
+                    base !== name ||
+                    /^(?:剧场版|劇場版|电影版|電影版|themovie)/.test(base.slice(queryKey.length)))
+            );
+        });
+    if (anime && client.get && !results.some(related)) {
+        check?.();
+        try {
+            const page = await client.get('/search/movie', {
+                query: searchTitle,
+                include_adult: 'false',
+                ...(wantedYear ? { primary_release_year: wantedYear } : {}),
+            });
+            for (const item of page.results || []) {
+                const movie = readMatch({ ...item, media_type: 'movie' });
+                if (movie && related(movie)) results.push(movie);
+            }
+        } catch (error) {
+            if (error.stop) throw error;
+        }
+        check?.();
+    }
     for (const result of results) {
         const { match, names } = result;
         const { type, year } = match;
@@ -240,6 +272,12 @@ async function searchImportWorks(client, input, { onExactMovie, onPage, check } 
     }
     // A bare four-digit suffix may be part of the exact work title.
     if (bestRank > 0 && literal.length) return literal;
+    if (series.length && best.length && (!wantedYear || bestRank > 0 || anime)) {
+        const unique = new Map();
+        for (const match of [...best, ...results.filter(related).map((item) => item.match)])
+            unique.set(match.type + ':' + match.id, match);
+        return [...unique.values()];
+    }
     if (best.length)
         return bestRank === 0 && best.some((match) => match.type === 'movie') ? [...best, ...sequels] : best;
     for (const result of results) collectNear(result);

@@ -80,11 +80,12 @@ function subtitleFileInfo(name, fallback = '') {
         bilingual,
     };
 }
+const CHINESE_SUBTITLES = 'zh-cn,zh-tw,zh';
 function subtitlePreference(candidate, language) {
     const info = subtitleFileInfo(candidate.name, candidate.language);
     return (
         (language !== 'en' && info.language === 'zh-cn' ? 15 : 0) +
-        (info.bilingual || candidate.bilingual ? 10 : 0)
+        (info.bilingual || candidate.bilingual ? (language === CHINESE_SUBTITLES ? 200 : 10) : 0)
     );
 }
 

@@ -642,7 +642,6 @@ function initSubtitles(flow) {
             <section id="subtitleSettings" title="ZIP、RAR 只提取通过核验的文本字幕。">
             <label><input id="useThunder" type="checkbox" checked>迅雷</label>
             <label><span class="credential-head"><span>射手网 Token</span><a href="https://assrt.net/usercp.php" target="_blank" rel="noopener noreferrer">assrt.net ↗</a></span><input id="assrtKey" placeholder="选填，填写后启用整季搜索" type="password" autocomplete="off"></label>
-            <label>字幕语言<select id="subtitleLanguage" title="按发行版本、同季字幕组、字幕包、时长和语言综合选择。"><option value="zh-cn,zh-tw,zh">中文（简体 / 繁体）</option><option value="zh-cn">简体中文</option><option value="zh-tw">繁体中文</option><option value="en">英文</option></select></label>
 
             <label><input id="useOpenSubtitles" type="checkbox">OpenSubtitles</label>
             <label><span class="credential-head"><span>API Key</span><a href="https://www.opensubtitles.com/en/consumers" target="_blank" rel="noopener noreferrer">获取 API ↗</a></span><input id="openSubtitlesKey" placeholder="API Key" type="password" autocomplete="off"></label>
@@ -690,11 +689,10 @@ function initSubtitles(flow) {
     ui.get('useOpenSubtitles').checked = prefs.open === true;
     ui.get('useThunder').checked = prefs.thunder !== false;
     ui.get('assrtKey').value = prefs.assrtKey || '';
-    ui.get('subtitleLanguage').value = prefs.language || 'zh-cn,zh-tw,zh';
     const settings = () => ({
         assrtKey: ui.get('assrtKey').value.trim(),
         key: ui.get('openSubtitlesKey').value.trim(),
-        language: ui.get('subtitleLanguage').value,
+        language: CHINESE_SUBTITLES,
         open: ui.get('useOpenSubtitles').checked,
         thunder: ui.get('useThunder').checked,
     });
@@ -1257,7 +1255,7 @@ function initSubtitles(flow) {
             const filtered = filter ? entries.filter((entry) => entry.state === filter) : entries;
             if (seasonFilters.get(key)?.filter !== filter) selection.clear();
             seasonFilters.set(key, { filter, selection });
-            const language = ui.get('subtitleLanguage').value;
+            const language = CHINESE_SUBTITLES;
             selectable = filtered
                 .filter(
                     (item) =>
@@ -1836,7 +1834,6 @@ function initSubtitles(flow) {
             'subtitlePassword',
             'useOpenSubtitles',
             'useThunder',
-            'subtitleLanguage',
             'assrtKey',
         ])
             ui.get(id).disabled = value;
@@ -2174,7 +2171,7 @@ function initSubtitles(flow) {
         meter(0, rows.length);
         diag(
             '查找开始',
-            `v${VERSION} · 视频 ${rows.length}，语言 ${config.language}，启用来源：${[config.assrtKey && '射手网整季包', config.thunder && '迅雷', config.open && config.key && 'OpenSubtitles'].filter(Boolean).join('、') || '无'}`
+            `v${VERSION} · 视频 ${rows.length}，中文字幕，启用来源：${[config.assrtKey && '射手网整季包', config.thunder && '迅雷', config.open && config.key && 'OpenSubtitles'].filter(Boolean).join('、') || '无'}`
         );
         const searchedGroups = new Set(rows.map((row) => row.groupKey));
         const unconfirmed = inventory.filter(
@@ -3107,23 +3104,6 @@ function initSubtitles(flow) {
     ui.get('openSubtitlesKey').onchange = () => {
         service.logout();
         ui.get('subtitleLoginState').textContent = '未登录';
-    };
-    ui.get('subtitleLanguage').onchange = () => {
-        preparedCandidates.clear();
-        flow.invalidate('字幕语言已更改');
-        scan = null;
-        searching = false;
-        seasonView = null;
-        importDraft = null;
-        importPicker = null;
-        inventory = [];
-        drive = null;
-        subtitleContext = null;
-        checkedScope = null;
-        deleteSelection.clear();
-        clearDeletePreview();
-        render();
-        status('语言已更改，请重新查找。');
     };
     ui.get('saveSubtitleSettings').onclick = () => {
         GM_setValue('cross-drive-subtitle-settings', settings());
