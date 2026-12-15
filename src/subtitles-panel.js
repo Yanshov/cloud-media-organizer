@@ -644,6 +644,8 @@ function initSubtitles(flow) {
             <label><input id="useOpenSubtitles" type="checkbox">OpenSubtitles</label>
             <label><span class="credential-head"><span>API Key</span><a href="https://www.opensubtitles.com/en/consumers" target="_blank" rel="noopener noreferrer">获取 API ↗</a></span><input id="openSubtitlesKey" placeholder="API Key" type="password" autocomplete="off"></label>
             <details id="subtitleAccountSettings"><summary title="提高下载配额">账号登录</summary><div><label>用户名<input id="subtitleUsername" autocomplete="off"></label><label>密码<input id="subtitlePassword" type="password" autocomplete="off"></label></div><button id="loginSubtitles">登录</button><p id="subtitleLoginState">密码不保存；令牌仅当前页面有效。</p></details>
+            <div class="panel-actions"><label title="仅保存到本地，优先 SRT。刷新页面后需重选目录。"><input id="saveEnglish" type="checkbox">缺中文时保存英文字幕到本地</label>
+            <button id="englishDirectory" type="button">选择文件夹</button><span id="englishDirectoryName" role="status">仅当前页面有效</span></div>
             <div class="panel-actions"><button id="saveSubtitleSettings">保存设置</button><button id="forgetSubtitleKey">清除凭证</button></div>
             </section>
             <section id="cacheSettings">
@@ -687,6 +689,29 @@ function initSubtitles(flow) {
     ui.get('useOpenSubtitles').checked = prefs.open === true;
     ui.get('useThunder').checked = prefs.thunder !== false;
     ui.get('assrtKey').value = prefs.assrtKey || '';
+    let englishFolder = null;
+    const enableEnglish = ui.get('saveEnglish');
+    const directoryLabel = ui.get('englishDirectoryName');
+    const pickEnglishFolder = async () => {
+        try {
+            if (!window.showDirectoryPicker) throw new Error('请使用支持选择本地文件夹的 Chrome 或 Edge');
+            const folder = await window.showDirectoryPicker({ id: 'cmo-english', mode: 'readwrite' });
+            if ((await folder.queryPermission({ mode: 'readwrite' })) !== 'granted')
+                throw new Error('请授予目录读写权限');
+            englishFolder = folder;
+            directoryLabel.textContent = folder.name + ' · 仅当前页面有效';
+        } catch (error) {
+            if (error.name !== 'AbortError') ui.settingsFeedback('目录选择失败 · ' + error.message);
+        }
+        enableEnglish.checked = !!englishFolder;
+    };
+    ui.get('englishDirectory').onclick = pickEnglishFolder;
+    enableEnglish.onchange = () => {
+        if (enableEnglish.checked) return pickEnglishFolder();
+        englishFolder = null;
+        directoryLabel.textContent = '仅当前页面有效';
+    };
+    const searchSettings = () => ({ ...settings(), englishFolder });
     const settings = () => ({
         assrtKey: ui.get('assrtKey').value.trim(),
         key: ui.get('openSubtitlesKey').value.trim(),
@@ -766,7 +791,7 @@ function initSubtitles(flow) {
     };
     flow.finishMovieImport = createMovieImportProcessor(
         () => {
-            const config = settings();
+            const config = searchSettings();
             config.preparedCandidates = new Map();
             const ai = configuredAI();
             if (ai) config.reviewCandidates = createSubtitleReviewer(ai, config.language, diag);
@@ -1859,6 +1884,8 @@ function initSubtitles(flow) {
             'subtitleUsername',
             'subtitlePassword',
             'useOpenSubtitles',
+            'saveEnglish',
+            'englishDirectory',
             'useThunder',
             'assrtKey',
         ])
@@ -2185,7 +2212,7 @@ function initSubtitles(flow) {
             );
             return;
         }
-        const config = settings();
+        const config = searchSettings();
         preparedCandidates.clear();
         config.preparedCandidates = preparedCandidates;
         config.videoCid = drive?.videoCid;
@@ -2491,6 +2518,9 @@ function initSubtitles(flow) {
                 rows.filter((row) => row.autoCandidates?.length).length +
                 ' · 可补齐 ' +
                 fillTargets.size +
+                (config.englishFolder
+                    ? ' · 英文已保存 ' + rows.filter((row) => row.englishResult === 'saved').length + ' 份'
+                    : '') +
                 (unconfirmed.length
                     ? ' · 同组字幕写入或关联待核对 ' + unconfirmed.length + ' 项，请查看日志'
                     : '');
@@ -3039,7 +3069,7 @@ function initSubtitles(flow) {
         }, true);
     const fillSearchedSubtitles = async (targets, allowCovered) => {
         if (!targets.length) return;
-        const config = { ...settings(), preparedCandidates, reviewCandidates };
+        const config = { ...searchSettings(), preparedCandidates, reviewCandidates };
         const groups = groupBatch(targets, (row) => (row.parsed.tv ? row.groupKey : null));
         const pausedDownloads = new Set();
         service.resetDownloadBatch?.();

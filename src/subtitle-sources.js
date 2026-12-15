@@ -802,7 +802,9 @@ function createSubtitleService({ wait = (ms) => sleep(ms), check = () => {}, log
                         !info.bilingual &&
                         !info.language.startsWith('zh') &&
                         (info.language !== 'en' ||
-                            (config.language === CHINESE_SUBTITLES && !isSubtitleArchive(ext)))
+                            (config.language === CHINESE_SUBTITLES &&
+                                !config.englishFolder &&
+                                !isSubtitleArchive(ext)))
                     ) {
                         excluded.语言++;
                         sampleRejection(name, '语言 ' + info.language);
@@ -1360,16 +1362,24 @@ async function searchSubtitleSources(row, config, service, log = () => {}, check
         row.aiSuggested = false;
         row.sources = [];
         row.seasonCacheHit = false;
+        row.englishCandidates = [];
+        row.englishResult = '';
     }
     const title = subtitleQueryTitle(row.parsed.query, row.parsed.year);
     const languageChecked = new Set();
     const rejectedLanguage = new Set();
-    const keepLanguage = (candidate) =>
-        config.language !== CHINESE_SUBTITLES ||
-        isSubtitleArchive(candidate.ext) ||
-        candidate.language !== 'en' ||
-        candidate.bilingual ||
-        subtitleFileInfo(candidate.name).bilingual;
+    const keepLanguage = (candidate) => {
+        if (
+            config.language !== CHINESE_SUBTITLES ||
+            isSubtitleArchive(candidate.ext) ||
+            candidate.language !== 'en' ||
+            candidate.bilingual ||
+            subtitleFileInfo(candidate.name).bilingual
+        )
+            return true;
+        if (config.englishFolder) row.englishCandidates.push(candidate);
+        return false;
+    };
     const verifyCandidateLanguage = async (selection) => {
         if (selection.selectedCandidate) return;
         const strict = config.language === 'zh-cn' || config.language === 'zh-tw';
@@ -1688,4 +1698,6 @@ async function searchSubtitleSources(row, config, service, log = () => {}, check
     check();
     selectSubtitleCandidate(row, config.language);
     row.searchMessage = subtitleSearchMessage(row);
+    if (!resume && config.englishFolder && subtitleSearchState(row) === 'notFound')
+        await exportEnglishSubtitle(row, config, service, log, check);
 }

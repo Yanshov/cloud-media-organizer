@@ -4885,3 +4885,80 @@ test('Who Is America drops English and verified non-Chinese subtitles without a 
     assert.equal(m.subtitleSearchState(row), 'choice');
     assert.equal(requests, 2);
 });
+
+test('Local English fallback isolates cloud selection, validates content and deduplicates simultaneous lookups', async () => {
+    const m = loadMatcher();
+    const saved = new Map();
+    const missing = () => {
+        throw Object.assign(Error('missing'), { name: 'NotFoundError' });
+    };
+    const directory = (prefix = '') => ({
+        queryPermission: async () => 'granted',
+        getDirectoryHandle: async (name) => directory(prefix + name + '/'),
+        getFileHandle: async (name, options) => {
+            const key = prefix + name;
+            if (!options?.create && !saved.has(key)) missing();
+            return {
+                name,
+                getFile: async () => ({ size: saved.get(key)?.length || 0 }),
+                createWritable: async () => ({
+                    write: async (text) => saved.set(key, text),
+                    close: async () => {},
+                }),
+            };
+        },
+    });
+    const config = { thunder: true, language: 'zh-cn,zh-tw,zh', englishFolder: directory() };
+    const makeRow = () => ({
+        node: { name: 'Who.Is.America.S01E01.1080p.AMZN.WEB-DL.mkv' },
+        parsed: { tv: true, query: '谁是美国？', season: 1, episode: 1, year: 2018 },
+    });
+    const en = {
+        source: '迅雷',
+        language: 'en',
+        name: 'Who.Is.America.S01E01.en.srt',
+        ext: 'srt',
+        titleMatched: true,
+        url: 'https://example.org/1',
+    };
+    let downloads = 0;
+    const service = {
+        thunderSearch: async () => [{ ...en, name: 'Who.Is.America.S01E02.en.srt', url: 'wrong' }, en],
+        fetchFile: async (c) => {
+            downloads++;
+            assert.equal(c.url, en.url);
+            return {
+                result: { ext: 'srt' },
+                bytes: new TextEncoder().encode(
+                    '1\n00:24:01,000 --> 00:24:04,000\nWhat is the name of your town?\n\n'
+                ),
+            };
+        },
+    };
+    const rows = [makeRow(), makeRow()];
+    await Promise.all(rows.map((r) => m.searchSubtitleSources(r, config, service)));
+    assert.equal(downloads, 1);
+    assert.equal(saved.size, 1);
+    assert.match(saved.get('谁是美国？ (2018)/Season 01/谁是美国？.S01E01.en.srt'), /What is/);
+    for (const row of rows) {
+        assert.equal(m.subtitleSearchState(row), 'notFound');
+        assert.equal(row.candidates.length, 0);
+    }
+    await m.searchSubtitleSources(makeRow(), { ...config, englishFolder: null }, service);
+    await m.searchSubtitleSources({ ...makeRow(), complete: true }, config, service);
+    const denied = makeRow();
+    await m.searchSubtitleSources(
+        denied,
+        { ...config, englishFolder: { queryPermission: async () => 'denied' } },
+        service
+    );
+    assert.equal(denied.englishResult, 'failed');
+    service.thunderSearch = async () => [
+        en,
+        { ...en, language: 'zh-cn', name: 'Who.Is.America.S01E01.chs.srt', url: 'cn' },
+    ];
+    const chinese = makeRow();
+    await m.searchSubtitleSources(chinese, config, service);
+    assert.equal(chinese.selectedCandidate.url, 'cn');
+    assert.equal(downloads, 1);
+});
