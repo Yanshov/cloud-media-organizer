@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      2.0.52
+// @version      2.0.53
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
 	'use strict';
-	const VERSION = '2.0.52';
+	const VERSION = '2.0.53';
 	const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
 	const nativeFetch = /* @__PURE__ */ page.fetch.bind(page);
 	const capture = { token: '' };
@@ -13591,12 +13591,10 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			.replace(/Failed to fetch/gi, '网络请求失败');
 		return '[' + event + '] ' + message;
 	}
-	function shortEpisodeName(row, duplicate) {
-		const name = row.node.name;
-		if (duplicate || !row.parsed.query || row.parsed.episode == null) return name;
-		const quality = name.match(/(?:^|[^a-z0-9])(2160p|1080p|720p|4k|8k)(?=$|[^a-z0-9])/i)?.[1];
-		const title = name.replace(/\.[^.]+$/, '').split(/(?:S\d{1,3})?E\d{1,4}\s*[-–—]\s*/i)[1];
-		return [title || row.parsed.query, quality].filter(Boolean).join(' · ');
+	function selectableSubtitleIds(rows, canDelete) {
+		const ids = /* @__PURE__ */ new Set();
+		for (const row of rows) for (const sub of row.subtitles) if (canDelete(row, sub)) ids.add(String(sub.id));
+		return ids;
 	}
 	function initSubtitles(flow) {
 		const ui = makePanel(
@@ -14109,12 +14107,6 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 		if (typeof ResizeObserver === 'function') new ResizeObserver(refreshEpisodes).observe(results);
 		function seasonList(box, rows, states, pendingFill) {
 			const key = rows[0].groupKey;
-			const episodes = /* @__PURE__ */ new Set(),
-				duplicates = /* @__PURE__ */ new Set();
-			for (const { parsed } of rows) {
-				if (episodes.has(parsed.episode)) duplicates.add(parsed.episode);
-				episodes.add(parsed.episode);
-			}
 			const make = (parent, tag, text = '', cls = '') => {
 				const el = document.createElement(tag);
 				if (cls) el.className = cls;
@@ -14243,7 +14235,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 					check2.disabled = busy || !allowed.has(row);
 					check2.checked = selection.has(row);
 					make(line, 'strong', id).title = id;
-					make(line, 'span', shortEpisodeName(row, duplicates.has(p.episode))).title = row.path || row.node.name;
+					make(line, 'span', row.node.name).title = row.path || row.node.name;
 					const badge = make(line, 'span', label, 'state' + (state === 'complete' ? ' done' : ''));
 					badge.title = reason ? safeDiagnostic(reason) : label;
 					make(line, 'span', source, 'source').title = source;
@@ -14397,6 +14389,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 					text.append(episode);
 				}
 				text.append(badge);
+				if (mode === 'delete') text.append(document.createTextNode(' ' + row.node.name));
 				const failedSource = row.sources?.find((source) => source.error || source.paused);
 				const reason =
 					!pending &&
@@ -14477,6 +14470,28 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 						?.focus({ preventScroll: true });
 				});
 				const exceptions = rows.filter((row) => row.subtitles.some((sub) => canDelete(row, sub)));
+				if (exceptions.length) {
+					const ids = selectableSubtitleIds(exceptions, canDelete);
+					const selected = [...ids].filter((id) => deleteSelection.has(id)).length;
+					const label = document.createElement('label');
+					const all = document.createElement('input');
+					all.type = 'checkbox';
+					all.disabled = busy;
+					all.checked = selected === ids.size;
+					all.indeterminate = selected > 0 && !all.checked;
+					trackFocus(all, JSON.stringify(['delete-all', key]));
+					all.onchange = () => {
+						if (busy) return;
+						for (const id of selectableSubtitleIds(exceptions, canDelete)) {
+							if (all.checked) deleteSelection.add(id);
+							else deleteSelection.delete(id);
+						}
+						clearDeletePreview();
+						render();
+					};
+					label.append(all, '全选外置字幕 · ' + selected + '/' + ids.size);
+					box.append(label);
+				}
 				for (const row of exceptions) box.append(renderRow(row, 'delete'));
 				if (!exceptions.length) {
 					const empty = document.createElement('p');

@@ -16,7 +16,7 @@ function loadMatcher(storage = new Map(), fetchRequest = fetch, binaryRequest, e
     const matcher = vm.runInNewContext(
         '(() => {\n' +
             body +
-            '\nreturn { subtitleVideoCid,createSubtitleService,readableLog, shortEpisodeName, subtitleValidateContent,createSearchClient,subtitleRequestPool,subtitleCandidateArchive,subtitleScore,seasonSubtitleTeam,downloadPanelSubtitle,searchSubtitleSources,subtitleImportPreference, createMovieImportQueue, createMovieImportProcessor,  subtitle3dIssue, subtitleCandidateFilter, subtitleAICandidate, subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaCoversSelectedSeason, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, cachedDriveChildren, sharePendingDirectoryReads, mediaClassificationRoot, mediaDestinationConflict, prepareSeasonSubtitleWrites, mediaOrganizerWriter, executeMediaRenameWave, mediaSubtitleLinks, mediaFileHistory, mediaRecords, inspectExistingSubtitles, subtitleCoverageState, subtitleCoveredForLanguage, subtitleCanSupplement, subtitleOrganizeHints, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, inferMediaTrailingEpisodes, mediaShorterTitles, searchImportWorks, initMovieSearch, selectMovieRelease, importMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
+            '\nreturn { subtitleVideoCid,createSubtitleService,readableLog, selectableSubtitleIds, subtitleValidateContent,createSearchClient,subtitleRequestPool,subtitleCandidateArchive,subtitleScore,seasonSubtitleTeam,downloadPanelSubtitle,searchSubtitleSources,subtitleImportPreference, createMovieImportQueue, createMovieImportProcessor,  subtitle3dIssue, subtitleCandidateFilter, subtitleAICandidate, subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaCoversSelectedSeason, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, cachedDriveChildren, sharePendingDirectoryReads, mediaClassificationRoot, mediaDestinationConflict, prepareSeasonSubtitleWrites, mediaOrganizerWriter, executeMediaRenameWave, mediaSubtitleLinks, mediaFileHistory, mediaRecords, inspectExistingSubtitles, subtitleCoverageState, subtitleCoveredForLanguage, subtitleCanSupplement, subtitleOrganizeHints, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, inferMediaTrailingEpisodes, mediaShorterTitles, searchImportWorks, initMovieSearch, selectMovieRelease, importMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
         {
             window: { fetch: fetchRequest },
             AbortController,
@@ -4521,16 +4521,16 @@ test('plain log shortens routine progress and keeps failures visible', () => {
         /22 个有中文字幕，2 个暂时无法确认/
     );
 });
-test('short display names preserve original names for duplicate episodes', () => {
-    const { shortEpisodeName } = loadMatcher();
-    const row = {
-        node: { name: '石纪元 - S03E01 - 新世界地图.mkv' },
-        parsed: { query: '石纪元', episode: 1 },
-    };
-    assert.equal(shortEpisodeName(row, false), '新世界地图');
-    assert.equal(shortEpisodeName(row, true), row.node.name);
-    row.node.name = '石纪元.S03E01.1080p.WEB.mkv';
-    assert.equal(shortEpisodeName(row, false), '石纪元 · 1080p');
+test('External subtitle selection counts eligible files once and skips protected rows', () => {
+    const { selectableSubtitleIds } = loadMatcher();
+    const rows = [
+        { subtitles: [{ id: 1 }, { id: '1' }, { id: 2 }, { id: 3 }] },
+        { organized: true, subtitles: [{ id: 4 }] },
+    ];
+    assert.deepEqual(
+        [...selectableSubtitleIds(rows, (row, sub) => !row.organized && sub.id !== 3)],
+        ['1', '2']
+    );
 });
 test('Re Monster verifies generic Chinese then unknown dialogue, skipping English and wrong episodes', async () => {
     const m = loadMatcher();
