@@ -80,17 +80,12 @@ function subtitleFileInfo(name, fallback = '') {
         bilingual,
     };
 }
-function isSrtSubtitle(file) {
-    return !!file && (file.memberExt || file.ext || file.name?.split('.').pop())?.toLowerCase() === 'srt';
-}
 function subtitlePreference(candidate, language) {
-    const format = isSrtSubtitle(candidate) ? 1000 : 0;
     const info = subtitleFileInfo(candidate.name, candidate.language);
     if (language === 'en')
-        return format + (info.language === 'en' ? 300 : info.bilingual || candidate.bilingual ? 200 : 0);
+        return info.language === 'en' ? 300 : info.bilingual || candidate.bilingual ? 200 : 0;
     const chinese = ['zh-cn', 'zh-tw', 'zh'].includes(info.language);
     return (
-        format +
         (chinese && (info.bilingual || candidate.bilingual) ? 400 : 0) +
         (info.language === 'zh-cn' ? 30 : info.language === 'zh-tw' ? 20 : info.language === 'zh' ? 10 : 0)
     );

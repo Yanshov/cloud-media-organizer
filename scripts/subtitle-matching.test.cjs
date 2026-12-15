@@ -4205,7 +4205,7 @@ test('a season subfolder disambiguates an archive that spans multiple seasons', 
     );
 });
 
-test('SRT wins over bilingual ASS online, in imports and archives, while mismatches and failures fall back', async () => {
+test('Subtitle ranking respects language and release preferences before format', async () => {
     const m = loadMatcher();
     const row = {
         parsed: { query: '刀剑神域', season: 2, episode: 14, tv: true },
@@ -4220,10 +4220,10 @@ test('SRT wins over bilingual ASS online, in imports and archives, while mismatc
         bilingual: true,
     };
     const srt = {
-        name: '刀剑神域.S02E14.chs.SRT',
+        name: '刀剑神域.S02E14.cht.SRT',
         source: '射手网',
         ext: 'srt',
-        language: 'zh-cn',
+        language: 'zh-tw',
         titleMatched: true,
     };
     const language = 'zh-cn,zh-tw,zh';
@@ -4232,9 +4232,9 @@ test('SRT wins over bilingual ASS online, in imports and archives, while mismatc
         { language, thunder: true, assrtKey: 'fixture' },
         { thunderCachedEpisode: () => [ass], assrtCachedEpisode: () => [srt] }
     );
-    assert.equal(row.selectedCandidate, srt);
+    assert.equal(row.selectedCandidate, ass);
     assert.ok(
-        m.subtitleImportPreference({ ...srt, row }, language) >
+        m.subtitleImportPreference({ ...srt, row }, language) <
             m.subtitleImportPreference({ ...ass, row }, language)
     );
     const files = [ass, srt].map((item) => ({ ...item, length: 1024, path: item.name }));
@@ -4244,7 +4244,7 @@ test('SRT wins over bilingual ASS online, in imports and archives, while mismatc
             { parsed: row.parsed, titleMatched: true, language: 'zh' },
             language
         )[0].ext,
-        'srt'
+        'ass'
     );
     for (const flag of ['downloadFailed', 'hardMismatch']) {
         row.candidates = [{ ...srt, [flag]: true }, ass];

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      2.0.42
+// @version      2.0.43
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
 	'use strict';
-	const VERSION = '2.0.42';
+	const VERSION = '2.0.43';
 	const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
 	const nativeFetch = /* @__PURE__ */ page.fetch.bind(page);
 	const capture = { token: '' };
@@ -8033,16 +8033,11 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			bilingual,
 		};
 	}
-	function isSrtSubtitle(file) {
-		return !!file && (file.memberExt || file.ext || file.name?.split('.').pop())?.toLowerCase() === 'srt';
-	}
 	function subtitlePreference(candidate, language) {
-		const format = isSrtSubtitle(candidate) ? 1e3 : 0;
 		const info = subtitleFileInfo(candidate.name, candidate.language);
-		if (language === 'en') return format + (info.language === 'en' ? 300 : info.bilingual || candidate.bilingual ? 200 : 0);
+		if (language === 'en') return info.language === 'en' ? 300 : info.bilingual || candidate.bilingual ? 200 : 0;
 		const chinese = ['zh-cn', 'zh-tw', 'zh'].includes(info.language);
 		return (
-			format +
 			(chinese && (info.bilingual || candidate.bilingual) ? 400 : 0) +
 			(info.language === 'zh-cn' ? 30 : info.language === 'zh-tw' ? 20 : info.language === 'zh' ? 10 : 0)
 		);
@@ -10083,7 +10078,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				...names.map((query) => ({ query, limit: maxDetails })),
 			];
 			for (const { query, limit } of searches) {
-				if (visited.size >= maxDetails || rows.every((target) => partial.get(target)?.some(isSrtSubtitle))) break;
+				if (visited.size >= maxDetails) break;
 				const hits = await assrtRequest('search', { q: query, cnt: 8 }, config, verify);
 				log('射手网查询', query + ' · 返回 ' + hits.length + ' 条资源');
 				let checked = 0;
@@ -10095,11 +10090,6 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 					const [pack] = await assrtRequest('detail', { id: hit.id }, config, verify);
 					if (String(pack?.id) !== String(hit.id) || !Array.isArray(pack.filelist)) continue;
 					const found = /* @__PURE__ */ new Map();
-					const addFile = (target, file) => {
-						const options = found.get(target) || [];
-						options.push(file);
-						found.set(target, options);
-					};
 					for (const file of pack.filelist.slice(0, 200)) {
 						const name = file.f;
 						if (typeof name !== 'string' || !/\.(?:srt|ass|ssa|vtt|zip|rar)$/i.test(name) || /[/\\]/.test(name)) continue;
@@ -10146,8 +10136,9 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 								const archive = await archiveData(url.href, verify, ext, candidate.source);
 								for (const target of rows) {
 									const episode = { ...candidate, parsed: { ...target.parsed } };
-									const [choice] = subtitleArchiveChoices(archive.index, episode, config.language);
-									if (choice) addFile(target, { ...episode, memberExt: choice.ext });
+									if (!subtitleArchiveChoices(archive.index, episode, config.language).length) continue;
+									if (found.has(target)) found.set(target, null);
+									else found.set(target, episode);
 								}
 							} catch (error) {
 								check();
@@ -10161,7 +10152,11 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 						}
 						const match = matchSubtitleImport(name, rows, pack.filename);
 						if (!match.row || match.reason || match.needsIdentity) continue;
-						addFile(match.row, {
+						if (found.has(match.row)) {
+							found.set(match.row, null);
+							continue;
+						}
+						found.set(match.row, {
 							source: '射手网',
 							name,
 							...info,
@@ -10171,26 +10166,18 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 							release: pack.filename,
 						});
 					}
-					const matched = [...found]
-						.map(([target, options]) => [
-							target,
-							[true, false].flatMap((srt) => {
-								const files = options.filter((file) => isSrtSubtitle(file) === srt);
-								return files.length === 1 ? files : [];
-							}),
-						])
-						.filter(([, files]) => files.length);
+					const matched = [...found].filter(([, candidate]) => candidate);
 					if (!matched.length) continue;
 					log('射手网包内匹配', pack.filename + ' · 匹配 ' + matched.length + '/' + rows.length + ' 集');
-					for (const [target, files] of matched) {
-						const saved = partial.get(target) || [];
-						for (const file of files) if (!saved.some((item) => isSrtSubtitle(item) === isSrtSubtitle(file))) saved.push(file);
-						partial.set(target, saved);
+					if (matched.length === rows.length) {
+						for (const [target, candidate] of matched) assrtEpisodes.set(target, [candidate]);
+						log('射手网整季包', pack.filename + ' · 已对应 ' + rows.length + ' 集');
+						return;
 					}
-					if (rows.every((target) => partial.get(target)?.some(isSrtSubtitle))) break;
+					for (const [target, candidate] of matched) if (!partial.has(target)) partial.set(target, candidate);
 				}
 			}
-			for (const [target, files] of partial) assrtEpisodes.set(target, files);
+			for (const [target, candidate] of partial) assrtEpisodes.set(target, [candidate]);
 			log(
 				'射手网整季包',
 				parsed.query +
@@ -10199,7 +10186,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 					'/' +
 					rows.length +
 					' 集已匹配字幕' +
-					(partial.size < rows.length ? '，缺集由其他来源补查' : '，已覆盖本次范围')
+					(partial.size < rows.length ? '，缺集由其他来源补查' : '，来自多个字幕包')
 			);
 		};
 		const archiveWork = paced(0, async (work, verify) => {
@@ -10628,7 +10615,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 						candidates: candidates2.filter((item) => !failed.has(item.url)),
 					};
 					selectSubtitleCandidate(selection, config.language);
-					return isSrtSubtitle(selection.selectedCandidate);
+					return !!selection.selectedCandidate;
 				};
 				if (config.thunderCacheOnly) {
 					if (!searchCache.has(seasonKey)) return [];
@@ -11146,8 +11133,24 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				source.count = selection.candidates.length;
 				row.sources.push(source);
 				selectSubtitleCandidate(row, config.language);
-				log('整季快速命中', row.node.name + ' · ' + name + ' · 已复核作品及季集，下载后检查正文');
-				if (isSrtSubtitle(row.selectedCandidate) && !(name === '迅雷' && config.assrtKey)) break;
+				const assrtBackup =
+					name !== '射手网' && config.assrtKey && !service.searchUnavailable?.('射手网')
+						? service.assrtCachedEpisode?.(row)
+						: null;
+				if (assrtBackup?.length) {
+					row.sources.push({
+						name: '射手网',
+						deferred: true,
+						cachedCandidates: assrtBackup,
+						skipped: '已匹配整季包，保留为下载备选',
+					});
+					log('整季备选', row.node.name + ' · 射手网已匹配本集，首选字幕失败后自动尝试');
+				}
+				log(
+					'整季快速命中',
+					`${row.node.name} · ${name} · 复查缓存中的片名、年份及准确季集后选中；跳过本集视频取样与来源搜索，下载后仍检查正文`
+				);
+				break;
 			}
 		}
 		if (!resume && !row.selectedCandidate) log('查找阶段', `${row.node.name} · 使用片名及作品别名搜索字幕来源`);
@@ -11185,8 +11188,8 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			}
 			selectSubtitleCandidate(row, config.language);
 			const selected = row.selectedCandidate;
-			if (isSrtSubtitle(selected)) {
-				const reason = '已有可靠 SRT，省去重复查询';
+			if (selected) {
+				const reason = '已有可靠字幕，省去重复查询';
 				mark({ skipped: reason, deferred: true });
 				log('来源跳过', `${name}：${reason}`);
 				return;
@@ -11230,7 +11233,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 					(source.excluded || (source.excluded = {})).重复 = (source.excluded.重复 || 0) + found.length - fresh.length;
 				log(
 					'来源判断',
-					`${row.node.name} · ${name} · 返回 ${found.length}，AI 排除 ${source.rejected}，保留 ${source.count} · ${isSrtSubtitle(row.selectedCandidate) ? '已找到 SRT，后续来源暂缓' : row.selectedCandidate ? '保留备选，继续查找 SRT' : source.count ? '只有待确认候选，继续下一来源' : '没有可用候选，继续下一来源'}`
+					`${row.node.name} · ${name} · 返回 ${found.length}，AI 排除 ${source.rejected}，保留 ${source.count} · ${row.selectedCandidate ? '产生可靠候选，后续来源暂缓' : source.count ? '只有待确认候选，继续下一来源' : '没有可用候选，继续下一来源'}`
 				);
 			} catch (error) {
 				check();
@@ -11262,6 +11265,12 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				);
 			}
 		};
+		if (resume)
+			await run('射手网', !!config.assrtKey, true, (_report, source) => {
+				const candidates = source.cachedCandidates || [];
+				delete source.cachedCandidates;
+				return candidates;
+			});
 		if (!row.selectedCandidate) log('查找阶段', `${row.node.name} · 迅雷片名搜索`);
 		await run('迅雷', config.thunder, true, (report, source) =>
 			service.thunderSearch(
@@ -12869,7 +12878,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 		} else if (info.language === 'zh') {
 			preference = 200;
 		}
-		return preference * 100 + subtitleReleaseMatches(entry.row, entry.name) * 2 + (isSrtSubtitle(entry) ? 1e5 : 0);
+		return preference * 100 + subtitleReleaseMatches(entry.row, entry.name) * 2 + (entry.ext?.toLowerCase() === 'srt' ? 1 : 0);
 	}
 	function subtitleImportReleaseNumber(name, path = '') {
 		const detail = subtitleEpisodeName(name, {});
@@ -13065,7 +13074,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				for (const entry of group)
 					if (entry !== preferred[0]) {
 						entry.state = 'skip';
-						entry.reason = '已选择更符合格式和语言偏好的字幕';
+						entry.reason = '已选择更符合语言偏好的字幕';
 					}
 			} else
 				for (const entry of group) {
@@ -13191,7 +13200,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             <section id="subtitleSettings" title="ZIP、RAR 只提取通过核验的文本字幕。">
             <label><input id="useThunder" type="checkbox" checked>迅雷 · 按片名搜索（免 Key，免费）</label>
             <label><span class="credential-head"><span>射手网整季搜索 Token（可选）</span><a href="https://assrt.net/usercp.php" target="_blank" rel="noopener noreferrer">assrt.net ↗</a></span><input id="assrtKey" type="password" autocomplete="off"></label>
-            <label>字幕语言<select id="subtitleLanguage" title="符合所选语言时优先 SRT，同格式中文优先双语、简体，再繁体。"><option value="zh-cn,zh-tw,zh">中文（简体 / 繁体）</option><option value="zh-cn">简体中文</option><option value="zh-tw">繁体中文</option><option value="en">英文</option></select></label>
+            <label>字幕语言<select id="subtitleLanguage" title="中文优先双语、简体，再繁体。"><option value="zh-cn,zh-tw,zh">中文（简体 / 繁体）</option><option value="zh-cn">简体中文</option><option value="zh-tw">繁体中文</option><option value="en">英文</option></select></label>
             <details id="openSubtitlesSettings" open><summary>OpenSubtitles · 账号与 API</summary>
             <label><input id="useOpenSubtitles" type="checkbox">启用搜索</label>
             <label><span class="credential-head"><span>API Key</span><a href="https://www.opensubtitles.com/en/consumers" target="_blank" rel="noopener noreferrer">获取 API ↗</a></span><input id="openSubtitlesKey" type="password" autocomplete="off"></label>

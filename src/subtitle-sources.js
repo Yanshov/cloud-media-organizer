@@ -170,11 +170,7 @@ function createSubtitleService({ wait = (ms) => sleep(ms), check = () => {}, log
             ...names.map((query) => ({ query, limit: maxDetails })),
         ];
         for (const { query, limit } of searches) {
-            if (
-                visited.size >= maxDetails ||
-                rows.every((target) => partial.get(target)?.some(isSrtSubtitle))
-            )
-                break;
+            if (visited.size >= maxDetails) break;
             const hits = await assrtRequest('search', { q: query, cnt: 8 }, config, verify);
             log('射手网查询', query + ' · 返回 ' + hits.length + ' 条资源');
             let checked = 0;
@@ -186,11 +182,6 @@ function createSubtitleService({ wait = (ms) => sleep(ms), check = () => {}, log
                 const [pack] = await assrtRequest('detail', { id: hit.id }, config, verify);
                 if (String(pack?.id) !== String(hit.id) || !Array.isArray(pack.filelist)) continue;
                 const found = new Map();
-                const addFile = (target, file) => {
-                    const options = found.get(target) || [];
-                    options.push(file);
-                    found.set(target, options);
-                };
                 for (const file of pack.filelist.slice(0, 200)) {
                     const name = file.f;
                     if (
@@ -235,7 +226,6 @@ function createSubtitleService({ wait = (ms) => sleep(ms), check = () => {}, log
                             url: url.href,
                             ext,
                             release: pack.filename,
-
                             archiveFields: fields,
                             archiveSeason: subtitlePackSeason(fields),
                         };
@@ -243,12 +233,10 @@ function createSubtitleService({ wait = (ms) => sleep(ms), check = () => {}, log
                             const archive = await archiveData(url.href, verify, ext, candidate.source);
                             for (const target of rows) {
                                 const episode = { ...candidate, parsed: { ...target.parsed } };
-                                const [choice] = subtitleArchiveChoices(
-                                    archive.index,
-                                    episode,
-                                    config.language
-                                );
-                                if (choice) addFile(target, { ...episode, memberExt: choice.ext });
+                                if (!subtitleArchiveChoices(archive.index, episode, config.language).length)
+                                    continue;
+                                if (found.has(target)) found.set(target, null);
+                                else found.set(target, episode);
                             }
                         } catch (error) {
                             check();
@@ -262,7 +250,11 @@ function createSubtitleService({ wait = (ms) => sleep(ms), check = () => {}, log
                     }
                     const match = matchSubtitleImport(name, rows, pack.filename);
                     if (!match.row || match.reason || match.needsIdentity) continue;
-                    addFile(match.row, {
+                    if (found.has(match.row)) {
+                        found.set(match.row, null);
+                        continue;
+                    }
+                    found.set(match.row, {
                         source: '射手网',
                         name,
                         ...info,
@@ -272,31 +264,22 @@ function createSubtitleService({ wait = (ms) => sleep(ms), check = () => {}, log
                         release: pack.filename,
                     });
                 }
-                const matched = [...found]
-                    .map(([target, options]) => [
-                        target,
-                        [true, false].flatMap((srt) => {
-                            const files = options.filter((file) => isSrtSubtitle(file) === srt);
-                            return files.length === 1 ? files : [];
-                        }),
-                    ])
-                    .filter(([, files]) => files.length);
+                const matched = [...found].filter(([, candidate]) => candidate);
                 if (!matched.length) continue;
                 log(
                     '射手网包内匹配',
                     pack.filename + ' · 匹配 ' + matched.length + '/' + rows.length + ' 集'
                 );
-                for (const [target, files] of matched) {
-                    const saved = partial.get(target) || [];
-                    for (const file of files)
-                        if (!saved.some((item) => isSrtSubtitle(item) === isSrtSubtitle(file)))
-                            saved.push(file);
-                    partial.set(target, saved);
+                if (matched.length === rows.length) {
+                    for (const [target, candidate] of matched) assrtEpisodes.set(target, [candidate]);
+                    log('射手网整季包', pack.filename + ' · 已对应 ' + rows.length + ' 集');
+                    return;
                 }
-                if (rows.every((target) => partial.get(target)?.some(isSrtSubtitle))) break;
+                for (const [target, candidate] of matched)
+                    if (!partial.has(target)) partial.set(target, candidate);
             }
         }
-        for (const [target, files] of partial) assrtEpisodes.set(target, files);
+        for (const [target, candidate] of partial) assrtEpisodes.set(target, [candidate]);
         log(
             '射手网整季包',
             parsed.query +
@@ -305,7 +288,7 @@ function createSubtitleService({ wait = (ms) => sleep(ms), check = () => {}, log
                 '/' +
                 rows.length +
                 ' 集已匹配字幕' +
-                (partial.size < rows.length ? '，缺集由其他来源补查' : '，已覆盖本次范围')
+                (partial.size < rows.length ? '，缺集由其他来源补查' : '，来自多个字幕包')
         );
     };
     const archiveWork = paced(0, async (work, verify) => {
@@ -782,7 +765,7 @@ function createSubtitleService({ wait = (ms) => sleep(ms), check = () => {}, log
                     candidates: candidates.filter((item) => !failed.has(item.url)),
                 };
                 selectSubtitleCandidate(selection, config.language);
-                return isSrtSubtitle(selection.selectedCandidate);
+                return !!selection.selectedCandidate;
             };
             if (config.thunderCacheOnly) {
                 if (!searchCache.has(seasonKey)) return [];
@@ -1363,8 +1346,24 @@ async function searchSubtitleSources(row, config, service, log = () => {}, check
             source.count = selection.candidates.length;
             row.sources.push(source);
             selectSubtitleCandidate(row, config.language);
-            log('整季快速命中', row.node.name + ' · ' + name + ' · 已复核作品及季集，下载后检查正文');
-            if (isSrtSubtitle(row.selectedCandidate) && !(name === '迅雷' && config.assrtKey)) break;
+            const assrtBackup =
+                name !== '射手网' && config.assrtKey && !service.searchUnavailable?.('射手网')
+                    ? service.assrtCachedEpisode?.(row)
+                    : null;
+            if (assrtBackup?.length) {
+                row.sources.push({
+                    name: '射手网',
+                    deferred: true,
+                    cachedCandidates: assrtBackup,
+                    skipped: '已匹配整季包，保留为下载备选',
+                });
+                log('整季备选', row.node.name + ' · 射手网已匹配本集，首选字幕失败后自动尝试');
+            }
+            log(
+                '整季快速命中',
+                `${row.node.name} · ${name} · 复查缓存中的片名、年份及准确季集后选中；跳过本集视频取样与来源搜索，下载后仍检查正文`
+            );
+            break;
         }
     }
     if (!resume && !row.selectedCandidate)
@@ -1405,8 +1404,8 @@ async function searchSubtitleSources(row, config, service, log = () => {}, check
         }
         selectSubtitleCandidate(row, config.language);
         const selected = row.selectedCandidate;
-        if (isSrtSubtitle(selected)) {
-            const reason = '已有可靠 SRT，省去重复查询';
+        if (selected) {
+            const reason = '已有可靠字幕，省去重复查询';
             mark({ skipped: reason, deferred: true });
             log('来源跳过', `${name}：${reason}`);
             return;
@@ -1454,7 +1453,7 @@ async function searchSubtitleSources(row, config, service, log = () => {}, check
                 (source.excluded ||= {}).重复 = (source.excluded.重复 || 0) + found.length - fresh.length;
             log(
                 '来源判断',
-                `${row.node.name} · ${name} · 返回 ${found.length}，AI 排除 ${source.rejected}，保留 ${source.count} · ${isSrtSubtitle(row.selectedCandidate) ? '已找到 SRT，后续来源暂缓' : row.selectedCandidate ? '保留备选，继续查找 SRT' : source.count ? '只有待确认候选，继续下一来源' : '没有可用候选，继续下一来源'}`
+                `${row.node.name} · ${name} · 返回 ${found.length}，AI 排除 ${source.rejected}，保留 ${source.count} · ${row.selectedCandidate ? '产生可靠候选，后续来源暂缓' : source.count ? '只有待确认候选，继续下一来源' : '没有可用候选，继续下一来源'}`
             );
         } catch (error) {
             check();
@@ -1486,6 +1485,12 @@ async function searchSubtitleSources(row, config, service, log = () => {}, check
             );
         }
     };
+    if (resume)
+        await run('射手网', !!config.assrtKey, true, (_report, source) => {
+            const candidates = source.cachedCandidates || [];
+            delete source.cachedCandidates;
+            return candidates;
+        });
     if (!row.selectedCandidate) log('查找阶段', `${row.node.name} · 迅雷片名搜索`);
     await run('迅雷', config.thunder, true, (report, source) =>
         service.thunderSearch(

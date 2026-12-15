@@ -210,7 +210,7 @@ function subtitleImportPreference(entry, language) {
     return (
         preference * 100 +
         subtitleReleaseMatches(entry.row, entry.name) * 2 +
-        (isSrtSubtitle(entry) ? 100000 : 0)
+        (entry.ext?.toLowerCase() === 'srt' ? 1 : 0)
     );
 }
 /** Reads a single release episode number for use when the selected videos have no known season. */
@@ -426,7 +426,7 @@ async function planSubtitleImport(
             for (const entry of group)
                 if (entry !== preferred[0]) {
                     entry.state = 'skip';
-                    entry.reason = '已选择更符合格式和语言偏好的字幕';
+                    entry.reason = '已选择更符合语言偏好的字幕';
                 }
         } else
             for (const entry of group) {
@@ -574,7 +574,7 @@ function initSubtitles(flow) {
             <section id="subtitleSettings" title="ZIP、RAR 只提取通过核验的文本字幕。">
             <label><input id="useThunder" type="checkbox" checked>迅雷 · 按片名搜索（免 Key，免费）</label>
             <label><span class="credential-head"><span>射手网整季搜索 Token（可选）</span><a href="https://assrt.net/usercp.php" target="_blank" rel="noopener noreferrer">assrt.net ↗</a></span><input id="assrtKey" type="password" autocomplete="off"></label>
-            <label>字幕语言<select id="subtitleLanguage" title="符合所选语言时优先 SRT，同格式中文优先双语、简体，再繁体。"><option value="zh-cn,zh-tw,zh">中文（简体 / 繁体）</option><option value="zh-cn">简体中文</option><option value="zh-tw">繁体中文</option><option value="en">英文</option></select></label>
+            <label>字幕语言<select id="subtitleLanguage" title="中文优先双语、简体，再繁体。"><option value="zh-cn,zh-tw,zh">中文（简体 / 繁体）</option><option value="zh-cn">简体中文</option><option value="zh-tw">繁体中文</option><option value="en">英文</option></select></label>
             <details id="openSubtitlesSettings" open><summary>OpenSubtitles · 账号与 API</summary>
             <label><input id="useOpenSubtitles" type="checkbox">启用搜索</label>
             <label><span class="credential-head"><span>API Key</span><a href="https://www.opensubtitles.com/en/consumers" target="_blank" rel="noopener noreferrer">获取 API ↗</a></span><input id="openSubtitlesKey" type="password" autocomplete="off"></label>
