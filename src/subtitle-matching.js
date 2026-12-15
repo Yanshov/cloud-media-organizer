@@ -481,9 +481,17 @@ function subtitle3dIssue(...fields) {
         ? '3D 立体字幕已排除，请选择普通 2D 字幕'
         : '';
 }
+function danmakuLabel(value) {
+    return /弹幕|彈幕|(?:^|[^a-z])(?:danmaku|danmu)(?:2ass)?(?=$|[^a-z])/i.test(
+        String(value || '').replace(/(?:无|無|去除?|不含|关闭|關閉)[弹彈]幕/g, '')
+    );
+}
+function subtitleFormatIssue(...fields) {
+    return fields.some(danmakuLabel) ? '弹幕字幕已排除，请选择对白字幕' : subtitle3dIssue(...fields);
+}
 /** Checks the release and archive names along with any downloaded file names. */
-function subtitleCandidate3dIssue(candidate, ...fields) {
-    return subtitle3dIssue(
+function subtitleCandidateFormatIssue(candidate, ...fields) {
+    return subtitleFormatIssue(
         candidate?.name,
         candidate?.release,
         ...(candidate?.archiveFields || []),
@@ -502,7 +510,7 @@ function subtitleNetworkEditionMismatch(parsed, fields) {
 function subtitleCandidateFilter(parsed, fields, name, semanticReview = false) {
     const text = String(name || '').normalize('NFKC');
     const opaque = /^[a-f0-9]{40}\.(?:srt|ass|ssa|vtt)$/i.test(text);
-    const formatIssue = subtitle3dIssue(text, ...fields);
+    const formatIssue = subtitleFormatIssue(text, ...fields);
     if (formatIssue) return { excluded: '内容', matchReason: formatIssue };
     const releaseLabel = parsed.tv ? text.replace(/(第\s*\d{1,3}\s*[話话集]\s*)「[^」]+」/g, '$1') : text;
     if (/(?:^|[^a-z])(?:MAD|AMV)(?=$|[^a-z])|混剪|合集|剪辑|恶搞|鬼畜|\d+帧/i.test(releaseLabel))
@@ -529,6 +537,20 @@ function subtitleCandidateFilter(parsed, fields, name, semanticReview = false) {
         };
     if (!match.titleMatched && !match.related && !semanticReview) return { ...match, excluded: '无关' };
     return match;
+}
+function horizontalScroll(text, style) {
+    if (
+        !text ||
+        !/\\move/i.test(text) ||
+        /karaoke|歌词|歌詞|^(?:op|ed)\b/i.test(style) ||
+        /\\(?:k[fo]?|kt)\d/i.test(text)
+    )
+        return false;
+    const move =
+        /\{[^{}]*\\move\s*\(\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*\2\s*[,)]/i.exec(
+            text
+        );
+    return !!move && Math.abs(Number(move[3]) - Number(move[1])) >= 240;
 }
 function* subtitleEvents(text, ext) {
     const lines = text.replace(/^\uFEFF/, '').split(/\r\n?|\n/);
@@ -590,6 +612,8 @@ function* subtitleEvents(text, ext) {
             );
             yield {
                 kind,
+                danmaku: danmakuLabel(style),
+                scrolling: horizontalScroll(values[column], style),
                 dialogue,
                 start: values[fields.indexOf('start')],
                 end: values[fields.indexOf('end')],
@@ -1048,7 +1072,7 @@ function subtitleUploadName(name, ext) {
 }
 /** Reports whether a direct subtitle can use its planned name in the video directory. */
 function subtitleCandidateNameIssue(row, candidate) {
-    const formatIssue = subtitleCandidate3dIssue(candidate);
+    const formatIssue = subtitleCandidateFormatIssue(candidate);
     if (formatIssue) return formatIssue;
     if (!candidate || isSubtitleArchive(candidate.ext)) return '';
     try {
@@ -1096,7 +1120,7 @@ function subtitleReleaseMatches(row, name) {
 function selectSubtitleCandidate(row, language) {
     const wanted = language.split(',');
     const scored = (row.candidates || [])
-        .filter((candidate) => !subtitleCandidate3dIssue(candidate))
+        .filter((candidate) => !subtitleCandidateFormatIssue(candidate))
         .map((candidate) => {
             const editionMismatch =
                 row.parsed && subtitleNetworkEditionMismatch(row.parsed, [candidate.name, candidate.release]);
@@ -1149,7 +1173,7 @@ function subtitleAICandidate(result, row, language, onReject = () => {}) {
         return deny('未指定候选或置信度不足 90%');
     const candidate = row.candidates?.[result.index];
     if (!candidate) return deny('候选编号不在列表中');
-    const formatIssue = subtitleCandidate3dIssue(candidate);
+    const formatIssue = subtitleCandidateFormatIssue(candidate);
     if (formatIssue) return deny(formatIssue);
     if (candidate.hardMismatch || candidate.downloadFailed) return deny('候选已有冲突或下载失败');
     if (candidate.mainTitleFallback || candidate.opaque)

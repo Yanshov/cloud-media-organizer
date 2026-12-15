@@ -17,6 +17,11 @@ async function inspectExistingSubtitles(
             rejected.push(sub.name + '：当前格式无法核验正文');
             continue;
         }
+        if (danmakuLabel(sub.name)) {
+            rejected.push(sub.name + '：弹幕字幕已排除');
+            log('现有字幕无效', sub.name + ' · 弹幕字幕已排除');
+            continue;
+        }
         await drive.assertReady?.();
         if (force) drive.verified?.forget(sub);
         const cached = !force && drive.verified?.get(sub, language, row);
@@ -92,7 +97,8 @@ async function inspectExistingSubtitles(
             check();
             if (error.stop) throw error;
             drive.verified?.forget(sub);
-            if (!error.subtitleLanguageMismatch && !error.subtitleCorrupt) row.coverageUnconfirmed = true;
+            if (!error.subtitleLanguageMismatch && !error.subtitleCorrupt && !error.subtitleDanmaku)
+                row.coverageUnconfirmed = true;
             if (error.timingUnconfirmed) {
                 if (
                     !review &&

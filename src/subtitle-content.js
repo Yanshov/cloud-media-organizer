@@ -29,6 +29,11 @@ function subtitleTimeline(text, ext) {
     const issues = {},
         dialogue = [],
         invalid = {};
+    let tagged = 0,
+        scrolling = 0,
+        overlap = 0,
+        lastScrollStart = -1,
+        lastScrollEnd = 0;
     let start = Infinity,
         end = 0,
         rawEnd = 0,
@@ -51,6 +56,13 @@ function subtitleTimeline(text, ext) {
         }
         if (kind === 'typeset' || kind === 'drawing') visualEnd = Math.max(visualEnd, b.time);
         if (kind !== 'dialogue') continue;
+        if (event.danmaku) tagged++;
+        if (event.scrolling) {
+            scrolling++;
+            if (a.time >= lastScrollStart && a.time < lastScrollEnd) overlap++;
+            lastScrollStart = a.time;
+            lastScrollEnd = b.time;
+        }
         dialogue.push(event.dialogue);
         start = Math.min(start, a.time);
         longest = Math.max(longest, b.time - a.time);
@@ -63,6 +75,9 @@ function subtitleTimeline(text, ext) {
         start: Number.isFinite(start) ? start : null,
         end,
         rawEnd,
+        danmaku:
+            (tagged > 0 && tagged * 2 >= dialogue.length) ||
+            (scrolling >= 12 && scrolling * 2 >= dialogue.length && overlap * 2 >= scrolling),
         events,
         issues,
         invalid,
@@ -392,7 +407,7 @@ function subtitleArchiveChoices(index, candidate, language) {
     for (const file of index.files) {
         if (!file.length || file.length > SUBTITLE_LIMIT) continue;
         const { name } = file;
-        if (subtitle3dIssue(name, file.path)) continue;
+        if (subtitleFormatIssue(name, file.path)) continue;
         let identityName = name;
         if (parsed.tv) {
             const match = subtitleArchiveEpisodeMatch(name, parsed, {
@@ -698,6 +713,8 @@ function subtitleValidateContent(row, bytes, ext, language, log = () => {}, onli
                 '）'
         );
     const timeline = subtitleTimeline(text, ext);
+    if (timeline.danmaku)
+        throw Object.assign(new Error('正文含大量弹幕样式或密集横向滚动，已跳过'), { subtitleDanmaku: true });
     const dialogue = timeline.dialogue.join('\n');
     const replacements = dialogue.match(/\uFFFD/g)?.length || 0;
     if (replacements >= 3 && replacements * 100 >= dialogue.length)
@@ -748,7 +765,7 @@ function prepareSubtitleWrite(row, { bytes, ext, originalName, candidate, work }
         if (bytes.length > SUBTITLE_LIMIT) throw new Error('修复后字幕超出大小限制，未上传');
         log?.('时间轴修复', '已将在线 SRT 单横线时间轴转为标准格式 · UTF-8 · ' + bytes.length + ' 字节');
     }
-    const formatIssue = subtitleCandidate3dIssue(candidate, originalName, verification.projectVideoName);
+    const formatIssue = subtitleCandidateFormatIssue(candidate, originalName, verification.projectVideoName);
     if (formatIssue) throw new Error(formatIssue);
     if (work) verification.work = work;
     const name = candidate
@@ -774,7 +791,7 @@ function prepareSubtitleWrite(row, { bytes, ext, originalName, candidate, work }
 }
 /** Fetches and checks an online candidate, reusing a recent check for the same target. */
 async function prepareOnlineSubtitle(row, candidate, config, service, log, check, reuse = false) {
-    const formatIssue = subtitleCandidate3dIssue(candidate);
+    const formatIssue = subtitleCandidateFormatIssue(candidate);
     if (formatIssue) throw new Error(formatIssue);
     const cache = config.preparedCandidates;
     const context = subtitleVerificationContext(row);
@@ -924,7 +941,7 @@ function subtitleVerificationContext(row) {
     const node = row.node,
         parsed = row.parsed || {};
     return JSON.stringify([
-        5,
+        6,
         String(node.id),
         String(node.parentId ?? ''),
         node.name,

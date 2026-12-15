@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      2.0.46
+// @version      2.0.47
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
 	'use strict';
-	const VERSION = '2.0.46';
+	const VERSION = '2.0.47';
 	const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
 	const nativeFetch = /* @__PURE__ */ page.fetch.bind(page);
 	const capture = { token: '' };
@@ -8383,8 +8383,16 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			? '3D 立体字幕已排除，请选择普通 2D 字幕'
 			: '';
 	}
-	function subtitleCandidate3dIssue(candidate, ...fields) {
-		return subtitle3dIssue(candidate?.name, candidate?.release, ...(candidate?.archiveFields || []), ...fields);
+	function danmakuLabel(value) {
+		return /弹幕|彈幕|(?:^|[^a-z])(?:danmaku|danmu)(?:2ass)?(?=$|[^a-z])/i.test(
+			String(value || '').replace(/(?:无|無|去除?|不含|关闭|關閉)[弹彈]幕/g, '')
+		);
+	}
+	function subtitleFormatIssue(...fields) {
+		return fields.some(danmakuLabel) ? '弹幕字幕已排除，请选择对白字幕' : subtitle3dIssue(...fields);
+	}
+	function subtitleCandidateFormatIssue(candidate, ...fields) {
+		return subtitleFormatIssue(candidate?.name, candidate?.release, ...(candidate?.archiveFields || []), ...fields);
 	}
 	function subtitleNetworkEditionMismatch(parsed, fields) {
 		const network = /网络版|網絡版|ネット版|(?:^|[^a-z])(?:net|web)[ ._-]*(?:movie|edition|version)(?=$|[^a-z])/i;
@@ -8397,7 +8405,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 	function subtitleCandidateFilter(parsed, fields, name, semanticReview = false) {
 		const text = String(name || '').normalize('NFKC');
 		const opaque = /^[a-f0-9]{40}\.(?:srt|ass|ssa|vtt)$/i.test(text);
-		const formatIssue = subtitle3dIssue(text, ...fields);
+		const formatIssue = subtitleFormatIssue(text, ...fields);
 		if (formatIssue) return { excluded: '内容', matchReason: formatIssue };
 		const releaseLabel = parsed.tv ? text.replace(/(第\s*\d{1,3}\s*[話话集]\s*)「[^」]+」/g, '$1') : text;
 		if (/(?:^|[^a-z])(?:MAD|AMV)(?=$|[^a-z])|混剪|合集|剪辑|恶搞|鬼畜|\d+帧/i.test(releaseLabel)) return { excluded: '内容' };
@@ -8422,6 +8430,13 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			};
 		if (!match.titleMatched && !match.related && !semanticReview) return { ...match, excluded: '无关' };
 		return match;
+	}
+	function horizontalScroll(text, style) {
+		if (!text || !/\\move/i.test(text) || /karaoke|歌词|歌詞|^(?:op|ed)\b/i.test(style) || /\\(?:k[fo]?|kt)\d/i.test(text))
+			return false;
+		const move =
+			/\{[^{}]*\\move\s*\(\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*\2\s*[,)]/i.exec(text);
+		return !!move && Math.abs(Number(move[3]) - Number(move[1])) >= 240;
 	}
 	function* subtitleEvents(text, ext) {
 		const lines = text.replace(/^\uFEFF/, '').split(/\r\n?|\n/);
@@ -8472,6 +8487,8 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				);
 				yield {
 					kind,
+					danmaku: danmakuLabel(style),
+					scrolling: horizontalScroll(values[column], style),
 					dialogue,
 					start: values[fields.indexOf('start')],
 					end: values[fields.indexOf('end')],
@@ -8854,7 +8871,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 		return name;
 	}
 	function subtitleCandidateNameIssue(row, candidate) {
-		const formatIssue = subtitleCandidate3dIssue(candidate);
+		const formatIssue = subtitleCandidateFormatIssue(candidate);
 		if (formatIssue) return formatIssue;
 		if (!candidate || isSubtitleArchive(candidate.ext)) return '';
 		try {
@@ -8898,7 +8915,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 	function selectSubtitleCandidate(row, language) {
 		const wanted = language.split(',');
 		const scored = (row.candidates || [])
-			.filter((candidate) => !subtitleCandidate3dIssue(candidate))
+			.filter((candidate) => !subtitleCandidateFormatIssue(candidate))
 			.map((candidate) => {
 				const editionMismatch = row.parsed && subtitleNetworkEditionMismatch(row.parsed, [candidate.name, candidate.release]);
 				const lang =
@@ -8941,7 +8958,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			return deny('未指定候选或置信度不足 90%');
 		const candidate = row.candidates?.[result.index];
 		if (!candidate) return deny('候选编号不在列表中');
-		const formatIssue = subtitleCandidate3dIssue(candidate);
+		const formatIssue = subtitleCandidateFormatIssue(candidate);
 		if (formatIssue) return deny(formatIssue);
 		if (candidate.hardMismatch || candidate.downloadFailed) return deny('候选已有冲突或下载失败');
 		if (candidate.mainTitleFallback || candidate.opaque) return deny('仅主名搜索或来源文件名不含可识别片名，需要手动确认');
@@ -9192,6 +9209,11 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 		const issues = {},
 			dialogue = [],
 			invalid = {};
+		let tagged = 0,
+			scrolling = 0,
+			overlap = 0,
+			lastScrollStart = -1,
+			lastScrollEnd = 0;
 		let start = Infinity,
 			end = 0,
 			rawEnd = 0,
@@ -9212,6 +9234,13 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			}
 			if (kind === 'typeset' || kind === 'drawing') visualEnd = Math.max(visualEnd, b.time);
 			if (kind !== 'dialogue') continue;
+			if (event.danmaku) tagged++;
+			if (event.scrolling) {
+				scrolling++;
+				if (a.time >= lastScrollStart && a.time < lastScrollEnd) overlap++;
+				lastScrollStart = a.time;
+				lastScrollEnd = b.time;
+			}
 			dialogue.push(event.dialogue);
 			start = Math.min(start, a.time);
 			longest = Math.max(longest, b.time - a.time);
@@ -9224,6 +9253,9 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			start: Number.isFinite(start) ? start : null,
 			end,
 			rawEnd,
+			danmaku:
+				(tagged > 0 && tagged * 2 >= dialogue.length) ||
+				(scrolling >= 12 && scrolling * 2 >= dialogue.length && overlap * 2 >= scrolling),
 			events,
 			issues,
 			invalid,
@@ -9492,7 +9524,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 		for (const file of index.files) {
 			if (!file.length || file.length > SUBTITLE_LIMIT) continue;
 			const { name } = file;
-			if (subtitle3dIssue(name, file.path)) continue;
+			if (subtitleFormatIssue(name, file.path)) continue;
 			let identityName = name;
 			if (parsed.tv) {
 				const match2 = subtitleArchiveEpisodeMatch(name, parsed, {
@@ -9770,6 +9802,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 					'）'
 			);
 		const timeline = subtitleTimeline(text, ext);
+		if (timeline.danmaku) throw Object.assign(new Error('正文含大量弹幕样式或密集横向滚动，已跳过'), { subtitleDanmaku: true });
 		const dialogue = timeline.dialogue.join('\n');
 		const replacements = dialogue.match(/\uFFFD/g)?.length || 0;
 		if (replacements >= 3 && replacements * 100 >= dialogue.length)
@@ -9812,7 +9845,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			if (bytes.length > SUBTITLE_LIMIT) throw new Error('修复后字幕超出大小限制，未上传');
 			log?.('时间轴修复', '已将在线 SRT 单横线时间轴转为标准格式 · UTF-8 · ' + bytes.length + ' 字节');
 		}
-		const formatIssue = subtitleCandidate3dIssue(candidate, originalName, verification.projectVideoName);
+		const formatIssue = subtitleCandidateFormatIssue(candidate, originalName, verification.projectVideoName);
 		if (formatIssue) throw new Error(formatIssue);
 		if (work) verification.work = work;
 		const name = candidate
@@ -9837,7 +9870,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 		};
 	}
 	async function prepareOnlineSubtitle(row, candidate, config, service, log, check, reuse = false) {
-		const formatIssue = subtitleCandidate3dIssue(candidate);
+		const formatIssue = subtitleCandidateFormatIssue(candidate);
 		if (formatIssue) throw new Error(formatIssue);
 		const cache = config.preparedCandidates;
 		const context = subtitleVerificationContext(row);
@@ -9964,7 +9997,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 		const node = row.node,
 			parsed = row.parsed || {};
 		return JSON.stringify([
-			5,
+			6,
 			String(node.id),
 			String(node.parentId ?? ''),
 			node.name,
@@ -11590,6 +11623,11 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				rejected.push(sub.name + '：当前格式无法核验正文');
 				continue;
 			}
+			if (danmakuLabel(sub.name)) {
+				rejected.push(sub.name + '：弹幕字幕已排除');
+				log('现有字幕无效', sub.name + ' · 弹幕字幕已排除');
+				continue;
+			}
 			await drive.assertReady?.();
 			if (force) drive.verified?.forget(sub);
 			const cached = !force && drive.verified?.get(sub, language, row);
@@ -11658,7 +11696,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				check();
 				if (error.stop) throw error;
 				drive.verified?.forget(sub);
-				if (!error.subtitleLanguageMismatch && !error.subtitleCorrupt) row.coverageUnconfirmed = true;
+				if (!error.subtitleLanguageMismatch && !error.subtitleCorrupt && !error.subtitleDanmaku) row.coverageUnconfirmed = true;
 				if (error.timingUnconfirmed) {
 					if (
 						!review &&
@@ -12846,7 +12884,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 		return extracted.bytes;
 	}
 	function matchSubtitleImport(name, rows, archiveName = '', { manual = false, target = null, path = '' } = {}) {
-		const formatIssue = subtitle3dIssue(name, archiveName, path);
+		const formatIssue = subtitleFormatIssue(name, archiveName, path);
 		if (formatIssue) return { row: target || void 0, reason: formatIssue };
 		const stem = mediaStem(name).normalize('NFKC');
 		const marks = [...stem.matchAll(/(?:^|[^\dA-Z])S(\d{1,2})[ ._-]*E(\d{1,3})(?!\d)/gi)];

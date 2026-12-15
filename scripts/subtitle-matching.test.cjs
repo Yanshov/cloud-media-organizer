@@ -16,7 +16,7 @@ function loadMatcher(storage = new Map(), fetchRequest = fetch, binaryRequest, e
     const matcher = vm.runInNewContext(
         '(() => {\n' +
             body +
-            '\nreturn { createSearchClient,subtitleRequestPool,subtitleCandidateArchive,subtitleScore,seasonSubtitleTeam,downloadPanelSubtitle,searchSubtitleSources,subtitleImportPreference, createMovieImportQueue, createMovieImportProcessor,  subtitle3dIssue, subtitleCandidateFilter, subtitleAICandidate, subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaCoversSelectedSeason, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, cachedDriveChildren, sharePendingDirectoryReads, mediaClassificationRoot, mediaDestinationConflict, prepareSeasonSubtitleWrites, mediaOrganizerWriter, executeMediaRenameWave, mediaSubtitleLinks, mediaFileHistory, mediaRecords, inspectExistingSubtitles, subtitleCoverageState, subtitleCoveredForLanguage, subtitleCanSupplement, subtitleOrganizeHints, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, inferMediaTrailingEpisodes, mediaShorterTitles, searchImportWorks, initMovieSearch, selectMovieRelease, importMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
+            '\nreturn { subtitleValidateContent,createSearchClient,subtitleRequestPool,subtitleCandidateArchive,subtitleScore,seasonSubtitleTeam,downloadPanelSubtitle,searchSubtitleSources,subtitleImportPreference, createMovieImportQueue, createMovieImportProcessor,  subtitle3dIssue, subtitleCandidateFilter, subtitleAICandidate, subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaCoversSelectedSeason, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, cachedDriveChildren, sharePendingDirectoryReads, mediaClassificationRoot, mediaDestinationConflict, prepareSeasonSubtitleWrites, mediaOrganizerWriter, executeMediaRenameWave, mediaSubtitleLinks, mediaFileHistory, mediaRecords, inspectExistingSubtitles, subtitleCoverageState, subtitleCoveredForLanguage, subtitleCanSupplement, subtitleOrganizeHints, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, inferMediaTrailingEpisodes, mediaShorterTitles, searchImportWorks, initMovieSearch, selectMovieRelease, importMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
         {
             window: { fetch: fetchRequest },
             AbortController,
@@ -4419,4 +4419,84 @@ test('ZIP member reuse keeps cached bytes independent and checks cancellation', 
         }),
         /cancel/
     );
+});
+function danmakuFixture(style = 'Default', tag = '\\move(1920,80,-300,80)', moving = 16) {
+    return new TextEncoder().encode(
+        '[Events]\n' +
+            Array.from({ length: 16 }, (_, i) => {
+                const stamp = (n) => '0:00:' + String(n).padStart(2, '0') + '.00';
+                return (
+                    'Dialogue: 0,' +
+                    stamp(i) +
+                    ',' +
+                    stamp(i + 5) +
+                    ',' +
+                    style +
+                    ',,0,0,0,,{' +
+                    (i < moving ? tag : '') +
+                    '}今天的天气真好'
+                );
+            }).join('\n')
+    );
+}
+test('danmaku labels and dense scrolling are excluded while lyrics and sparse effects pass', () => {
+    const m = loadMatcher();
+    const row = {
+        node: { name: '刀剑神域.S02E14.mkv' },
+        parsed: { tv: true, season: 2, episode: 14, query: '刀剑神域' },
+    };
+    for (const tag of ['弹幕', '彈幕', 'Danmaku', 'Danmu'])
+        assert.match(
+            m.subtitleCandidateFilter(row.parsed, [], '刀剑神域.S02E14.' + tag + '.ass').matchReason,
+            /弹幕/
+        );
+    assert.doesNotMatch(
+        m.subtitleCandidateFilter(row.parsed, [], '刀剑神域.S02E14.无弹幕.ass').matchReason || '',
+        /弹幕/
+    );
+    const validate = (bytes) => m.subtitleValidateContent(row, bytes, 'ass', 'zh-cn');
+    assert.throws(() => validate(danmakuFixture()), /弹幕/);
+    assert.throws(() => validate(danmakuFixture('Danmaku_0123', '\\pos(30,40)')), /弹幕/);
+    validate(danmakuFixture('歌词'));
+    validate(danmakuFixture('Default', '\\k30\\move(1920,80,-300,80)'));
+    validate(danmakuFixture('Default', undefined, 3));
+    validate(danmakuFixture('Default', '\\pos(100,20)'));
+});
+test('danmaku content falls back to a normal candidate and is not counted as existing dialogue', async () => {
+    const m = loadMatcher();
+    const files = [1, 2].map((n) => ({
+        name: '刀剑神域.S02E14.' + n + '.chs.ass',
+        ext: 'ass',
+        url: String(n),
+        source: '迅雷',
+        titleMatched: true,
+        language: 'zh-cn',
+    }));
+    const row = {
+        node: { name: '刀剑神域.S02E14.mkv' },
+        parsed: { tv: true, season: 2, episode: 14, query: '刀剑神域' },
+        sources: [],
+        candidates: files,
+        subtitles: [files[0]],
+    };
+    await m.inspectExistingSubtitles(row, { read: async () => danmakuFixture() }, 'zh-cn');
+    assert.equal(row.complete, false);
+    assert.equal(row.coverageUnconfirmed, false);
+    assert.match(row.searchMessage, /弹幕/);
+    m.selectSubtitleCandidate(row, 'zh-cn');
+    let calls = 0;
+    const chosen = await m.downloadPanelSubtitle(
+        row,
+        { language: 'zh-cn' },
+        {
+            fetchFile: async (c) => ({
+                result: { fileName: c.name, ext: c.ext },
+                bytes: ++calls === 1 ? danmakuFixture() : danmakuFixture('Default', '\\pos(20,20)'),
+            }),
+        },
+        () => {},
+        () => {}
+    );
+    assert.equal(calls, 2);
+    assert.equal(chosen.candidate, files[1]);
 });
