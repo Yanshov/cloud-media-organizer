@@ -120,16 +120,16 @@ function arrangeToolPane(pane) {
         commands.querySelector('#' + name)?.prepend(workspaceIcon(glyph, 'command-icon'));
     const layout = create('div', 'tool-layout');
     const main = create('div', 'tool-main');
-    const status = create('section', 'tool-status-text');
-    const statusIds = ['subtitleTask', 'subtitleScope', 'subtitleProgress', 'subtitleMeter'];
-    for (const name of statusIds) take(status, '#' + name);
     const heading = create('div', 'tool-list-heading');
+    for (const name of ['subtitleScope', 'subtitleProgress', 'subtitleMeter']) take(heading, '#' + name);
     main.append(heading);
     const importArea = create('div', 'subtitle-import-area');
     take(importArea, '#subtitleImportDrop');
     importArea.querySelector('strong')?.prepend(workspaceIcon('upload', 'command-icon'));
     if (importArea.childElementCount) main.append(importArea);
-    take(main, '#subtitleResults');
+    const frame = create('div', 'results-frame');
+    take(frame, '#subtitleResults');
+    main.append(frame);
     take(main.querySelector('#subtitleResults'), '#subtitleDeletePreview');
     const empty = create('div', 'workspace-empty');
     empty.append(
@@ -166,8 +166,6 @@ function arrangeToolPane(pane) {
     title.id = 'subtitleResultsTitle';
     organizer.id = 'organizeView';
     commands.prepend(title);
-    heading.prepend(status.querySelector('#subtitleScope'));
-    main.insertBefore(status, heading.nextSibling);
     main.append(utilities);
     organizer.append(surface);
     layout.append(main);
@@ -287,8 +285,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 }
 @container(height < 380px){
     .workspace-empty{justify-content:flex-start;padding-block:10px;flex:none}
-    #subtitlePane .tool-main:has(#subtitleRows:empty) #subtitleResults{flex:0 0 auto}
-    #subtitlePane .tool-main:has(#subtitleRows:empty) .tool-status-text{min-height:21px}
+    #subtitlePane .tool-main:has(#subtitleRows:empty) .results-frame{flex:0 0 auto}
+
     #subtitlePane .tool-layout{min-height:160px}
     #resultPanel:has(#movieResults[hidden]){overflow:auto}
     #organizeView .tool-main .tool-list-heading{min-height:21px}
@@ -325,7 +323,19 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .sync-item{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:14px;margin:12px 0;min-width:0}
 :is(#subtitlePane,#mediaPane) .tool-layout{display:flex;flex:1;min-height:0}
 :is(#subtitlePane,#mediaPane) .tool-main{display:flex;flex:1;flex-direction:column;min-height:0}:is(#subtitlePane,#mediaPane) .tool-list-heading{flex:none}
-#subtitleResults{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scroll-padding-top:36px;overflow-anchor:none;container-type:inline-size}#subtitleResults:has(#subtitleRows:not(:empty),#mediaRows:not([hidden]):not(:empty),#mediaPreview:not(:empty),#subtitleDeletePreview:not([hidden])){margin-bottom:12px;border:1px solid var(--border);border-radius:7px;background:var(--field);padding:0 8px 8px}
+.results-frame{flex:1;min-height:0;display:flex;flex-direction:column}
+.results-frame:has(#subtitleRows:not(:empty),#mediaRows:not([hidden]):not(:empty),#mediaPreview:not(:empty),#subtitleDeletePreview:not([hidden])){margin-bottom:12px;border:1px solid var(--border);border-radius:10px;background:var(--field)}
+#subtitleResults{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scroll-padding-top:36px;overflow-anchor:none;container-type:inline-size;padding-inline:clamp(10px,1.25cqw,18px)}
+@supports selector(::-webkit-scrollbar){
+#subtitlePane #subtitleResults{scrollbar-width:auto;scrollbar-color:auto;scrollbar-gutter:stable;margin-right:calc(-0.5 * var(--pad) - 6px);padding-right:calc(clamp(10px,1.25cqw,18px) + var(--pad)/2 - 5px)}
+#subtitleResults::-webkit-scrollbar{width:10px}
+#subtitleResults::-webkit-scrollbar-thumb{background:var(--edge);background-clip:padding-box;border:2px solid transparent;border-radius:100px}
+#subtitleResults::-webkit-scrollbar-thumb:hover{background-color:var(--muted)}
+}
+#subtitleProgress{margin:0;min-width:0;max-width:45%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--muted);font-size:12px}
+#subtitleProgress:empty{display:none}
+#subtitleRows:not(:empty){padding-block:clamp(10px,1.2cqw,16px)}
+#subtitleRows>.subtitle-card>h5+p{margin:6px 0 12px;color:var(--muted);font-size:13px;line-height:1.5}
 #subtitleResults:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 :is(#subtitleRows,#mediaRows){display:grid;grid-template-columns:minmax(0,1fr);gap:8px;align-content:start}
 .subtitle-card{margin:0;overflow-wrap:anywhere}
@@ -386,14 +396,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 #subtitleImportDrop span{color:var(--muted);font-size:12px}
 #subtitleImportDrop:disabled{pointer-events:none}
 #subtitleImportDrop:hover:not(:disabled),#subtitleImportDrop.is-dragging{border-color:var(--accent);background:var(--tint)}
-.tool-status-text{display:flex;gap:12px;align-items:baseline;flex:none;margin-bottom:8px;font-size:13px;color:var(--muted)}
-.tool-status-text p{margin:0;line-height:1.5}
-.tool-status-text #subtitleTask{flex:none}
-#subtitleProgress{max-height:4.5em;overflow:auto}
+
 .tool-utilities{display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-left:auto}.tool-utilities>.tool-card{padding:0;border:0;background:transparent;margin:0}.tool-utilities summary{padding:2px 0;font-size:14px;font-weight:500;color:var(--muted)}
-:is(#subtitlePane,#mediaPane) .tool-status-text{min-width:0}
-#subtitleTask:before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--text);margin:0 9px 2px 2px;box-shadow:0 0 0 3px var(--tint)}
-#subtitleTask{color:var(--text);font-size:14px;font-weight:650;line-height:1.45}#subtitleScope,#subtitleProgress{overflow-wrap:anywhere}
 
 #subtitleMeter{display:none}
 #subtitleScope{overflow-wrap:anywhere}
@@ -501,8 +505,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 #selectionInfo{border-top:1px solid var(--border);margin-top:12px;padding:18px 2px 0;min-height:0;overflow:auto}
 #selectionInfo:empty{display:none}
 #selectionInfo small{display:block;margin:0 0 8px}
-#subtitlePane #selectionInfo button{gap:5px;width:100%;font-size:13px;padding:8px 0}
-#selectionInfo span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#selectionInfo button:not(#subtitleImportDrop){gap:6px;width:100%;min-width:0;font-size:13px;padding:9px 8px;box-sizing:border-box;overflow:hidden}
+#selectionInfo button span{min-width:0;line-height:1.5;white-space:normal;overflow-wrap:anywhere;text-wrap:balance}
 #workspaceTitle{flex:none}
 .workspace-header .workspace-window-actions{margin-left:auto}
 #subtitlePane :is(.tool-commandbar,.search-heading){display:flex;align-items:center;justify-content:space-between;gap:10px;padding:var(--pad) 0 14px;border:0;overflow:visible;flex-wrap:wrap}
@@ -516,7 +520,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 #subtitlePane .tool-list-heading{min-height:0;margin-bottom:10px;font-size:13px}
 #subtitlePane #subtitleScope{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:0;flex:1;min-width:0;color:var(--muted);font-size:13px}
 #subtitlePane #allowWithoutSubtitles{margin-left:auto}
-#subtitlePane .tool-status-text{min-width:0}
+
 #subtitlePane .tool-utilities:empty{display:none}
 #subtitleRows>.subtitle-card{padding:14px 16px;border-radius:12px}
 #subtitleRows>.subtitle-card:only-child{padding:0;border:0}
@@ -527,7 +531,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .episode-meter{display:flex;align-items:center;gap:4px;font-size:12px;color:var(--muted);margin:6px 0}
 .episode-meter i{height:4px;flex:1;border-radius:4px;background:var(--border)}
 .episode-meter .done{background:var(--text)}
-.episode-meter span{margin-left:6px}
+.episode-meter span{margin-left:6px;white-space:nowrap}
+#subtitleRows .episode-meter #subtitleProgress{margin:0 0 0 8px;line-height:1.5}
 .episode-line{display:grid;align-items:center;grid-template-columns:18px 78px minmax(0,1fr) 14% 11% 80px;gap:12px;padding:7px 12px;border-bottom:1px solid var(--border);font-size:14px;min-height:clamp(38px,5.5cqh,58px)}
 .episode-line:hover,.episode-line:has(:checked){background:var(--panel)}
 .episode-line>span,.episode-line>strong{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}

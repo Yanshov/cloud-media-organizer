@@ -564,9 +564,8 @@ function initSubtitles(flow) {
             </div>
             <input id="subtitleImportFiles" type="file" accept=".srt,.ass,.ssa,.vtt,.zip,.rar" multiple hidden>
             <button id="subtitleImportDrop" type="button"><strong>拖放或选择字幕</strong><span>SRT · ASS · SSA · VTT · ZIP · RAR</span></button>
-            <p id="subtitleTask">等待操作</p>
             <p id="subtitleScope"></p>
-            <p id="subtitleProgress" role="status">先在网页勾选视频或文件夹。</p>
+            <p id="subtitleProgress" role="status"></p>
             <progress id="subtitleMeter" max="1" value="0" hidden></progress>
             <div id="subtitleResults" role="region" aria-labelledby="subtitleResultsTitle" tabindex="0">
                 <div id="subtitleRows"></div>
@@ -653,20 +652,9 @@ function initSubtitles(flow) {
         }
         return clean;
     };
-    const inferSubtitleTask = (text) => {
-        if (/手动识别/.test(text)) return '手动识别';
-        if (/导入/.test(text)) return '字幕导入';
-        if (/删除/.test(text)) return '删除字幕';
-        if (/补齐/.test(text)) return '补齐字幕';
-        if (/查找/.test(text)) return '查找字幕';
-        if (/检查|复查/.test(text)) return '字幕检查';
-        if (/识别|整理|匹配|核对|预览|作品|TMDB|重命名|改名|移动|季|集/.test(text)) return '影视整理';
-        return '等待操作';
-    };
+    const progressText = ui.get('subtitleProgress');
     const status = (text) => {
-        const clean = safeDiagnostic(text);
-        ui.get('subtitleTask').textContent = inferSubtitleTask(clean);
-        ui.get('subtitleProgress').textContent = clean;
+        progressText.title = progressText.textContent = safeDiagnostic(text);
     };
     const clearDeletePreview = () => {
         deletePlan = null;
@@ -1700,6 +1688,9 @@ function initSubtitles(flow) {
                 if (footer.childElementCount) box.append(footer);
                 host.append(box);
             }
+        const episodeMeter = host.querySelector(':scope > .subtitle-card:only-child > .episode-meter');
+        if (episodeMeter && !host.hidden) episodeMeter.append(progressText);
+        else if (!progressText.isConnected) scope.after(progressText);
         results.scrollTop = scrollTop;
         refreshEpisodes();
         for (const [row, { line }] of episodeNodes) if (!line.isConnected) episodeNodes.delete(row);
@@ -3140,6 +3131,7 @@ function initSubtitles(flow) {
         if (hadPreview && reason) ui.get('mediaPreview').textContent = reason + '，请重新生成整理预览。';
     };
     flow.showWork = () => {
+        ui.get('subtitleScope').after(progressText);
         ui.get('subtitleRows').hidden = true;
         ui.get('mediaRows').hidden = false;
     };
