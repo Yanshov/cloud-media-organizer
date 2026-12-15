@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      2.0.54
+// @version      2.0.55
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
 	'use strict';
-	const VERSION = '2.0.54';
+	const VERSION = '2.0.55';
 	const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
 	const nativeFetch = /* @__PURE__ */ page.fetch.bind(page);
 	const capture = { token: '' };
@@ -774,7 +774,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 :is(#movieSearchResults,#movieImportTaskList,#subtitleResults,.tool-surface,#subtitleLog,#log){scrollbar-color:var(--edge) transparent}
 #movieSearchResults:empty{display:none}
 .movie-card{flex:none;min-width:0;padding:14px;border:1px solid var(--border);border-radius:13px;background:var(--surface)}
-.movie-card.movie-season{background:var(--panel);padding:12px;border-radius:10px}
+.movie-card.movie-season{--season-padding:12px;background:var(--panel);padding:var(--season-padding);border-radius:10px}
 .movie-season .movie-card-heading{margin-bottom:10px}
 .movie-card-heading h4{font-size:16px;overflow-wrap:anywhere}
 .movie-season h4{font-size:15px}
@@ -793,7 +793,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .movie-season-progress{width:100%;height:6px;accent-color:var(--accent)}
 .movie-season-progress-text{font-size:13px;font-weight:600}
 .movie-card-resource{font-weight:600;font-variant-numeric:tabular-nums}.movie-card p{margin:4px 0}
-.movie-season>.movie-card-status{margin-top:0}
+.movie-season>.movie-card-status{margin:var(--season-padding) 0 0}
 .movie-card p:empty{display:none}.movie-card p{line-height:1.4}
 .movie-card-filename{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .movie-episode-results{display:grid;gap:8px}
@@ -962,7 +962,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
     .tool-commandbar button,.workspace-movie-search :is(input,button){min-height:34px;height:34px;padding-block:3px}
     .workspace-empty svg{width:50px;height:50px;padding:11px}
     #subtitleImportDrop{padding:10px}
-    .movie-card,.movie-card.movie-season{padding:9px}
+    .movie-card{padding:9px}
+    .movie-card.movie-season{--season-padding:9px}
     .movie-season .movie-card-heading{margin-bottom:6px}
     .movie-card-episode{gap:6px}
     .movie-card button{padding:4px 7px;font-size:13px}
