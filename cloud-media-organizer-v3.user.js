@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      2.0.44
+// @version      2.0.45
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
 	'use strict';
-	const VERSION = '2.0.44';
+	const VERSION = '2.0.45';
 	const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
 	const nativeFetch = /* @__PURE__ */ page.fetch.bind(page);
 	const capture = { token: '' };
@@ -1081,6 +1081,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .episode-line .done{color:var(--text)}
 #subtitleRows .episode-line button{font-size:13px;padding:4px 8px;margin:0}
 .episode-line.head{position:sticky;top:0;z-index:1;border:0;border-radius:8px;background:var(--panel);font-size:12px;color:var(--muted);min-height:32px}
+.episode-window>.episode-line{min-height:0;height:var(--episode-height);padding-block:2px}
 .episode-line.head span:last-child{text-align:center}
 #subtitleRows .subtitle-card .subtitle-action-footer{padding:6px 0;margin:4px 0;border:0;gap:6px}
 #subtitleRows .subtitle-card .subtitle-action-footer :is(select,button){font-size:13px;padding:5px 8px}
@@ -1527,6 +1528,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 					closeUtility();
 					if (!opening) return;
 					panel.hidden = false;
+					if (panel === diagnostics) ui.onOpenDiagnostics?.();
 					button.setAttribute('aria-expanded', 'true');
 					openUtility = { button, panel };
 					panel.focus({ preventScroll: true });
@@ -2966,17 +2968,22 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 		credential = credential.trim();
 		if (!credential) throw new Error('请先填写 TMDB API Key 或 API Read Access Token');
 		if (tmdbClients.has(credential)) return tmdbClients.get(credential);
-		const request = paced(250, async (path, params = {}) => {
-			const url = new URL('https://api.themoviedb.org/3' + path);
-			for (const [key, value] of Object.entries({ language: 'zh-CN', ...params }))
-				if (value !== '') url.searchParams.set(key, value);
-			const headers = { Accept: 'application/json' };
-			if (/^[a-f0-9]{32}$/i.test(credential)) url.searchParams.set('api_key', credential);
-			else headers.Authorization = 'Bearer ' + credential.replace(/^Bearer\s+/i, '');
-			const data = await requestJson(url.href, { headers, credentials: 'omit' });
-			if (data.success === false) throw new Error('TMDB 查询失败：' + (data.status_message || data.status_code));
-			return data;
-		});
+		const request = subtitleRequestPool(
+			250,
+			2,
+			async (path, params = {}) => {
+				const url = new URL('https://api.themoviedb.org/3' + path);
+				for (const [key, value] of Object.entries({ language: 'zh-CN', ...params }))
+					if (value !== '') url.searchParams.set(key, value);
+				const headers = { Accept: 'application/json' };
+				if (/^[a-f0-9]{32}$/i.test(credential)) url.searchParams.set('api_key', credential);
+				else headers.Authorization = 'Bearer ' + credential.replace(/^Bearer\s+/i, '');
+				const data = await requestJson(url.href, { headers, credentials: 'omit' });
+				if (data.success === false) throw new Error('TMDB 查询失败：' + (data.status_message || data.status_code));
+				return data;
+			},
+			true
+		);
 		const client = createSearchClient(request);
 		tmdbClients.set(credential, client);
 		evict(tmdbClients, 2);
@@ -4366,13 +4373,18 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 	function createSearchClient(request) {
 		const cache = /* @__PURE__ */ new Map();
 		const get = (path, params = {}) => {
-			const key = JSON.stringify([path, params]);
+			const query = Object.entries({ language: 'zh-CN', ...params })
+				.filter(([, value]) => value !== '')
+				.map(([key2, value]) => [key2, String(value)])
+				.sort(([a], [b]) => (a < b ? -1 : 1));
+			const key = JSON.stringify([path, query]);
 			const saved = cache.get(key);
-			if (saved && Date.now() - saved.time < 6e5) return saved.promise;
+			if (saved && Date.now() < saved.expires) return saved.promise;
 			const entry = {
-				time: Date.now(),
+				expires: Date.now() + 6e5,
 				promise: request(path, params).catch((error) => {
-					if (cache.get(key) === entry) cache.delete(key);
+					if (transientReadFailure(error)) entry.expires = Date.now() + 3e3;
+					else if (cache.get(key) === entry) cache.delete(key);
 					throw error;
 				}),
 			};
@@ -4655,6 +4667,19 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 		}
 		return matches.flatMap((match) => (replacements.has(match) ? replacements.get(match) || [] : match));
 	}
+	function lowResolutionRelease(label) {
+		if (/(?:^|[^a-z0-9])sd(?:tv|rip)?\b|标清/i.test(label)) return true;
+		if (
+			/(?:^|[^\w])(?:720|576|540|480|360|240|144)(?!\s*(?:[kmgt]i?b|mbps|fps|kbps|分钟|集|[x×*]\s*\d))(?=$|[^\w])/i.test(label)
+		)
+			return true;
+		for (const match of label.matchAll(
+			/(?:^|\D)(\d{3,5})\s*[x×*]\s*(?!26[45]\b)(\d{3,4})(?!\d)|(?:^|\D)(\d{3,4})\s*[pi](?![a-z])/gi
+		)) {
+			if (Number(match[2] || match[3]) <= 720) return true;
+		}
+		return false;
+	}
 	function selectMovieRelease(streams, excludedHashes = /* @__PURE__ */ new Set(), episode, releaseEpisode = episode) {
 		let best;
 		for (const entry of streams) {
@@ -4679,6 +4704,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 			if (!size) continue;
 			const label = [entry.name, details, filename].join(' ').replace(/_/g, ' ');
 			if (/杜比视界|\b(?:dv\d*|dovi|dolby[ .-]*vision|dvhe|dvh1)\b/i.test(label)) continue;
+			if (lowResolutionRelease(label)) continue;
 			const unit = size[2].toUpperCase();
 			const bytes = Number(size[1]) * { MB: 1024 ** 2, GB: 1024 ** 3, TB: 1024 ** 4 }[unit];
 			if (!Number.isFinite(bytes) || bytes <= 0) continue;
@@ -9497,12 +9523,21 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 		}
 		return files.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
 	}
-	async function subtitleCandidateArchive(bytes, candidate, language, check = () => {}, index) {
+	async function subtitleCandidateArchive(bytes, candidate, language, check = () => {}, index, extracted) {
 		check();
 		index || (index = await subtitleReadArchive(bytes, candidate.ext, check));
 		const files = subtitleArchiveChoices(index, candidate, language);
 		if (!files.length) throw new Error('压缩包没有通过片名、年份、季集及语言检查的文本字幕');
-		return subtitleArchiveExtract(bytes, index, files[0], check);
+		const file = files[0];
+		const key = index.format === 'rar' ? file.originalPath : file.local;
+		if (extracted?.has(key)) return { ...extracted.get(key), bytes: extracted.get(key).bytes.slice() };
+		const result = await subtitleArchiveExtract(bytes, index, file, check);
+		check();
+		if (extracted && key != null && result.bytes.length <= 256 * 1024) {
+			extracted.set(key, { ...result, bytes: result.bytes.slice() });
+			evict(extracted, 8);
+		}
+		return result;
 	}
 	function subtitleArchiveDataOffset(view, file, start, invalid) {
 		const { local } = file;
@@ -10009,20 +10044,40 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 	function subtitleSourcePaused(error) {
 		return [429, 509].includes(error.status);
 	}
-	function subtitleRequestPool(interval, limit, request) {
+	function transientReadFailure(error) {
+		return (
+			[429, 503, 509].includes(error?.status) ||
+			/超时|请求过频|限流|Failed to fetch|NetworkError|HTTP (429|503|509)/i.test(error?.message)
+		);
+	}
+	function subtitleRequestPool(interval, limit, request, adaptive = false) {
+		let capacity = limit,
+			successes = 0;
 		let queue = Promise.resolve(),
 			last = 0;
 		const active = /* @__PURE__ */ new Set();
 		return async (...args) => {
 			const start = queue.then(async () => {
-				while (active.size >= limit) await Promise.race(active);
+				while (active.size >= capacity) await Promise.race(active);
 				const delay = interval - (Date.now() - last);
 				if (delay > 0) await sleep(delay);
 				last = Date.now();
 				const running = Promise.resolve().then(() => request(...args));
 				const done = running.then(
-					() => active.delete(done),
-					() => active.delete(done)
+					() => {
+						active.delete(done);
+						if (capacity < limit && ++successes >= 4) {
+							capacity++;
+							successes = 0;
+						}
+					},
+					(error) => {
+						active.delete(done);
+						if (adaptive && transientReadFailure(error)) {
+							capacity = Math.max(1, Math.floor(capacity / 2));
+							successes = 0;
+						}
+					}
 				);
 				active.add(done);
 				return { running };
@@ -10253,9 +10308,13 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			verify();
 			if (!archiveCache.has(url)) {
 				const entry = transfer({ url, allowHttp: source === '迅雷' }, verify, source)
-					.then(async (bytes) => ({ bytes, index: await subtitleReadArchive(bytes, ext, verify) }))
+					.then(async (bytes) => ({
+						bytes,
+						index: await subtitleReadArchive(bytes, ext, verify),
+						extracted: /* @__PURE__ */ new Map(),
+					}))
 					.catch((error) => {
-						archiveCache.delete(url);
+						if (archiveCache.get(url) === entry) archiveCache.delete(url);
 						throw error;
 					});
 				archiveCache.set(url, entry);
@@ -10897,7 +10956,14 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 						if (isSubtitleArchive(result.ext))
 							return await archiveWork(async () => {
 								const archive = await archiveData(result.url, verify, result.ext, candidate.source);
-								const file = await subtitleCandidateArchive(archive.bytes, candidate, config.language, verify, archive.index);
+								const file = await subtitleCandidateArchive(
+									archive.bytes,
+									candidate,
+									config.language,
+									verify,
+									archive.index,
+									archive.extracted
+								);
 								result.ext = file.ext;
 								result.fileName = file.name;
 								progress(candidate.source + ' 压缩包选择', file.name);
@@ -13678,6 +13744,16 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			host.append(box);
 		};
 		const seasonFilters = /* @__PURE__ */ new Map();
+		const episodeNodes = /* @__PURE__ */ new Map();
+		const episodeWindows = /* @__PURE__ */ new Map();
+		const refreshEpisodes = () => {
+			if (!episodeWindows.size || !results.clientHeight) return;
+			const viewport = results.getBoundingClientRect();
+			const positions = Array.from(episodeWindows, ([list, paint]) => [paint, viewport.top - list.getBoundingClientRect().top]);
+			for (const [paint, offset] of positions) paint(offset, viewport.height);
+		};
+		results.addEventListener('scroll', refreshEpisodes, { passive: true });
+		if (typeof ResizeObserver === 'function') new ResizeObserver(refreshEpisodes).observe(results);
 		function seasonList(box, rows, states, pendingFill) {
 			const key = rows[0].groupKey;
 			const make = (parent, tag, text = '', cls = '') => {
@@ -13702,10 +13778,10 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 					}[state] || '待检查';
 				return { row, index, state, label, canSearch };
 			});
-			const count = (state) => entries.filter((entry) => entry.state === state).length;
+			const counts = /* @__PURE__ */ new Map();
+			const count = (state) => counts.get(state) || 0;
 			const meter2 = make(box, 'div', '', 'episode-meter');
 			if (entries.length <= 90) for (const entry of entries) make(meter2, 'i', '', entry.state === 'complete' ? 'done' : '');
-			make(meter2, 'span', '已有字幕 ' + count('complete') + ' / ' + entries.length);
 			const filters = make(box, 'div', '', 'episode-filters');
 			const list = make(box, 'div', '', 'episode-list');
 			const head = make(list, 'div', '', 'episode-line head');
@@ -13723,7 +13799,11 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				['missing', '缺字幕'],
 				['complete', '已有字幕'],
 			]);
-			for (const { state, label } of entries) options.set(state, label);
+			for (const { state, label } of entries) {
+				options.set(state, label);
+				counts.set(state, count(state) + 1);
+			}
+			make(meter2, 'span', '已有字幕 ' + count('complete') + ' / ' + entries.length);
 			for (const [state, label] of options) {
 				const n = state ? count(state) : entries.length;
 				if (!n) continue;
@@ -13733,27 +13813,64 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			}
 			const run = make(filters, 'button', '补齐所选');
 			run.type = 'button';
-			const selection = /* @__PURE__ */ new Set();
+			const saved = seasonFilters.get(key);
+			const selection = saved?.selection || /* @__PURE__ */ new Set();
 			const pad = (n) => String(n).padStart(2, '0');
-			let visible = [];
+			let selectable = [];
 			const update = () => {
 				const n = selection.size;
-				all.disabled = busy || !visible.length;
-				all.checked = n > 0 && n === visible.length;
+				all.disabled = busy || !selectable.length;
+				all.checked = n > 0 && n === selectable.length;
 				all.indeterminate = n > 0 && !all.checked;
 				run.disabled = busy || !n;
 				run.textContent = n ? '补齐所选 (' + n + ')' : '补齐所选';
 			};
 			const draw = (filter) => {
 				const filtered = filter ? entries.filter((entry) => entry.state === filter) : entries;
-				seasonFilters.set(key, filter);
-				selection.clear();
-				visible = [];
+				if (seasonFilters.get(key)?.filter !== filter) selection.clear();
+				seasonFilters.set(key, { filter, selection });
+				const language = ui.get('subtitleLanguage').value;
+				selectable = filtered
+					.filter((item) => item.canSearch && item.state === 'missing' && !subtitleCoveredForLanguage(item.row, language))
+					.map((item) => item.row);
+				const allowed = new Set(selectable);
+				for (const row of selection) if (!allowed.has(row)) selection.delete(row);
 				list.replaceChildren(head);
 				for (const button of filters.querySelectorAll('[data-filter]'))
 					button.setAttribute('aria-pressed', String(button.dataset.filter === filter));
-				for (const { row, state, label, canSearch, index: i } of filtered) {
-					const line = make(list, 'div', '', 'episode-line');
+				const renderLine = ({ row, state, label, canSearch, index: i }) => {
+					const reason = row.error || row.searchMessage || row.embedded?.message;
+					const source = row.embedded?.chinese
+						? '内嵌'
+						: row.verifiedSubtitleCandidate?.source || (row.complete ? '外置' : row.selectedCandidate?.source || '—');
+					const actionText = canSearch
+						? subtitleCoveredForLanguage(row, language)
+							? '另找字幕'
+							: row.cardSearched
+								? '重新查找'
+								: '查找字幕'
+						: '';
+					const signature = JSON.stringify([
+						i,
+						state,
+						reason,
+						source,
+						actionText,
+						busy,
+						allowed.has(row),
+						row.node.name,
+						row.path,
+						row.parsed.season,
+						row.parsed.episode,
+						row.parsed.endEpisode,
+					]);
+					const cached = episodeNodes.get(row);
+					if (cached?.signature === signature) {
+						cached.line.firstChild.checked = selection.has(row);
+						return cached.line;
+					}
+					const line = document.createElement('div');
+					line.className = 'episode-line';
 					const p = row.parsed;
 					const id =
 						p.episode == null
@@ -13764,27 +13881,54 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 								(p.endEpisode > p.episode ? '–' + pad(p.endEpisode) : '');
 					const check2 = checkbox(line, '选择 ' + id + ' ' + row.node.name);
 					check2.dataset.index = i;
-					check2.disabled = busy || !canSearch || state !== 'missing' || coveredForSearch(row);
-					if (!check2.disabled) visible.push(check2);
+					check2.disabled = busy || !allowed.has(row);
+					check2.checked = selection.has(row);
 					make(line, 'strong', id).title = id;
 					make(line, 'span', row.node.name).title = row.path || row.node.name;
-					const reason = row.error || row.searchMessage || row.embedded?.message;
 					const badge = make(line, 'span', label, 'state' + (state === 'complete' ? ' done' : ''));
 					badge.title = reason ? safeDiagnostic(reason) : label;
-					const source = row.embedded?.chinese
-						? '内嵌'
-						: row.verifiedSubtitleCandidate?.source || (row.complete ? '外置' : row.selectedCandidate?.source || '—');
 					make(line, 'span', source, 'source').title = source;
 					if (canSearch) {
-						const action = make(
-							line,
-							'button',
-							coveredForSearch(row) ? '另找字幕' : row.cardSearched ? '重新查找' : '查找字幕'
-						);
+						const action = make(line, 'button', actionText);
 						action.type = 'button';
 						action.disabled = busy;
 						action.dataset.index = i;
 					} else make(line, 'span', '');
+					episodeNodes.set(row, { signature, line });
+					evict(episodeNodes, 120);
+					return line;
+				};
+				episodeWindows.delete(list);
+				if (filtered.length <= 60) list.append(...filtered.map(renderLine));
+				else {
+					const body = make(list, 'div', '', 'episode-window');
+					let from = -1,
+						to = -1,
+						previousSize = 0;
+					const paint = (offset, height) => {
+						const size = height < 520 ? 34 : 44;
+						const first = Math.min(filtered.length, Math.max(0, Math.floor(offset / size) - 6));
+						const last = Math.max(first, Math.min(filtered.length, Math.ceil((offset + height) / size) + 5));
+						if (from === first && to === last && size === previousSize) return;
+						previousSize = size;
+						body.style.setProperty('--episode-height', size + 'px');
+						body.style.paddingBlock = first * size + 'px ' + (filtered.length - last) * size + 'px';
+						from = first;
+						to = last;
+						const lines = filtered.slice(first, last).map(renderLine);
+						const keep = new Set(lines);
+						for (const child of [...body.children])
+							if (!keep.has(child)) {
+								episodeNodes.delete(entries[child.firstChild.dataset.index].row);
+								child.remove();
+							}
+						lines.forEach((line, i) => {
+							if (body.children[i] !== line) body.insertBefore(line, body.children[i] || null);
+						});
+					};
+					episodeWindows.set(list, paint);
+					if (list.isConnected) refreshEpisodes();
+					else body.style.paddingBottom = filtered.length * 44 + 'px';
 				}
 				update();
 			};
@@ -13796,30 +13940,29 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			};
 			list.onchange = ({ target }) => {
 				if (busy) return;
-				for (const input of target === all ? visible : [target]) {
-					input.checked = target.checked;
-					const row = entries[input.dataset.index].row;
-					if (input.checked) selection.add(row);
+				for (const row of target === all ? selectable : [entries[target.dataset.index].row]) {
+					if (target.checked) selection.add(row);
 					else selection.delete(row);
 				}
+				if (target === all)
+					for (const input of list.querySelectorAll('input[data-index]:enabled')) input.checked = target.checked;
 				update();
 			};
 			list.onclick = ({ target }) => {
 				if (target.tagName === 'BUTTON' && !busy) runSubtitleSearch(entries[target.dataset.index].row);
 			};
-			const saved = seasonFilters.get(key);
-			draw(saved && count(saved) ? saved : '');
+			draw(saved?.filter && count(saved.filter) ? saved.filter : '');
 		}
 		const render = () => {
 			const states = flow.videoStates();
 			const scope = ui.get('subtitleScope');
 			scope.textContent = scan?.scope || '';
 			scope.title = scope.textContent;
-			const available = new Set(inventory.filter((row) => states.get(String(row.node.id))?.canFill));
-			const pendingFill = (row) => available.has(row);
-			const totalSelected = new Set(
-				inventory.flatMap((row) => row.subtitles.filter((sub) => selectedForDelete(row, sub)).map((sub) => String(sub.id)))
-			).size;
+			const pendingFill = (row) => !!states.get(String(row.node.id))?.canFill;
+			const selectedIds = /* @__PURE__ */ new Set();
+			for (const row of inventory)
+				for (const sub of row.subtitles) if (selectedForDelete(row, sub)) selectedIds.add(String(sub.id));
+			const totalSelected = selectedIds.size;
 			const deleteButton = ui.get('reviewSubtitleDeletes');
 			ui.get('subtitleDeleteCount').textContent = totalSelected ? ` (${totalSelected})` : '';
 			deleteButton.disabled = busy || !!importDraft || !totalSelected;
@@ -13848,6 +13991,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				summary.textContent = messages.join(' · ');
 				footer.prepend(summary);
 			};
+			episodeWindows.clear();
 			host.replaceChildren();
 			const renderRow = (row, mode) => {
 				const item = document.createElement('div');
@@ -13934,6 +14078,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			});
 			const issueRows = new Set(issues);
 			const groups = new Map(groupBatch(inventory, (row) => row.groupKey).map((rows) => [rows[0].groupKey, rows]));
+			for (const key of seasonFilters.keys()) if (!groups.has(key)) seasonFilters.delete(key);
 			const jump = ui.get('selectionInfo');
 			jump.replaceChildren();
 			if (groups.size && !seasonView && !importDraft) {
@@ -14174,6 +14319,8 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 					host.append(box);
 				}
 			results.scrollTop = scrollTop;
+			refreshEpisodes();
+			for (const [row, { line }] of episodeNodes) if (!line.isConnected) episodeNodes.delete(row);
 			if (focusKey)
 				[...host.querySelectorAll('[data-subtitle-focus]')]
 					.find((control) => control.dataset.subtitleFocus === focusKey)
@@ -15472,9 +15619,11 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 		flow.writeLog = () => {
 			logQueued = false;
 			const box = ui.get('subtitleLog');
+			if (box.closest('#subtitleDiagnostics')?.hidden) return;
 			box.value = logLines.join('\n');
 			box.scrollTop = box.scrollHeight;
 		};
+		ui.onOpenDiagnostics = flow.writeLog;
 		flow.flushLog = () => {
 			if (logQueued) return;
 			logQueued = true;
@@ -15518,6 +15667,9 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			flow.recognizing = true;
 			flow.context = null;
 			inventory = [];
+			seasonFilters.clear();
+			episodeNodes.clear();
+			episodeWindows.clear();
 			byId.clear();
 			scan = null;
 			subtitleContext = null;
@@ -15581,6 +15733,8 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 		flow.seed = (context, collected, mediaRows) => {
 			const works = new Map(mediaRows.map((row) => [String(row.node.id), row]));
 			seasonFilters.clear();
+			episodeNodes.clear();
+			episodeWindows.clear();
 			inventory = collected.videos
 				.filter((node) => !mediaSkipBonusVideo(node))
 				.map((node) => {

@@ -432,12 +432,21 @@ function subtitleArchiveChoices(index, candidate, language) {
     }
     return files.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
 }
-async function subtitleCandidateArchive(bytes, candidate, language, check = () => {}, index) {
+async function subtitleCandidateArchive(bytes, candidate, language, check = () => {}, index, extracted) {
     check();
     index ||= await subtitleReadArchive(bytes, candidate.ext, check);
     const files = subtitleArchiveChoices(index, candidate, language);
     if (!files.length) throw new Error('压缩包没有通过片名、年份、季集及语言检查的文本字幕');
-    return subtitleArchiveExtract(bytes, index, files[0], check);
+    const file = files[0];
+    const key = index.format === 'rar' ? file.originalPath : file.local;
+    if (extracted?.has(key)) return { ...extracted.get(key), bytes: extracted.get(key).bytes.slice() };
+    const result = await subtitleArchiveExtract(bytes, index, file, check);
+    check();
+    if (extracted && key != null && result.bytes.length <= 256 * 1024) {
+        extracted.set(key, { ...result, bytes: result.bytes.slice() });
+        evict(extracted, 8);
+    }
+    return result;
 }
 function subtitleArchiveDataOffset(view, file, start, invalid) {
     const { local } = file;

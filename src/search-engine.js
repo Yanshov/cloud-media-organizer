@@ -1,13 +1,18 @@
 function createSearchClient(request) {
     const cache = new Map();
     const get = (path, params = {}) => {
-        const key = JSON.stringify([path, params]);
+        const query = Object.entries({ language: 'zh-CN', ...params })
+            .filter(([, value]) => value !== '')
+            .map(([key, value]) => [key, String(value)])
+            .sort(([a], [b]) => (a < b ? -1 : 1));
+        const key = JSON.stringify([path, query]);
         const saved = cache.get(key);
-        if (saved && Date.now() - saved.time < 600000) return saved.promise;
+        if (saved && Date.now() < saved.expires) return saved.promise;
         const entry = {
-            time: Date.now(),
+            expires: Date.now() + 600000,
             promise: request(path, params).catch((error) => {
-                if (cache.get(key) === entry) cache.delete(key);
+                if (transientReadFailure(error)) entry.expires = Date.now() + 3000;
+                else if (cache.get(key) === entry) cache.delete(key);
                 throw error;
             }),
         };
@@ -324,6 +329,22 @@ async function deduplicateImportSeries(matches, client, check, log) {
     return matches.flatMap((match) => (replacements.has(match) ? replacements.get(match) || [] : match));
 }
 
+/** Reject explicit low video resolutions without mistaking episode numbers for heights. */
+function lowResolutionRelease(label) {
+    if (/(?:^|[^a-z0-9])sd(?:tv|rip)?\b|标清/i.test(label)) return true;
+    if (
+        /(?:^|[^\w])(?:720|576|540|480|360|240|144)(?!\s*(?:[kmgt]i?b|mbps|fps|kbps|分钟|集|[x×*]\s*\d))(?=$|[^\w])/i.test(
+            label
+        )
+    )
+        return true;
+    for (const match of label.matchAll(
+        /(?:^|\D)(\d{3,5})\s*[x×*]\s*(?!26[45]\b)(\d{3,4})(?!\d)|(?:^|\D)(\d{3,4})\s*[pi](?![a-z])/gi
+    )) {
+        if (Number(match[2] || match[3]) <= 720) return true;
+    }
+    return false;
+}
 /** Selects the largest eligible MKV, or the largest eligible MP4 as a fallback. */
 function selectMovieRelease(streams, excludedHashes = new Set(), episode, releaseEpisode = episode) {
     let best;
@@ -353,6 +374,7 @@ function selectMovieRelease(streams, excludedHashes = new Set(), episode, releas
         if (!size) continue;
         const label = [entry.name, details, filename].join(' ').replace(/_/g, ' ');
         if (/杜比视界|\b(?:dv\d*|dovi|dolby[ .-]*vision|dvhe|dvh1)\b/i.test(label)) continue;
+        if (lowResolutionRelease(label)) continue;
         const unit = size[2].toUpperCase();
         const bytes = Number(size[1]) * { MB: 1024 ** 2, GB: 1024 ** 3, TB: 1024 ** 4 }[unit];
         if (!Number.isFinite(bytes) || bytes <= 0) continue;

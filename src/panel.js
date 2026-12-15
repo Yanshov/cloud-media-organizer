@@ -539,6 +539,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .episode-line .done{color:var(--text)}
 #subtitleRows .episode-line button{font-size:13px;padding:4px 8px;margin:0}
 .episode-line.head{position:sticky;top:0;z-index:1;border:0;border-radius:8px;background:var(--panel);font-size:12px;color:var(--muted);min-height:32px}
+.episode-window>.episode-line{min-height:0;height:var(--episode-height);padding-block:2px}
 .episode-line.head span:last-child{text-align:center}
 #subtitleRows .subtitle-card .subtitle-action-footer{padding:6px 0;margin:4px 0;border:0;gap:6px}
 #subtitleRows .subtitle-card .subtitle-action-footer :is(select,button){font-size:13px;padding:5px 8px}
@@ -999,6 +1000,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 closeUtility();
                 if (!opening) return;
                 panel.hidden = false;
+                if (panel === diagnostics) ui.onOpenDiagnostics?.();
                 button.setAttribute('aria-expanded', 'true');
                 openUtility = { button, panel };
                 panel.focus({ preventScroll: true });

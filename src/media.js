@@ -1138,18 +1138,23 @@ function tmdbClient(credential) {
     credential = credential.trim();
     if (!credential) throw new Error('请先填写 TMDB API Key 或 API Read Access Token');
     if (tmdbClients.has(credential)) return tmdbClients.get(credential);
-    const request = paced(250, async (path, params = {}) => {
-        const url = new URL('https://api.themoviedb.org/3' + path);
-        for (const [key, value] of Object.entries({ language: 'zh-CN', ...params }))
-            if (value !== '') url.searchParams.set(key, value);
-        const headers = { Accept: 'application/json' };
-        if (/^[a-f0-9]{32}$/i.test(credential)) url.searchParams.set('api_key', credential);
-        else headers.Authorization = 'Bearer ' + credential.replace(/^Bearer\s+/i, '');
-        const data = await requestJson(url.href, { headers, credentials: 'omit' });
-        if (data.success === false)
-            throw new Error('TMDB 查询失败：' + (data.status_message || data.status_code));
-        return data;
-    });
+    const request = subtitleRequestPool(
+        250,
+        2,
+        async (path, params = {}) => {
+            const url = new URL('https://api.themoviedb.org/3' + path);
+            for (const [key, value] of Object.entries({ language: 'zh-CN', ...params }))
+                if (value !== '') url.searchParams.set(key, value);
+            const headers = { Accept: 'application/json' };
+            if (/^[a-f0-9]{32}$/i.test(credential)) url.searchParams.set('api_key', credential);
+            else headers.Authorization = 'Bearer ' + credential.replace(/^Bearer\s+/i, '');
+            const data = await requestJson(url.href, { headers, credentials: 'omit' });
+            if (data.success === false)
+                throw new Error('TMDB 查询失败：' + (data.status_message || data.status_code));
+            return data;
+        },
+        true
+    );
     const client = createSearchClient(request);
     tmdbClients.set(credential, client);
     evict(tmdbClients, 2);

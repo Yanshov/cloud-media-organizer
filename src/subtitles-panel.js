@@ -1065,6 +1065,19 @@ function initSubtitles(flow) {
         host.append(box);
     };
     const seasonFilters = new Map();
+    const episodeNodes = new Map();
+    const episodeWindows = new Map();
+    const refreshEpisodes = () => {
+        if (!episodeWindows.size || !results.clientHeight) return;
+        const viewport = results.getBoundingClientRect();
+        const positions = Array.from(episodeWindows, ([list, paint]) => [
+            paint,
+            viewport.top - list.getBoundingClientRect().top,
+        ]);
+        for (const [paint, offset] of positions) paint(offset, viewport.height);
+    };
+    results.addEventListener('scroll', refreshEpisodes, { passive: true });
+    if (typeof ResizeObserver === 'function') new ResizeObserver(refreshEpisodes).observe(results);
     function seasonList(box, rows, states, pendingFill) {
         const key = rows[0].groupKey;
         const make = (parent, tag, text = '', cls = '') => {
@@ -1093,11 +1106,12 @@ function initSubtitles(flow) {
                 }[state] || '待检查';
             return { row, index, state, label, canSearch };
         });
-        const count = (state) => entries.filter((entry) => entry.state === state).length;
+        const counts = new Map();
+        const count = (state) => counts.get(state) || 0;
         const meter = make(box, 'div', '', 'episode-meter');
         if (entries.length <= 90)
             for (const entry of entries) make(meter, 'i', '', entry.state === 'complete' ? 'done' : '');
-        make(meter, 'span', '已有字幕 ' + count('complete') + ' / ' + entries.length);
+
         const filters = make(box, 'div', '', 'episode-filters');
         const list = make(box, 'div', '', 'episode-list');
         const head = make(list, 'div', '', 'episode-line head');
@@ -1115,7 +1129,11 @@ function initSubtitles(flow) {
             ['missing', '缺字幕'],
             ['complete', '已有字幕'],
         ]);
-        for (const { state, label } of entries) options.set(state, label);
+        for (const { state, label } of entries) {
+            options.set(state, label);
+            counts.set(state, count(state) + 1);
+        }
+        make(meter, 'span', '已有字幕 ' + count('complete') + ' / ' + entries.length);
         for (const [state, label] of options) {
             const n = state ? count(state) : entries.length;
             if (!n) continue;
@@ -1125,27 +1143,70 @@ function initSubtitles(flow) {
         }
         const run = make(filters, 'button', '补齐所选');
         run.type = 'button';
-        const selection = new Set();
+        const saved = seasonFilters.get(key);
+        const selection = saved?.selection || new Set();
         const pad = (n) => String(n).padStart(2, '0');
-        let visible = [];
+        let selectable = [];
         const update = () => {
             const n = selection.size;
-            all.disabled = busy || !visible.length;
-            all.checked = n > 0 && n === visible.length;
+            all.disabled = busy || !selectable.length;
+            all.checked = n > 0 && n === selectable.length;
             all.indeterminate = n > 0 && !all.checked;
             run.disabled = busy || !n;
             run.textContent = n ? '补齐所选 (' + n + ')' : '补齐所选';
         };
         const draw = (filter) => {
             const filtered = filter ? entries.filter((entry) => entry.state === filter) : entries;
-            seasonFilters.set(key, filter);
-            selection.clear();
-            visible = [];
+            if (seasonFilters.get(key)?.filter !== filter) selection.clear();
+            seasonFilters.set(key, { filter, selection });
+            const language = ui.get('subtitleLanguage').value;
+            selectable = filtered
+                .filter(
+                    (item) =>
+                        item.canSearch &&
+                        item.state === 'missing' &&
+                        !subtitleCoveredForLanguage(item.row, language)
+                )
+                .map((item) => item.row);
+            const allowed = new Set(selectable);
+            for (const row of selection) if (!allowed.has(row)) selection.delete(row);
             list.replaceChildren(head);
             for (const button of filters.querySelectorAll('[data-filter]'))
                 button.setAttribute('aria-pressed', String(button.dataset.filter === filter));
-            for (const { row, state, label, canSearch, index: i } of filtered) {
-                const line = make(list, 'div', '', 'episode-line');
+            const renderLine = ({ row, state, label, canSearch, index: i }) => {
+                const reason = row.error || row.searchMessage || row.embedded?.message;
+                const source = row.embedded?.chinese
+                    ? '内嵌'
+                    : row.verifiedSubtitleCandidate?.source ||
+                      (row.complete ? '外置' : row.selectedCandidate?.source || '—');
+                const actionText = canSearch
+                    ? subtitleCoveredForLanguage(row, language)
+                        ? '另找字幕'
+                        : row.cardSearched
+                          ? '重新查找'
+                          : '查找字幕'
+                    : '';
+                const signature = JSON.stringify([
+                    i,
+                    state,
+                    reason,
+                    source,
+                    actionText,
+                    busy,
+                    allowed.has(row),
+                    row.node.name,
+                    row.path,
+                    row.parsed.season,
+                    row.parsed.episode,
+                    row.parsed.endEpisode,
+                ]);
+                const cached = episodeNodes.get(row);
+                if (cached?.signature === signature) {
+                    cached.line.firstChild.checked = selection.has(row);
+                    return cached.line;
+                }
+                const line = document.createElement('div');
+                line.className = 'episode-line';
                 const p = row.parsed;
                 const id =
                     p.episode == null
@@ -1156,28 +1217,58 @@ function initSubtitles(flow) {
                           (p.endEpisode > p.episode ? '–' + pad(p.endEpisode) : '');
                 const check = checkbox(line, '选择 ' + id + ' ' + row.node.name);
                 check.dataset.index = i;
-                check.disabled = busy || !canSearch || state !== 'missing' || coveredForSearch(row);
-                if (!check.disabled) visible.push(check);
+                check.disabled = busy || !allowed.has(row);
+                check.checked = selection.has(row);
                 make(line, 'strong', id).title = id;
                 make(line, 'span', row.node.name).title = row.path || row.node.name;
-                const reason = row.error || row.searchMessage || row.embedded?.message;
                 const badge = make(line, 'span', label, 'state' + (state === 'complete' ? ' done' : ''));
                 badge.title = reason ? safeDiagnostic(reason) : label;
-                const source = row.embedded?.chinese
-                    ? '内嵌'
-                    : row.verifiedSubtitleCandidate?.source ||
-                      (row.complete ? '外置' : row.selectedCandidate?.source || '—');
                 make(line, 'span', source, 'source').title = source;
                 if (canSearch) {
-                    const action = make(
-                        line,
-                        'button',
-                        coveredForSearch(row) ? '另找字幕' : row.cardSearched ? '重新查找' : '查找字幕'
-                    );
+                    const action = make(line, 'button', actionText);
                     action.type = 'button';
                     action.disabled = busy;
                     action.dataset.index = i;
                 } else make(line, 'span', '');
+                episodeNodes.set(row, { signature, line });
+                evict(episodeNodes, 120);
+                return line;
+            };
+            episodeWindows.delete(list);
+            if (filtered.length <= 60) list.append(...filtered.map(renderLine));
+            else {
+                const body = make(list, 'div', '', 'episode-window');
+                let from = -1,
+                    to = -1,
+                    previousSize = 0;
+                const paint = (offset, height) => {
+                    const size = height < 520 ? 34 : 44;
+                    const first = Math.min(filtered.length, Math.max(0, Math.floor(offset / size) - 6));
+                    const last = Math.max(
+                        first,
+                        Math.min(filtered.length, Math.ceil((offset + height) / size) + 5)
+                    );
+                    if (from === first && to === last && size === previousSize) return;
+                    previousSize = size;
+                    body.style.setProperty('--episode-height', size + 'px');
+                    body.style.paddingBlock = first * size + 'px ' + (filtered.length - last) * size + 'px';
+
+                    from = first;
+                    to = last;
+                    const lines = filtered.slice(first, last).map(renderLine);
+                    const keep = new Set(lines);
+                    for (const child of [...body.children])
+                        if (!keep.has(child)) {
+                            episodeNodes.delete(entries[child.firstChild.dataset.index].row);
+                            child.remove();
+                        }
+                    lines.forEach((line, i) => {
+                        if (body.children[i] !== line) body.insertBefore(line, body.children[i] || null);
+                    });
+                };
+                episodeWindows.set(list, paint);
+                if (list.isConnected) refreshEpisodes();
+                else body.style.paddingBottom = filtered.length * 44 + 'px';
             }
             update();
         };
@@ -1190,32 +1281,30 @@ function initSubtitles(flow) {
         };
         list.onchange = ({ target }) => {
             if (busy) return;
-            for (const input of target === all ? visible : [target]) {
-                input.checked = target.checked;
-                const row = entries[input.dataset.index].row;
-                if (input.checked) selection.add(row);
+            for (const row of target === all ? selectable : [entries[target.dataset.index].row]) {
+                if (target.checked) selection.add(row);
                 else selection.delete(row);
             }
+            if (target === all)
+                for (const input of list.querySelectorAll('input[data-index]:enabled'))
+                    input.checked = target.checked;
             update();
         };
         list.onclick = ({ target }) => {
             if (target.tagName === 'BUTTON' && !busy) runSubtitleSearch(entries[target.dataset.index].row);
         };
-        const saved = seasonFilters.get(key);
-        draw(saved && count(saved) ? saved : '');
+        draw(saved?.filter && count(saved.filter) ? saved.filter : '');
     }
     const render = () => {
         const states = flow.videoStates();
         const scope = ui.get('subtitleScope');
         scope.textContent = scan?.scope || '';
         scope.title = scope.textContent;
-        const available = new Set(inventory.filter((row) => states.get(String(row.node.id))?.canFill));
-        const pendingFill = (row) => available.has(row);
-        const totalSelected = new Set(
-            inventory.flatMap((row) =>
-                row.subtitles.filter((sub) => selectedForDelete(row, sub)).map((sub) => String(sub.id))
-            )
-        ).size;
+        const pendingFill = (row) => !!states.get(String(row.node.id))?.canFill;
+        const selectedIds = new Set();
+        for (const row of inventory)
+            for (const sub of row.subtitles) if (selectedForDelete(row, sub)) selectedIds.add(String(sub.id));
+        const totalSelected = selectedIds.size;
         const deleteButton = ui.get('reviewSubtitleDeletes');
         ui.get('subtitleDeleteCount').textContent = totalSelected ? ` (${totalSelected})` : '';
         deleteButton.disabled = busy || !!importDraft || !totalSelected;
@@ -1244,6 +1333,7 @@ function initSubtitles(flow) {
             summary.textContent = messages.join(' · ');
             footer.prepend(summary);
         };
+        episodeWindows.clear();
         host.replaceChildren();
         const renderRow = (row, mode) => {
             const item = document.createElement('div');
@@ -1336,6 +1426,7 @@ function initSubtitles(flow) {
         const groups = new Map(
             groupBatch(inventory, (row) => row.groupKey).map((rows) => [rows[0].groupKey, rows])
         );
+        for (const key of seasonFilters.keys()) if (!groups.has(key)) seasonFilters.delete(key);
         const jump = ui.get('selectionInfo');
         jump.replaceChildren();
         if (groups.size && !seasonView && !importDraft) {
@@ -1610,6 +1701,8 @@ function initSubtitles(flow) {
                 host.append(box);
             }
         results.scrollTop = scrollTop;
+        refreshEpisodes();
+        for (const [row, { line }] of episodeNodes) if (!line.isConnected) episodeNodes.delete(row);
         if (focusKey)
             [...host.querySelectorAll('[data-subtitle-focus]')]
                 .find((control) => control.dataset.subtitleFocus === focusKey)
@@ -3016,9 +3109,11 @@ function initSubtitles(flow) {
     flow.writeLog = () => {
         logQueued = false;
         const box = ui.get('subtitleLog');
+        if (box.closest('#subtitleDiagnostics')?.hidden) return;
         box.value = logLines.join('\n');
         box.scrollTop = box.scrollHeight;
     };
+    ui.onOpenDiagnostics = flow.writeLog;
     flow.flushLog = () => {
         if (logQueued) return;
         logQueued = true;
@@ -3062,6 +3157,9 @@ function initSubtitles(flow) {
         flow.recognizing = true;
         flow.context = null;
         inventory = [];
+        seasonFilters.clear();
+        episodeNodes.clear();
+        episodeWindows.clear();
         byId.clear();
         scan = null;
         subtitleContext = null;
@@ -3132,6 +3230,8 @@ function initSubtitles(flow) {
     flow.seed = (context, collected, mediaRows) => {
         const works = new Map(mediaRows.map((row) => [String(row.node.id), row]));
         seasonFilters.clear();
+        episodeNodes.clear();
+        episodeWindows.clear();
         inventory = collected.videos
             .filter((node) => !mediaSkipBonusVideo(node))
             .map((node) => {

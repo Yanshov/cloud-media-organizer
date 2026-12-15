@@ -80,20 +80,40 @@ function subtitleSourcePaused(error) {
     return [429, 509].includes(error.status);
 }
 
-function subtitleRequestPool(interval, limit, request) {
+function transientReadFailure(error) {
+    return (
+        [429, 503, 509].includes(error?.status) ||
+        /超时|请求过频|限流|Failed to fetch|NetworkError|HTTP (429|503|509)/i.test(error?.message)
+    );
+}
+function subtitleRequestPool(interval, limit, request, adaptive = false) {
+    let capacity = limit,
+        successes = 0;
     let queue = Promise.resolve(),
         last = 0;
     const active = new Set();
     return async (...args) => {
         const start = queue.then(async () => {
-            while (active.size >= limit) await Promise.race(active);
+            while (active.size >= capacity) await Promise.race(active);
             const delay = interval - (Date.now() - last);
             if (delay > 0) await sleep(delay);
             last = Date.now();
             const running = Promise.resolve().then(() => request(...args));
             const done = running.then(
-                () => active.delete(done),
-                () => active.delete(done)
+                () => {
+                    active.delete(done);
+                    if (capacity < limit && ++successes >= 4) {
+                        capacity++;
+                        successes = 0;
+                    }
+                },
+                (error) => {
+                    active.delete(done);
+                    if (adaptive && transientReadFailure(error)) {
+                        capacity = Math.max(1, Math.floor(capacity / 2));
+                        successes = 0;
+                    }
+                }
             );
             active.add(done);
             return { running };
@@ -343,9 +363,13 @@ function createSubtitleService({ wait = (ms) => sleep(ms), check = () => {}, log
         verify();
         if (!archiveCache.has(url)) {
             const entry = transfer({ url, allowHttp: source === '迅雷' }, verify, source)
-                .then(async (bytes) => ({ bytes, index: await subtitleReadArchive(bytes, ext, verify) }))
+                .then(async (bytes) => ({
+                    bytes,
+                    index: await subtitleReadArchive(bytes, ext, verify),
+                    extracted: new Map(),
+                }))
                 .catch((error) => {
-                    archiveCache.delete(url);
+                    if (archiveCache.get(url) === entry) archiveCache.delete(url);
                     throw error;
                 });
             archiveCache.set(url, entry);
@@ -1081,7 +1105,8 @@ function createSubtitleService({ wait = (ms) => sleep(ms), check = () => {}, log
                                 candidate,
                                 config.language,
                                 verify,
-                                archive.index
+                                archive.index,
+                                archive.extracted
                             );
                             result.ext = file.ext;
                             result.fileName = file.name;

@@ -16,7 +16,7 @@ function loadMatcher(storage = new Map(), fetchRequest = fetch, binaryRequest, e
     const matcher = vm.runInNewContext(
         '(() => {\n' +
             body +
-            '\nreturn { subtitleScore,seasonSubtitleTeam,downloadPanelSubtitle,searchSubtitleSources,subtitleImportPreference, createMovieImportQueue, createMovieImportProcessor,  subtitle3dIssue, subtitleCandidateFilter, subtitleAICandidate, subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaCoversSelectedSeason, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, cachedDriveChildren, sharePendingDirectoryReads, mediaClassificationRoot, mediaDestinationConflict, prepareSeasonSubtitleWrites, mediaOrganizerWriter, executeMediaRenameWave, mediaSubtitleLinks, mediaFileHistory, mediaRecords, inspectExistingSubtitles, subtitleCoverageState, subtitleCoveredForLanguage, subtitleCanSupplement, subtitleOrganizeHints, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, inferMediaTrailingEpisodes, mediaShorterTitles, searchImportWorks, initMovieSearch, selectMovieRelease, importMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
+            '\nreturn { createSearchClient,subtitleRequestPool,subtitleCandidateArchive,subtitleScore,seasonSubtitleTeam,downloadPanelSubtitle,searchSubtitleSources,subtitleImportPreference, createMovieImportQueue, createMovieImportProcessor,  subtitle3dIssue, subtitleCandidateFilter, subtitleAICandidate, subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaCoversSelectedSeason, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, cachedDriveChildren, sharePendingDirectoryReads, mediaClassificationRoot, mediaDestinationConflict, prepareSeasonSubtitleWrites, mediaOrganizerWriter, executeMediaRenameWave, mediaSubtitleLinks, mediaFileHistory, mediaRecords, inspectExistingSubtitles, subtitleCoverageState, subtitleCoveredForLanguage, subtitleCanSupplement, subtitleOrganizeHints, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, inferMediaTrailingEpisodes, mediaShorterTitles, searchImportWorks, initMovieSearch, selectMovieRelease, importMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
         {
             window: { fetch: fetchRequest },
             AbortController,
@@ -365,7 +365,7 @@ test('AI subtitle review uses compact candidate input and retries with the reduc
     assert.equal('bilingual' in retryPayload.candidates[0], false);
 });
 
-test('movie releases select the largest eligible MKV regardless of resolution or release type', () => {
+test('movie releases select the largest eligible MKV above the low-resolution cutoff or with unknown resolution', () => {
     const { selectMovieRelease } = loadMatcher();
     /** Creates a catalog entry with explicit release tags and size. */
     const createRelease = (tags, size, hash = 'a'.repeat(40)) => ({
@@ -378,10 +378,28 @@ test('movie releases select the largest eligible MKV regardless of resolution or
     const web4k = createRelease('2160p.WEB-DL', 80);
     const web1080 = createRelease('1080p.WEB-DL', 90);
     const web720 = createRelease('720p.WEB-DL', 95);
+    for (const tag of [
+        '720P',
+        '576i',
+        '360p',
+        '640x480',
+        '1280×720',
+        'SD',
+        '标清',
+        '720p60',
+        '720',
+        '540p',
+        '480p',
+    ]) {
+        assert.equal(selectMovieRelease([createRelease(tag, 100)]), undefined, tag);
+        assert.equal(selectMovieRelease([{ ...web1080, description: tag }]), undefined, tag);
+    }
+    for (const tag of ['1920x800', '2012.x264', '2024 x265', '720 MB', 'S01E720', '1920x1080 x265'])
+        assert.ok(selectMovieRelease([createRelease(tag, 2)]), tag);
     const untagged = createRelease('Release', 100);
     assert.equal(selectMovieRelease([web4k, remux1080, disc1080]).filename, web4k.behaviorHints.filename);
     assert.equal(selectMovieRelease([web1080, web4k]).filename, web1080.behaviorHints.filename);
-    assert.equal(selectMovieRelease([web1080, web720]).filename, web720.behaviorHints.filename);
+    assert.equal(selectMovieRelease([web1080, web720]).filename, web1080.behaviorHints.filename);
     assert.equal(selectMovieRelease([web720, untagged]).filename, untagged.behaviorHints.filename);
     assert.equal(selectMovieRelease([disc1080]).disc, true);
     assert.equal(selectMovieRelease([remux1080]).remux, true);
@@ -1158,15 +1176,21 @@ test('season search and batch import use only verified members of a nested seaso
                             title: '💾 3 GB',
                         },
                         {
+                            infoHash: 'e'.repeat(40),
+                            fileIdx: 0,
+                            behaviorHints: { filename: 'Example.S01E01.720p.WEB.mkv' },
+                            title: '💾 9 GB',
+                        },
+                        {
                             infoHash: 'c'.repeat(40),
                             fileIdx: 0,
-                            behaviorHints: { filename: 'Example.S01E01.720p.mkv' },
+                            behaviorHints: { filename: 'Example.S01E01.1080p.WEB.mkv' },
                             title: '💾 0.5 GB',
                         },
                         {
                             infoHash: 'd'.repeat(40),
                             fileIdx: 0,
-                            behaviorHints: { filename: 'Example.S01E02.720p.mp4' },
+                            behaviorHints: { filename: 'Example.S01E02.1080p.WEB.mp4' },
                             title: '💾 0.5 GB',
                         },
                     ],
@@ -1226,7 +1250,7 @@ test('season search and batch import use only verified members of a nested seaso
     assert.match(series.progressText.textContent, /失败 1/);
     await nextBatch.onclick();
     assert.match(summary.textContent, /已切换 1\/1 集/);
-    assert.equal(first.filename.textContent, 'Example.S01E01.720p.mkv');
+    assert.equal(first.filename.textContent, 'Example.S01E01.1080p.WEB.mkv');
     assert.equal(second.filename.textContent, filename(2));
     first.previous.onclick();
     second.selection.checked = true;
@@ -1275,7 +1299,7 @@ test('season search and batch import use only verified members of a nested seaso
     assert.equal(selectAll.disabled, true);
     await nextBatch.onclick();
     assert.match(summary.textContent, /已切换 1\/1 集/);
-    assert.equal(first.filename.textContent, 'Example.S01E01.720p.mkv');
+    assert.equal(first.filename.textContent, 'Example.S01E01.1080p.WEB.mkv');
     assert.equal(second.filename.textContent, filename(2));
     assert.equal(catalog.filter((path) => path.startsWith('/stream/series/')).length, 2);
 
@@ -1283,8 +1307,8 @@ test('season search and batch import use only verified members of a nested seaso
     second.selection.onchange();
     await nextBatch.onclick();
     assert.match(summary.textContent, /已切换 1\/2 集/);
-    assert.equal(first.filename.textContent, 'Example.S01E01.720p.mkv');
-    assert.equal(second.filename.textContent, 'Example.S01E02.720p.mp4');
+    assert.equal(first.filename.textContent, 'Example.S01E01.1080p.WEB.mkv');
+    assert.equal(second.filename.textContent, 'Example.S01E02.1080p.WEB.mp4');
     assert.equal(catalog.filter((path) => path.startsWith('/stream/series/')).length, 3);
     assert.equal(submitted.length, 2);
     first.selection.checked = false;
@@ -4316,4 +4340,83 @@ test('time comparison reads at most one extra valid subtitle and keeps closer ti
     );
     assert.equal(calls, 2);
     assert.equal(chosen.candidate, files[1]);
+});
+test('TMDB shares equivalent reads and only cools down transient failures', async () => {
+    const { createSearchClient } = loadMatcher();
+    let calls = 0;
+    const client = createSearchClient(async (path) => {
+        calls++;
+        if (path === 'offline') throw Error('Failed to fetch');
+        if (path === 'auth') throw Error('HTTP 401');
+        return calls;
+    });
+    assert.equal(
+        client.get('tv', { page: 1, query: '刀剑神域' }),
+        client.get('tv', { query: '刀剑神域', language: 'zh-CN', page: '1', year: '' })
+    );
+    assert.equal(await client.get('tv', { query: '刀剑神域', language: 'ja', page: 1 }), 2);
+    for (const path of ['offline', 'offline', 'auth', 'auth']) await assert.rejects(client.get(path));
+    assert.equal(calls, 5);
+    client.clearCache();
+    await assert.rejects(client.get('offline'));
+    assert.equal(calls, 6);
+});
+test('read pool backs off on throttling and recovers after successful reads', async () => {
+    const { subtitleRequestPool } = loadMatcher();
+    let active = 0,
+        peak = 0;
+    const read = subtitleRequestPool(
+        0,
+        2,
+        async (fail) => {
+            if (fail) throw Error('HTTP 429');
+            peak = Math.max(peak, ++active);
+            await new Promise((resolve) => setImmediate(resolve));
+            active--;
+        },
+        true
+    );
+    await assert.rejects(read(true));
+    await Promise.all(Array.from({ length: 4 }, () => read()));
+    assert.equal(peak, 1);
+    await Promise.all([read(), read()]);
+    assert.equal(peak, 2);
+});
+test('ZIP member reuse keeps cached bytes independent and checks cancellation', async () => {
+    const { subtitleCandidateArchive } = loadMatcher();
+    const payload = new TextEncoder().encode('test');
+    const bytes = new Uint8Array(30 + payload.length);
+    new DataView(bytes.buffer).setUint32(0, 0x04034b50, true);
+    bytes.set(payload, 30);
+    const file = {
+        name: 'Example.S01E01.zh-cn.srt',
+        ext: 'srt',
+        length: 4,
+        compressed: 4,
+        method: 0,
+        flags: 0,
+        local: 0,
+        crc: 0xd87f7e0c,
+    };
+    const index = { format: 'zip', start: bytes.length, files: [file] };
+    const cache = new Map();
+    const read = (check) =>
+        subtitleCandidateArchive(
+            bytes,
+            { parsed: { tv: true, query: 'Example', season: 1, episode: 1 }, language: 'zh-CN' },
+            'zh-CN',
+            check,
+            index,
+            cache
+        );
+    const first = await read();
+    assert.equal(cache.size, 1);
+    first.bytes[0] = 0;
+    assert.equal((await read()).bytes[0], 116);
+    await assert.rejects(
+        read(() => {
+            throw Error('cancel');
+        }),
+        /cancel/
+    );
 });
