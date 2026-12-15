@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      2.0.50
+// @version      2.0.51
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
 	'use strict';
-	const VERSION = '2.0.50';
+	const VERSION = '2.0.51';
 	const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
 	const nativeFetch = /* @__PURE__ */ page.fetch.bind(page);
 	const capture = { token: '' };
@@ -8100,7 +8100,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 	function subtitleCandidateLabel(candidate) {
 		const language = { 'zh-cn': '简体中文', 'zh-tw': '繁体中文', zh: '中文', en: '英文' }[candidate.language] || '语言未标注';
 		return [
-			candidate.source,
+			candidate.fingerprint ? '迅雷指纹' : candidate.source,
 			candidate.bilingual ? '双语' : '',
 			language,
 			candidate.name || candidate.release,
@@ -8828,6 +8828,10 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 		return false;
 	}
 	function subtitleCandidateUploadName(row, candidate, name, ext) {
+		if (candidate.fingerprint) {
+			const language = ['zh-cn', 'zh-tw', 'zh', 'en'].includes(candidate.language) ? candidate.language : 'zh';
+			return subtitleUploadName(mediaStem(row.node.name) + '.' + language + '.' + ext, ext);
+		}
 		try {
 			return subtitleUploadName(name, ext);
 		} catch (error) {
@@ -10394,15 +10398,19 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			verify();
 			return data;
 		};
-		const thunderRequest = subtitleRequestPool(1100, 2, (title, verify) => {
+		const thunderRequest = subtitleRequestPool(1100, 2, (title, verify, cid = false) => {
 			check();
 			verify();
 			if (unavailableSources.has('迅雷')) throw subtitleSourceError('迅雷本批已暂停');
-			return subtitleRemoteJson('https://api-shoulei-ssl.xunlei.com/oracle/subtitle?' + new URLSearchParams({ name: title }), {
-				headers: {
-					'User-Agent': 'XLPlayer/3.1.1 (com.xunlei.XLPlayer; build:65742; macOS 15.0.0) Alamofire/5.4.3',
-				},
-			});
+			return subtitleRemoteJson(
+				'https://api-shoulei-ssl.xunlei.com/oracle/subtitle?' + new URLSearchParams(cid ? { cid: title } : { name: title }),
+				{
+					timeout: cid ? 8e3 : 3e4,
+					headers: {
+						'User-Agent': 'XLPlayer/3.1.1 (com.xunlei.XLPlayer; build:65742; macOS 15.0.0) Alamofire/5.4.3',
+					},
+				}
+			);
 		});
 		const readThunderDetails = subtitleRequestPool(0, 2, async (item, url, verify) => {
 			const bytes = await transfer({ url, allowHttp: true }, verify, '迅雷');
@@ -10576,6 +10584,55 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			},
 			pauseSearchSource(name, reason) {
 				unavailableSources.set(name, reason);
+			},
+			async thunderFingerprint(row, cid, verify) {
+				if (!/^[a-f0-9]{40}$/i.test(cid)) return [];
+				const key = 'cid:' + cid;
+				if (!searchCache.has(key)) {
+					const pending = thunderRequest(cid, verify, true)
+						.then((result) => {
+							if (Number(result?.code) !== 0 || !Array.isArray(result?.data))
+								throw subtitleSourceError('迅雷指纹接口未返回有效结果');
+							return result.data;
+						})
+						.catch((error) => {
+							if (searchCache.get(key) === pending) searchCache.delete(key);
+							throw error;
+						});
+					searchCache.set(key, pending);
+					evict(searchCache, 200);
+				}
+				const data = await searchCache.get(key);
+				verify();
+				const found = /* @__PURE__ */ new Map();
+				for (const item of data) {
+					const name = item?.name;
+					if (typeof name !== 'string' || typeof item.url !== 'string') continue;
+					const ext = name.split('.').pop().toLowerCase();
+					if (!['ass', 'ssa', 'srt', 'vtt'].includes(ext)) continue;
+					const labels = subtitleSourceLabels(item);
+					if (subtitleCandidateFilter(row.parsed, [], name, true).excluded || subtitleFormatIssue(labels)) continue;
+					const episode = subtitleEpisodeIdentity(name, row.parsed);
+					if (episode.conflict || (!row.parsed.tv && episode.season != null && episode.episode != null)) continue;
+					let url;
+					try {
+						url = subtitleDownloadUrl(item.url, { allowHttp: true });
+					} catch {
+						continue;
+					}
+					const info = subtitleFileInfo(name, subtitleFileInfo(labels).language);
+					if (!found.has(url))
+						found.set(url, {
+							source: '迅雷',
+							name,
+							ext,
+							url,
+							...info,
+							identityMatched: true,
+							fingerprint: true,
+						});
+				}
+				return [...found.values()];
 			},
 			thunderCachedEpisode(row, config, onFiles = () => {}, verify = () => {}, report) {
 				const parsed = row.parsed;
@@ -11198,7 +11255,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 		const verifyCandidateLanguage = async (selection) => {
 			if (selection.selectedCandidate) return;
 			const strict = config.language === 'zh-cn' || config.language === 'zh-tw';
-			if (!strict && !selection.parsed.tv) return;
+			if (!strict && !selection.parsed.tv && !selection.candidates.some((c) => c.fingerprint)) return;
 			const candidates = selection.candidates
 				.filter((candidate) => {
 					const lang = subtitleFileInfo(candidate.name, candidate.language).language;
@@ -11212,7 +11269,9 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 					candidate.opaque ||
 					candidate.downloadFailed ||
 					isSubtitleArchive(candidate.ext) ||
-					(selection.parsed.tv && !exactSubtitleEpisode(candidate.embeddedVideoName || candidate.name, selection.parsed))
+					(selection.parsed.tv &&
+						!candidate.fingerprint &&
+						!exactSubtitleEpisode(candidate.embeddedVideoName || candidate.name, selection.parsed))
 				)
 					continue;
 				const key = JSON.stringify([candidate.source, candidate.url || candidate.fileId || candidate.name]);
@@ -11232,6 +11291,8 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 					);
 					candidate.language = strict ? config.language : config.language === 'en' ? 'en' : 'zh';
 					prepared.language = candidate.language;
+					if (candidate.fingerprint)
+						prepared.name = subtitleCandidateUploadName(selection, candidate, candidate.name, candidate.ext);
 					candidate.matchReason = '';
 					selectSubtitleCandidate(selection, config.language);
 					log('候选语言通过', `${row.node.name} · ${candidate.name} · 正文格式、对白语言与时长检查通过`);
@@ -11289,6 +11350,36 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 					'整季快速命中',
 					`${row.node.name} · ${name} · 复查缓存中的片名、年份及准确季集后选中；跳过本集视频取样与来源搜索，下载后仍检查正文`
 				);
+			}
+		}
+		if (
+			!resume &&
+			!row.selectedCandidate &&
+			config.thunder &&
+			config.videoCid &&
+			service.thunderFingerprint &&
+			!service.searchUnavailable?.('迅雷')
+		) {
+			try {
+				const cid = await config.videoCid(row.node, check);
+				check();
+				if (cid) {
+					const candidates = await service.thunderFingerprint(row, cid, check);
+					check();
+					row.candidates.push(...candidates);
+					selectSubtitleCandidate(row, config.language);
+					await verifyCandidateLanguage(row);
+					log(
+						'视频指纹',
+						row.node.name + ' · ' + (row.selectedCandidate ? '命中字幕，下载后核验正文' : '没有可用匹配，继续按片名查找')
+					);
+				}
+			} catch (error) {
+				check();
+				if (error.stop || error.phase === 'drive-auth') throw error;
+				const paused = subtitleSourcePaused(error) && isSubtitleSourceError(error);
+				if (paused) service.pauseSearchSource?.('迅雷', '指纹查询限流');
+				log('视频指纹', row.node.name + ' · ' + (paused ? '迅雷限流，继续其他来源' : '取样或查询失败，继续按片名查找'));
 			}
 		}
 		if (!resume && !row.selectedCandidate) log('查找阶段', `${row.node.name} · 使用片名及作品别名搜索字幕来源`);
@@ -11757,6 +11848,25 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 		row.searchMessage = rejected.length ? '已有字幕未通过检查：' + rejected.join('；') : '未发现可用外置字幕';
 	}
 	const embeddedSubtitleResults = /* @__PURE__ */ new Map();
+	async function subtitleVideoCid(size, read, check) {
+		const length = 20480;
+		if (!Number.isSafeInteger(size) || size < 3 * length || !globalThis.crypto?.subtle) return '';
+		const bytes = new Uint8Array(3 * length);
+		let offset = 0;
+		for (const start of [0, Math.floor(size / 3), size - length]) {
+			check();
+			const part = await read(start, start + length - 1);
+			check();
+			if (part.length !== length) throw new Error('视频取样不完整');
+			bytes.set(part, offset);
+			offset += length;
+		}
+		const digest = await globalThis.crypto.subtle.digest('SHA-1', bytes);
+		check();
+		return Array.from(new Uint8Array(digest), (n) => n.toString(16).padStart(2, '0'))
+			.join('')
+			.toUpperCase();
+	}
 	function subtitleDrive(context, wait = sleep) {
 		const { session, source } = context;
 		const history = typeof mediaFileHistory === 'function' ? mediaFileHistory(session) : null;
@@ -11875,6 +11985,24 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 		};
 		const retryable = (error) =>
 			!error.stop && /连接|超时|网络|fetch|network|HTTP\s*(?:401|403|408|429|5\d\d)/i.test(error.message);
+		const readRange = (url, size, start, end) =>
+			subtitleBinary(url, {
+				headers: { Range: `bytes=${start}-${end}` },
+				range: [start, end, size],
+				limit: end - start + 1,
+			});
+		const videoCid = subtitleRequestPool(0, 2, async (node, check) => {
+			let url;
+			return subtitleVideoCid(
+				node.size,
+				async (start, end) => {
+					url || (url = await downloadUrl(node));
+					check();
+					return readRange(url, node.size, start, end);
+				},
+				check
+			);
+		});
 		const inspectEmbeddedTracks = subtitleRequestPool(0, context.embeddedConcurrency ?? 2, async (node, check) => {
 			check();
 			let url,
@@ -11888,11 +12016,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 						try {
 							url || (url = await downloadUrl(node));
 							check();
-							const bytes = await subtitleBinary(url, {
-								headers: { Range: `bytes=${start}-${end}` },
-								range: [start, end, node.size],
-								limit: end - start + 1,
-							});
+							const bytes = await readRange(url, node.size, start, end);
 							check();
 							return bytes;
 						} catch (error) {
@@ -12064,6 +12188,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 		}
 		return {
 			read,
+			videoCid,
 			reconcile,
 			assertReady,
 			verified,
@@ -12713,6 +12838,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 		const fill = subtitleRequestPool(0, 6, async (item, config, pausedDownloads, check) => {
 			const { job, row } = item;
 			job.report('正在查找字幕', 'searching');
+			config = { ...config, videoCid: item.drive?.videoCid };
 			await searchSubtitleSources(row, config, service, log, check);
 			return downloadPanelSubtitle(row, config, service, log, check, {
 				pausedDownloads,
@@ -14834,6 +14960,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			const config = settings();
 			preparedCandidates.clear();
 			config.preparedCandidates = preparedCandidates;
+			config.videoCid = drive?.videoCid;
 			if (!config.assrtKey && !config.thunder && !(config.open && config.key)) {
 				ui.openSettings('subtitleSettings');
 				status('请启用迅雷免 Key 搜索，或配置其他字幕来源。');

@@ -137,6 +137,26 @@ async function inspectExistingSubtitles(
 
 const embeddedSubtitleResults = new Map();
 
+// Xunlei CID: SHA-1 of three ordered 20 KiB samples, not the whole-file hash.
+async function subtitleVideoCid(size, read, check) {
+    const length = 0x5000;
+    if (!Number.isSafeInteger(size) || size < 3 * length || !globalThis.crypto?.subtle) return '';
+    const bytes = new Uint8Array(3 * length);
+    let offset = 0;
+    for (const start of [0, Math.floor(size / 3), size - length]) {
+        check();
+        const part = await read(start, start + length - 1);
+        check();
+        if (part.length !== length) throw new Error('视频取样不完整');
+        bytes.set(part, offset);
+        offset += length;
+    }
+    const digest = await globalThis.crypto.subtle.digest('SHA-1', bytes);
+    check();
+    return Array.from(new Uint8Array(digest), (n) => n.toString(16).padStart(2, '0'))
+        .join('')
+        .toUpperCase();
+}
 function subtitleDrive(context, wait = sleep) {
     const { session, source } = context;
     const history = typeof mediaFileHistory === 'function' ? mediaFileHistory(session) : null;
@@ -268,6 +288,24 @@ function subtitleDrive(context, wait = sleep) {
     };
     const retryable = (error) =>
         !error.stop && /连接|超时|网络|fetch|network|HTTP\s*(?:401|403|408|429|5\d\d)/i.test(error.message);
+    const readRange = (url, size, start, end) =>
+        subtitleBinary(url, {
+            headers: { Range: `bytes=${start}-${end}` },
+            range: [start, end, size],
+            limit: end - start + 1,
+        });
+    const videoCid = subtitleRequestPool(0, 2, async (node, check) => {
+        let url;
+        return subtitleVideoCid(
+            node.size,
+            async (start, end) => {
+                url ||= await downloadUrl(node);
+                check();
+                return readRange(url, node.size, start, end);
+            },
+            check
+        );
+    });
     // Hold the slot for the complete track inspection, including backoff and URL renewal.
     const inspectEmbeddedTracks = subtitleRequestPool(
         0,
@@ -285,11 +323,7 @@ function subtitleDrive(context, wait = sleep) {
                         try {
                             url ||= await downloadUrl(node);
                             check();
-                            const bytes = await subtitleBinary(url, {
-                                headers: { Range: `bytes=${start}-${end}` },
-                                range: [start, end, node.size],
-                                limit: end - start + 1,
-                            });
+                            const bytes = await readRange(url, node.size, start, end);
                             check();
                             return bytes;
                         } catch (error) {
@@ -488,6 +522,7 @@ function subtitleDrive(context, wait = sleep) {
     }
     return {
         read,
+        videoCid,
         reconcile,
         assertReady,
         verified,

@@ -140,7 +140,7 @@ function subtitleCandidateLabel(candidate) {
         { 'zh-cn': '简体中文', 'zh-tw': '繁体中文', zh: '中文', en: '英文' }[candidate.language] ||
         '语言未标注';
     return [
-        candidate.source,
+        candidate.fingerprint ? '迅雷指纹' : candidate.source,
         candidate.bilingual ? '双语' : '',
         language,
         candidate.name || candidate.release,
@@ -1031,6 +1031,12 @@ function subtitleReleaseEpisodeMatch(node, parsed, name) {
 }
 /** Uses the video stem when a matched Thunder candidate lacks a usable subtitle name. */
 function subtitleCandidateUploadName(row, candidate, name, ext) {
+    if (candidate.fingerprint) {
+        const language = ['zh-cn', 'zh-tw', 'zh', 'en'].includes(candidate.language)
+            ? candidate.language
+            : 'zh';
+        return subtitleUploadName(mediaStem(row.node.name) + '.' + language + '.' + ext, ext);
+    }
     try {
         return subtitleUploadName(name, ext);
     } catch (error) {

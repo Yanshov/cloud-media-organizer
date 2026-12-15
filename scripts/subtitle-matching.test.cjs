@@ -16,7 +16,7 @@ function loadMatcher(storage = new Map(), fetchRequest = fetch, binaryRequest, e
     const matcher = vm.runInNewContext(
         '(() => {\n' +
             body +
-            '\nreturn { readableLog, shortEpisodeName, subtitleValidateContent,createSearchClient,subtitleRequestPool,subtitleCandidateArchive,subtitleScore,seasonSubtitleTeam,downloadPanelSubtitle,searchSubtitleSources,subtitleImportPreference, createMovieImportQueue, createMovieImportProcessor,  subtitle3dIssue, subtitleCandidateFilter, subtitleAICandidate, subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaCoversSelectedSeason, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, cachedDriveChildren, sharePendingDirectoryReads, mediaClassificationRoot, mediaDestinationConflict, prepareSeasonSubtitleWrites, mediaOrganizerWriter, executeMediaRenameWave, mediaSubtitleLinks, mediaFileHistory, mediaRecords, inspectExistingSubtitles, subtitleCoverageState, subtitleCoveredForLanguage, subtitleCanSupplement, subtitleOrganizeHints, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, inferMediaTrailingEpisodes, mediaShorterTitles, searchImportWorks, initMovieSearch, selectMovieRelease, importMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
+            '\nreturn { subtitleVideoCid,createSubtitleService,readableLog, shortEpisodeName, subtitleValidateContent,createSearchClient,subtitleRequestPool,subtitleCandidateArchive,subtitleScore,seasonSubtitleTeam,downloadPanelSubtitle,searchSubtitleSources,subtitleImportPreference, createMovieImportQueue, createMovieImportProcessor,  subtitle3dIssue, subtitleCandidateFilter, subtitleAICandidate, subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaCoversSelectedSeason, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, cachedDriveChildren, sharePendingDirectoryReads, mediaClassificationRoot, mediaDestinationConflict, prepareSeasonSubtitleWrites, mediaOrganizerWriter, executeMediaRenameWave, mediaSubtitleLinks, mediaFileHistory, mediaRecords, inspectExistingSubtitles, subtitleCoverageState, subtitleCoveredForLanguage, subtitleCanSupplement, subtitleOrganizeHints, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, inferMediaTrailingEpisodes, mediaShorterTitles, searchImportWorks, initMovieSearch, selectMovieRelease, importMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
         {
             window: { fetch: fetchRequest },
             AbortController,
@@ -4607,4 +4607,170 @@ test('Re Monster verifies generic Chinese then unknown dialogue, skipping Englis
     assert.equal((await run('hello world', '你好')).row.selectedCandidate, null);
     assert.equal((await run('���' + cn, tw)).row.selectedCandidate, null);
     assert.deepEqual((await run(cn, cn, 'zh-cn', true)).calls, []);
+});
+test('CID hashes only three ordered 20 KiB ranges and rejects partial data', async () => {
+    const crypto = require('node:crypto');
+    const m = loadMatcher(new Map(), fetch, undefined, { crypto: crypto.webcrypto });
+    const data = Buffer.alloc(100003);
+    for (let i = 0; i < data.length; i++) data[i] = i % 251;
+    const ranges = [];
+    const cid = await m.subtitleVideoCid(
+        data.length,
+        (a, b) => {
+            ranges.push([a, b]);
+            return data.subarray(a, b + 1);
+        },
+        () => {}
+    );
+    assert.deepEqual(ranges, [
+        [0, 20479],
+        [33334, 53813],
+        [79523, 100002],
+    ]);
+    assert.equal(
+        cid,
+        crypto
+            .createHash('sha1')
+            .update(data.subarray(0, 20480))
+            .update(data.subarray(33334, 53814))
+            .update(data.subarray(-20480))
+            .digest('hex')
+            .toUpperCase()
+    );
+    assert.equal(
+        await m.subtitleVideoCid(
+            50000,
+            () => assert.fail(),
+            () => {}
+        ),
+        ''
+    );
+    await assert.rejects(
+        m.subtitleVideoCid(
+            data.length,
+            () => new Uint8Array(100),
+            () => {}
+        ),
+        /不完整/
+    );
+});
+test('CID uses only the fingerprint, checks season and format, then resumes title search on download failure', async () => {
+    const cid = 'F'.repeat(40),
+        requests = [];
+    const m = loadMatcher(new Map(), fetch, (opts) => {
+        requests.push(opts.url);
+        const data = ['chi简体字幕.ass', 'Example.S01E03.chs.srt', 'Example.S01E02.弹幕.ass'].map(
+            (name, i) => ({ name, url: 'https://example.org/' + i + '.ass' })
+        );
+        opts.onload({ status: 200, responseText: JSON.stringify({ code: 0, data }) });
+    });
+    const row = {
+        node: { name: 'Example.S01E02.mkv' },
+        parsed: { tv: true, query: 'Example', episode: 2, season: 1 },
+    };
+    const config = { thunder: true, language: 'zh-cn', videoCid: async () => cid };
+    const service = m.createSubtitleService();
+    service.thunderCachedEpisode = () => [];
+    let titles = 0;
+    service.thunderSearch = async () => {
+        titles++;
+        return [
+            {
+                name: 'Example.S01E02.chs.ass',
+                source: '迅雷',
+                ext: 'ass',
+                titleMatched: true,
+                language: 'zh-cn',
+                url: 'https://example.org/other.ass',
+            },
+        ];
+    };
+    await m.searchSubtitleSources(row, config, service);
+    assert.equal(requests.length, 1);
+    assert.equal(new URL(requests[0]).search, '?cid=' + cid);
+    assert.equal(row.candidates.length, 1);
+    assert.equal(row.selectedCandidate?.fingerprint, true);
+    assert.equal(titles, 0);
+    service.fetchFile = async (c) => ({
+        result: { fileName: c.name, ext: c.ext },
+        bytes: c.fingerprint ? danmakuFixture() : danmakuFixture('Default', ''),
+    });
+    const chosen = await m.downloadPanelSubtitle(
+        row,
+        config,
+        service,
+        () => {},
+        () => {}
+    );
+    assert.equal(titles, 1);
+    assert.equal(chosen.candidate.name, 'Example.S01E02.chs.ass');
+});
+test('CID skips disabled sources and reliable season hits, falls back on sample failure or miss', async () => {
+    const m = loadMatcher();
+    let reads = 0,
+        titles = 0;
+    const row = {
+        node: { name: 'Example.S01E02.mkv' },
+        parsed: { tv: true, query: 'Example', episode: 2, season: 1 },
+    };
+    const config = {
+        thunder: true,
+        language: 'zh-cn',
+        videoCid: async () => {
+            reads++;
+            throw Error('range');
+        },
+    };
+    const service = {
+        thunderFingerprint: async () => [],
+        thunderSearch: async () => {
+            titles++;
+            return [];
+        },
+    };
+    await m.searchSubtitleSources(row, { ...config, thunder: false }, service);
+    await m.searchSubtitleSources(row, config, {
+        ...service,
+        thunderCachedEpisode: () => [
+            {
+                name: 'Example.S01E02.chs.ass',
+                language: 'zh-cn',
+                titleMatched: true,
+                source: '迅雷',
+                ext: 'ass',
+            },
+        ],
+    });
+    assert.equal(reads, 0);
+    assert.equal(titles, 0);
+    await m.searchSubtitleSources(row, config, service);
+    await m.searchSubtitleSources(row, { ...config, videoCid: async () => 'B'.repeat(40) }, service);
+    assert.equal(reads, 1);
+    assert.equal(titles, 2);
+});
+test('CID drive reader requests only the three byte ranges using one download URL', async () => {
+    const crypto = require('node:crypto'),
+        ranges = [];
+    let urls = 0;
+    const m = loadMatcher(
+        new Map(),
+        async () => {
+            urls++;
+            return Response.json({ code: 0, data: { signedURL: 'https://example.test/fixture.mp4' } });
+        },
+        ({ headers, onload }) => {
+            ranges.push(headers.Range);
+            onload({
+                status: 206,
+                response: new Uint8Array(20480).buffer,
+                responseHeaders: 'Content-Range: ' + headers.Range.replace('=', ' ') + '/120000',
+            });
+        },
+        { crypto: crypto.webcrypto }
+    );
+    const drive = m.subtitleDrive({ session: { token: 'fixture' }, source: {} });
+    const result = await drive.videoCid({ id: '42', name: '电影.mp4', size: 120000 }, () => {});
+    assert.equal(result, crypto.createHash('sha1').update(Buffer.alloc(61440)).digest('hex').toUpperCase());
+    assert.equal(urls, 1);
+    assert.deepEqual(ranges, ['bytes=0-20479', 'bytes=40000-60479', 'bytes=99520-119999']);
 });

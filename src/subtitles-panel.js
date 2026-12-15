@@ -2165,6 +2165,7 @@ function initSubtitles(flow) {
         const config = settings();
         preparedCandidates.clear();
         config.preparedCandidates = preparedCandidates;
+        config.videoCid = drive?.videoCid;
         if (!config.assrtKey && !config.thunder && !(config.open && config.key)) {
             ui.openSettings('subtitleSettings');
             status('请启用迅雷免 Key 搜索，或配置其他字幕来源。');

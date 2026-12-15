@@ -316,6 +316,7 @@ function createMovieImportProcessor(settings, service, log) {
     const fill = subtitleRequestPool(0, 6, async (item, config, pausedDownloads, check) => {
         const { job, row } = item;
         job.report('正在查找字幕', 'searching');
+        config = { ...config, videoCid: item.drive?.videoCid };
         await searchSubtitleSources(row, config, service, log, check);
         return downloadPanelSubtitle(row, config, service, log, check, {
             pausedDownloads,
