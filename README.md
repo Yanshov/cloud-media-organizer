@@ -2,13 +2,15 @@
 
 在光鸭网盘的桌面网页中搜索影视、整理网盘文件和管理字幕。
 
-**当前版本 v2.0.47** · [安装完整脚本](https://raw.githubusercontent.com/Yanshov/cloud-media-organizer/main/cloud-media-organizer-v3.user.js) · [2.0 发布说明](https://github.com/Yanshov/cloud-media-organizer/releases/tag/v2.0.0)
+**当前版本 v2.0.48** · [安装完整脚本](https://raw.githubusercontent.com/Yanshov/cloud-media-organizer/main/cloud-media-organizer-v3.user.js) · [2.0 发布说明](https://github.com/Yanshov/cloud-media-organizer/releases/tag/v2.0.0)
 
 ## 安装
 
 1. 在桌面浏览器安装 Tampermonkey，打开上方的完整脚本链接并确认安装。
 2. 登录光鸭网盘，刷新网页，点击右下角的工具按钮。
-3. 在工具的「设置」填写 TMDB 密钥。字幕来源和大模型服务可按需配置。
+3. 在「设置 → 影视识别」填写 TMDB 密钥。字幕来源和大模型服务可按需配置。
+
+日志默认按任务汇总，可筛选异常、成功或查看详细记录。复制完整日志会包含当前保留的所有记录，最多 2000 条。剧集列表悬停可查看完整文件名，已有字幕的剧集可从「···」另找字幕。
 
 从同一脚本的 1.x 版本升级时，安装 2.0 会沿用原有设置。若同时装有旧的「v3.0（重构版）」，请在脚本管理器中停用它，避免两个版本同时运行。
 

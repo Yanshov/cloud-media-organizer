@@ -21,8 +21,8 @@ function mediaOrganizerMarkup() {
 function initMediaOrganizer(flow) {
     const { ui } = flow;
     const provider = '光鸭';
-    ui.moveSettings(['mediaSettings'], 'TMDB 设置', '#settingsBasics');
-    ui.moveSettings(['mediaAISettings'], '大模型识别', '#settingsModels');
+    ui.moveSettings('mediaSettings', '影视识别');
+    ui.moveSettings('mediaAISettings', 'AI 设置');
     ui.get('tmdbKey').value = GM_getValue('cross-drive-tmdb-key', '');
     initMovieSearch(ui, (message) => flow.log('影视入库', message), flow.finishMovieImport);
     const storedAI = GM_getValue('cross-drive-media-ai', {});

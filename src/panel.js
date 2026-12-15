@@ -407,7 +407,19 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .workspace-log-header .panel-actions{margin:0 12px 0 auto;gap:6px}
 .workspace-log-header button{padding:4px 8px;font-size:14px}
 :is(#subtitleLog,#movieImportTaskList){flex:1;min-height:0;width:calc(100% - 24px);margin:0 12px 12px;overflow:auto;overscroll-behavior:contain;border:1px solid var(--border);border-radius:7px;background:var(--field)}
-#subtitleLog{resize:none}
+#subtitleDiagnostics{background:var(--surface);width:min(660px,calc(100% - 32px));height:min(560px,calc(100% - 80px));border:1px solid var(--border);border-radius:14px}
+#logFilters{display:flex;gap:4px;padding:0 14px 12px;border-bottom:1px solid var(--border)}
+#logFilters button{padding:5px 14px;border:0;background:transparent;color:var(--muted);font-size:14px}
+#logFilters button[aria-pressed=true]{background:var(--rail);color:var(--text);font-weight:600}
+#logSummary{overflow:auto;padding:8px 16px 16px;font-size:14px;line-height:1.5;overscroll-behavior:contain}
+#logSummary summary{font-weight:600;padding:10px 0;overflow-wrap:anywhere}
+#logSummary details+details{border-top:1px solid var(--border);margin-top:10px}
+.log-entry{display:grid;grid-template-columns:32% 1fr;gap:10px;overflow-wrap:anywhere;padding:7px 10px;font-size:13px;color:var(--muted)}
+.log-entry.issue{background:var(--panel);border-left:3px solid var(--text);color:var(--text)}
+#subtitleLog{resize:none;font:13px/1.65 Consolas,monospace;padding:10px;margin-top:12px}
+.episode-menu{position:fixed;inset:auto;margin:0;padding:5px;background:var(--surface);border:1px solid var(--border);border-radius:10px;box-shadow:0 5px 20px #0002}
+.episode-menu button{display:block;width:100%;border:none;padding:7px 14px;font-size:14px}
+
 @container(max-height:660px){
     .workspace-header{height:50px}
     .workspace-header h2{font-size:18px}
@@ -429,55 +441,35 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 }
 .sync-preview{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:14px;margin-bottom:14px}.sync-preview h4{margin:0 0 8px}.sync-preview p{margin:6px 0}
 .credential-head{display:flex;justify-content:space-between;align-items:center;gap:12px}.credential-head a{font-size:15px;flex-shrink:0}
-#workspaceSettings{--space:clamp(8px,1.65cqh,18px);--control:clamp(32px,5cqh,46px);font-size:clamp(14px,1.22cqw,17px);line-height:1.45;overflow:auto;overscroll-behavior:contain}
-.settings-main{min-width:0;display:grid;grid-template-rows:auto auto 1fr;gap:var(--space);padding:var(--space) var(--pad)}
-.settings-heading,.settings-title,.settings-appearance,.settings-appearance label,.settings-card-title,#workspaceSettings .sync-item h3,#mediaSettings label{display:flex;align-items:center;gap:8px}
-.settings-heading,.settings-appearance,#workspaceSettings .sync-item h3{flex-wrap:wrap}
-.settings-heading h3{margin:0;font-size:1.4em}
-.settings-appearance,#settingsBasics .panel-actions{margin-left:auto}
-.settings-appearance select{width:auto}
-.settings-column{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space)}
-.settings-column:empty,#mediaAIState:empty{display:none}
-#workspaceSettings .sync-item{display:flex;flex-direction:column;min-inline-size:0;margin:0;padding:var(--space) var(--pad);border:1px solid var(--border);border-radius:14px;background:var(--surface)}
-#workspaceSettings .sync-item h3{font-size:1.16em;margin:0 0 calc(var(--space)*.65)}
-.settings-card-title svg{width:1.2em;height:1.2em}
-#workspaceSettings label,#workspaceSettings p{margin:0;overflow-wrap:anywhere}
-#workspaceSettings p,.settings-title small{color:var(--muted);font-size:max(14px,.93em);line-height:1.5}
-#workspaceSettings label:has(>input[type=checkbox]){align-items:center}
-#workspaceSettings input[type=checkbox]{margin:0}
-#workspaceSettings :is(input:not([type=checkbox]),select){min-height:var(--control);padding:4px 9px;margin-top:4px}
-#workspaceSettings :is(.settings-appearance,#mediaSettings) :is(input,select){margin:0}
-#mediaSettings .credential-head{flex:none}
-#workspaceSettings .credential-head{gap:4px 8px;flex-wrap:wrap}
-#workspaceSettings .credential-head a{font-size:14px}
-#workspaceSettings button{min-height:calc(var(--control) - 2px);font-size:clamp(14px,1.12cqw,16px);padding:4px 10px}
-#workspaceSettings .panel-actions{gap:6px;margin-block:0}
-#workspaceSettings :is(#saveMediaKey,#saveMediaAI,#saveSubtitleSettings){background:var(--button);border-color:var(--button);color:var(--button-text);font-weight:600}
-#workspaceSettings :is(#saveMediaKey,#saveMediaAI,#saveSubtitleSettings):hover:not(:disabled){background:var(--button-hover)}
-#settingsModels .sync-item>section{display:grid;flex:1;grid-template-columns:repeat(2,minmax(0,1fr));gap:calc(var(--space)*.62) 12px;grid-auto-rows:max-content;align-content:space-between}
-#settingsModels section>*{grid-column:1/-1;min-width:0}
-#mediaAISettings>label:has(#mediaAIProvider,#mediaAIModelSelect){grid-column:auto}
-#settingsModels section>.panel-actions{order:1;padding-top:var(--space);border-top:1px solid var(--border)}
-#openSubtitlesSettings{padding:calc(var(--space)*.8);border:1px solid var(--border);border-radius:10px;background:var(--panel)}
-#openSubtitlesSettings[open]>*+*,#subtitleAccountSettings[open]>*+*{margin-top:calc(var(--space)*.65)}
-#subtitleAccountSettings>div{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-@container(max-height:760px){
-    #workspaceSettings{--space:8px;--control:32px;font-size:14px}
-    #workspaceSettings .sync-item{padding:8px 12px}
-    #workspaceSettings :is(#subtitleSettings,#mediaAISettings) label:has(>#subtitleLanguage,>#assrtKey,>#openSubtitlesKey,>#mediaAIBase,>#mediaAIKey){display:flex;gap:8px;align-items:center;white-space:nowrap}
-    #workspaceSettings :is(#subtitleSettings,#mediaAISettings) :is(input,select){margin:0}
-    #workspaceSettings #assrtKey{flex:1}
-    #workspaceSettings .credential-head{flex:none}
-    #workspaceSettings button{padding:3px 7px}
-}
-@container(max-width:880px){
-    .settings-column{grid-template-columns:minmax(0,1fr)}
-    .settings-main{grid-template-rows:auto auto auto}
-    .settings-appearance{order:1;width:100%;margin:0}
-    #backToTools{margin-left:auto}
-    #workspaceSettings #mediaSettings label,#workspaceSettings #subtitleSettings label:has(>#assrtKey){display:block}
-    #workspaceSettings .credential-head{white-space:normal}
-}
+#workspaceSettings{grid-template-columns:clamp(150px,17cqw,225px) 1fr;grid-template-rows:minmax(0,1fr);font-size:14px;line-height:1.55;--space:clamp(9px,2.2cqh,22px)}
+.settings-nav{background:var(--panel);border-right:1px solid var(--border);display:flex;flex-direction:column;padding:var(--pad) 12px;gap:5px;overflow:auto}
+.settings-nav h3{font-size:20px;margin:0 10px 14px}
+.settings-nav small{color:var(--muted);margin:8px 10px}
+#workspaceSettings button{padding:7px 12px;font-size:14px}
+.settings-nav button{text-align:left;border-color:transparent;background:transparent}
+.settings-nav button:is(:hover,[aria-pressed=true]){background:var(--surface);border-color:var(--border)}
+.settings-nav button[aria-pressed=true]{font-weight:650}
+#backToTools{margin-top:auto}
+.settings-main{background:var(--surface);overflow:auto;padding:clamp(16px,4cqh,44px) clamp(16px,5cqw,76px);min-width:0}
+.settings-main>section{max-width:860px;margin:auto;display:grid;grid-template-columns:minmax(0,1fr);gap:var(--space);align-content:start}
+.settings-main h3{font-size:20px;display:flex;align-items:center;gap:10px;margin:0 0 4px;padding-bottom:var(--space);border-bottom:1px solid var(--border)}
+.settings-main h3 svg{height:21px;width:21px}
+.settings-main label,.settings-main p{margin:0;overflow-wrap:anywhere}
+.settings-main p,.settings-main small,.settings-main a{color:var(--muted);font-size:13px}
+.settings-main label:not(:has(input[type=checkbox])){display:grid;grid-template-columns:minmax(145px,34%) minmax(0,1fr);align-items:center;gap:16px}
+.settings-main :is(input:not([type=checkbox]),select){width:100%;min-width:0;min-height:36px;margin:0;padding:6px 10px}
+.settings-main label:has(input[type=checkbox]){display:flex;align-items:center;gap:10px}
+.settings-main input[type=checkbox]{margin:0}
+.settings-main .credential-head{flex-wrap:wrap;gap:4px 10px}
+.settings-main .credential-head:has(+input:not(:placeholder-shown))>span:after{content:" · 已填写";font-size:12px;color:var(--muted)}
+.settings-main .panel-actions{order:5;gap:8px;border-top:1px solid var(--border);padding-top:var(--space);margin:0}
+.settings-main :is(#saveMediaKey,#saveMediaAI,#saveSubtitleSettings){background:var(--button);border-color:var(--button);color:var(--button-text);font-weight:600}
+.settings-main details[open]>*+*{margin-top:10px}
+#subtitleAccountSettings>div{display:grid;gap:8px}
+#mediaAISettings:not(:has(#enableMediaAI:checked))>label:not(:has(#enableMediaAI)),#mediaAISettings:not(:has(#enableMediaAI:checked)) :is(#fetchMediaAIModels,#testMediaAI),#subtitleSettings:not(:has(#useOpenSubtitles:checked)) :is(label:has(#openSubtitlesKey),#subtitleAccountSettings),.settings-main p:empty{display:none}
+#settingsFeedback{display:block;margin:14px auto;max-width:860px;color:var(--muted);overflow-wrap:anywhere}
+@container(max-height:660px){#settingsFeedback{margin:4px auto}#workspaceSettings{--space:8px}.settings-main{padding-block:14px}.settings-main :is(input:not([type=checkbox]),select){min-height:32px;padding-block:4px}}
+@container(max-width:720px){#workspaceSettings{grid-template-columns:122px 1fr}.settings-main label:not(:has(input[type=checkbox])){grid-template-columns:1fr;gap:4px}.settings-nav{padding-inline:5px}}
 #toggle{display:grid;place-items:center;width:50px;height:50px;padding:0;border-radius:12px;background:var(--button);color:var(--button-text);box-shadow:0 5px 20px #0003}#toggle:hover:not(:disabled){background:var(--button-hover)}#toggle svg{width:24px;height:24px;pointer-events:none}#toggle[aria-expanded=true]{visibility:hidden}
 @container(max-width:790px){
     .workspace-header,.workspace-body{--surface-pad:12px}
@@ -533,7 +525,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .episode-meter .done{background:var(--text)}
 .episode-meter span{margin-left:6px;white-space:nowrap}
 #subtitleRows .episode-meter #subtitleProgress{margin:0 0 0 8px;line-height:1.5}
-.episode-line{display:grid;align-items:center;grid-template-columns:18px 78px minmax(0,1fr) 14% 11% 80px;gap:12px;padding:7px 12px;border-bottom:1px solid var(--border);font-size:14px;min-height:clamp(38px,5.5cqh,58px)}
+.episode-line{display:grid;align-items:center;grid-template-columns:18px 78px minmax(0,1fr) 14% 11% 80px;gap:12px;padding:7px 12px;border-bottom:1px solid color-mix(in srgb,var(--border) 55%,transparent);font-size:14px;min-height:clamp(38px,5.5cqh,58px)}
 .episode-line:hover,.episode-line:has(:checked){background:var(--panel)}
 .episode-line>span,.episode-line>strong{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .episode-line>strong{font:600 14px Consolas,monospace}
@@ -541,7 +533,9 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .episode-line .state:before{content:"";display:inline-block;width:7px;height:7px;border:1px solid var(--muted);margin-right:6px;border-radius:50%}
 .episode-line .done:before{background:var(--text);border-color:var(--text)}
 .episode-line .state,.episode-line .source{font-size:13px;color:var(--muted)}
-.episode-line .done{color:var(--text)}
+.episode-line .done{color:var(--muted)}
+.episode-line .state:not(.done){font-weight:600;color:var(--text)}
+#subtitleRows .episode-line button[data-more]{border-color:transparent;color:var(--muted);font-weight:bold;letter-spacing:2px}
 #subtitleRows .episode-line button{font-size:13px;padding:4px 8px;margin:0}
 .episode-line.head{position:sticky;top:0;z-index:1;border:0;border-radius:8px;background:var(--panel);font-size:12px;color:var(--muted);min-height:32px}
 .episode-window>.episode-line{min-height:0;height:var(--episode-height);padding-block:2px}
@@ -677,17 +671,18 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
           </section>
             <section id="subtitlePane" class="tool-pane" aria-labelledby="workspaceTitle" tabindex="0"></section>
             <section id="workspaceSettings" class="tool-pane" aria-labelledby="settingsTitle" hidden>
-                <div class="settings-main">
-                    <div class="settings-heading">
-                        <div class="settings-title"><h3 id="settingsTitle" tabindex="-1">设置</h3><small>v${VERSION}</small></div>
-                        <div class="settings-appearance">
+                <nav class="settings-nav" aria-label="设置分类">
+<h3 id="settingsTitle" tabindex="-1">设置</h3>
+<button aria-controls="appearanceSettings">常规</button>
+<button aria-controls="subtitleSettings">字幕来源</button>
+<button aria-controls="mediaSettings">影视识别</button>
+<button aria-controls="mediaAISettings">AI 设置</button>
+<button aria-controls="cacheSettings">缓存管理</button>
+<button id="backToTools" type="button">返回工作区</button><small>v${VERSION}</small></nav>
+<div class="settings-main"><section id="appearanceSettings"><h3>常规</h3>
                             <label>窗口尺寸<select id="workspaceSize"><option value="960x600">960 × 600</option><option value="1280x800" selected>1280 × 800（默认）</option><option value="1440x900">1440 × 900</option><option value="1600x1000">1600 × 1000</option></select></label>
                             <label>外观<select id="theme"><option value="auto">跟随页面</option><option value="light">浅色</option><option value="dark">深色</option></select></label>
-                        </div>
-                        <button id="backToTools" type="button">返回影视整理</button>
-                    </div>
-                    <div class="settings-column" id="settingsBasics"></div>
-                    <div class="settings-column" id="settingsModels"></div>
+</section><output id="settingsFeedback"></output>
                 </div>
             </section>
         </div></div></div>`;
@@ -875,6 +870,11 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             if (!overlay.hidden && event.key === 'Escape') {
                 event.preventDefault();
                 event.stopPropagation();
+                const menu = root.querySelector('.episode-menu');
+                if (menu?.hidePopover && menu.matches(':popover-open')) {
+                    menu.hidePopover();
+                    return;
+                }
                 if (openUtility) {
                     const { button } = openUtility;
                     closeUtility();
@@ -884,6 +884,23 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         });
         document.body.appendChild(host);
         bindPanelTheme(host, root);
+        const categories = settings.querySelectorAll('.settings-nav [aria-controls]');
+        const settingsMain = settings.querySelector('.settings-main');
+        const feedback = settings.querySelector('#settingsFeedback');
+        let currentCategory = 'appearanceSettings';
+        const chooseCategory = (name) => {
+            currentCategory = name;
+            for (const button of categories) {
+                const id = button.getAttribute('aria-controls');
+                button.setAttribute('aria-pressed', String(name === id));
+            }
+            for (const section of settingsMain.children)
+                if (section.tagName === 'SECTION') section.hidden = section.id !== name;
+            feedback.textContent = '';
+            settingsMain.scrollTop = 0;
+        };
+        for (const button of categories)
+            button.onclick = () => chooseCategory(button.getAttribute('aria-controls'));
         const openSettings = (name) => {
             closeUtility();
             pane.hidden = true;
@@ -891,11 +908,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             movieSearch.hidden = true;
             settingsButton.setAttribute('aria-expanded', 'true');
             root.querySelector('#settingsTitle').focus({ preventScroll: true });
-            const detail = name && root.querySelector('#' + name);
-            if (detail) {
-                if (detail.tagName === 'DETAILS') detail.open = true;
-                detail.scrollIntoView?.({ block: 'nearest' });
-            }
+            chooseCategory(name || currentCategory);
         };
         settingsButton.onclick = () => {
             if (settings.hidden) openSettings();
@@ -1012,7 +1025,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             };
         }
         const elements = new Map();
-        const settingsSections = [];
+
         const ui = {
             movieSearch,
             showOrganizer: () => showView(organizer),
@@ -1026,9 +1039,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                         name,
                         pane.querySelector('#' + name) ||
                             diagnostics?.querySelector('#' + name) ||
-                            settingsSections
-                                .map((section) => section.querySelector('#' + name))
-                                .find(Boolean) ||
+                            settings.querySelector('#' + name) ||
                             (['toggle', 'theme'].includes(name) ? root.querySelector('#' + name) : null)
                     );
                 return elements.get(name);
@@ -1036,33 +1047,26 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             onActivate: (callback) => {
                 onActivate = callback;
             },
-            moveSettings: (ids, headingTitle, destination = '#settingsBasics') => {
-                const section = document.createElement('fieldset');
-                section.className = 'sync-item';
-                section.style.minWidth = '0';
+            moveSettings: (id, title) => {
+                const section = ui.get(id);
                 const heading = document.createElement('h3');
-                const headingLabel = document.createElement('span');
-                headingLabel.className = 'settings-card-title';
-                headingLabel.textContent = headingTitle;
-                const glyph = {
-                    cacheSettings: 'storage',
-                    mediaSettings: 'key-round',
-                    mediaAISettings: 'cpu',
-                    subtitleSettings: 'languages',
-                }[ids[0]];
-                if (glyph) headingLabel.prepend(workspaceIcon(glyph));
-                heading.append(headingLabel);
-                section.appendChild(heading);
-                const content = ids.map((name) => ui.get(name));
-                for (const element of content) section.appendChild(element);
-                if (destination === '#settingsBasics') {
-                    const actions = content
-                        .map((element) => element.querySelector('.panel-actions'))
-                        .find(Boolean);
-                    if (actions) heading.append(actions);
-                }
-                settingsSections.push(section);
-                root.querySelector(destination).appendChild(section);
+                heading.textContent = title;
+                heading.prepend(
+                    workspaceIcon(
+                        {
+                            cacheSettings: 'storage',
+                            mediaSettings: 'key-round',
+                            mediaAISettings: 'cpu',
+                            subtitleSettings: 'languages',
+                        }[id]
+                    )
+                );
+                section.prepend(heading);
+                section.hidden = true;
+                feedback.before(section);
+            },
+            settingsFeedback: (text) => {
+                if (!settings.hidden) feedback.textContent = text;
             },
             openSettings,
             busy: (value) => {

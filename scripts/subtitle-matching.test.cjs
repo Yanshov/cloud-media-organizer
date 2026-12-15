@@ -16,7 +16,7 @@ function loadMatcher(storage = new Map(), fetchRequest = fetch, binaryRequest, e
     const matcher = vm.runInNewContext(
         '(() => {\n' +
             body +
-            '\nreturn { subtitleValidateContent,createSearchClient,subtitleRequestPool,subtitleCandidateArchive,subtitleScore,seasonSubtitleTeam,downloadPanelSubtitle,searchSubtitleSources,subtitleImportPreference, createMovieImportQueue, createMovieImportProcessor,  subtitle3dIssue, subtitleCandidateFilter, subtitleAICandidate, subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaCoversSelectedSeason, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, cachedDriveChildren, sharePendingDirectoryReads, mediaClassificationRoot, mediaDestinationConflict, prepareSeasonSubtitleWrites, mediaOrganizerWriter, executeMediaRenameWave, mediaSubtitleLinks, mediaFileHistory, mediaRecords, inspectExistingSubtitles, subtitleCoverageState, subtitleCoveredForLanguage, subtitleCanSupplement, subtitleOrganizeHints, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, inferMediaTrailingEpisodes, mediaShorterTitles, searchImportWorks, initMovieSearch, selectMovieRelease, importMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
+            '\nreturn { diagnosticSummary, diagnosticGroups, shortEpisodeName, subtitleValidateContent,createSearchClient,subtitleRequestPool,subtitleCandidateArchive,subtitleScore,seasonSubtitleTeam,downloadPanelSubtitle,searchSubtitleSources,subtitleImportPreference, createMovieImportQueue, createMovieImportProcessor,  subtitle3dIssue, subtitleCandidateFilter, subtitleAICandidate, subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaCoversSelectedSeason, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, cachedDriveChildren, sharePendingDirectoryReads, mediaClassificationRoot, mediaDestinationConflict, prepareSeasonSubtitleWrites, mediaOrganizerWriter, executeMediaRenameWave, mediaSubtitleLinks, mediaFileHistory, mediaRecords, inspectExistingSubtitles, subtitleCoverageState, subtitleCoveredForLanguage, subtitleCanSupplement, subtitleOrganizeHints, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, inferMediaTrailingEpisodes, mediaShorterTitles, searchImportWorks, initMovieSearch, selectMovieRelease, importMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
         {
             window: { fetch: fetchRequest },
             AbortController,
@@ -4499,4 +4499,38 @@ test('danmaku content falls back to a normal candidate and is not counted as exi
     );
     assert.equal(calls, 2);
     assert.equal(chosen.candidate, files[1]);
+});
+test('log summary separates task runs, groups repeated episode failures and keeps raw lines', () => {
+    const { diagnosticSummary, diagnosticGroups } = loadMatcher();
+    const batch =
+        '目录字幕检查（视频） · 总量 24 · 上限 8 · 峰值 8 · 耗时 0.86 秒 · 成功 24 · 失败 0 · 跳过 0 · 未派发 0 · 超时 0 · 限流 0';
+    const ok = diagnosticSummary('批量统计', batch);
+    assert.equal(ok.kind, 'ok');
+    assert.equal(ok.title, '目录字幕检查');
+    assert.equal(diagnosticSummary('批量统计', batch.replace('失败 0', '失败 1')).kind, 'issue');
+    assert.equal(diagnosticSummary('批量统计', batch.replace('总量 24', '总量 0')), null);
+    const task = {};
+    const records = ['12', '15'].map((n) => {
+        const line = '龙门镖局.S01E' + n + '.mp4 · 未找到匹配字幕';
+        return { task, line, summary: diagnosticSummary('补齐未完成', line) };
+    });
+    records.push({ ...records[0], task: {} }, { task, line: batch, summary: ok });
+    const groups = diagnosticGroups(records, 'issue');
+    assert.equal(groups.length, 2);
+    assert.equal(groups[1][1].size, 1);
+    const result = [...groups[1][1].values()][0];
+    assert.deepEqual([...result.episodes], ['S01E12', 'S01E15']);
+    assert.equal(result.lines.length, 2);
+    assert.equal(diagnosticGroups(records, 'ok').length, 1);
+});
+test('short display names preserve original names for duplicate episodes', () => {
+    const { shortEpisodeName } = loadMatcher();
+    const row = {
+        node: { name: '石纪元 - S03E01 - 新世界地图.mkv' },
+        parsed: { query: '石纪元', episode: 1 },
+    };
+    assert.equal(shortEpisodeName(row, false), '新世界地图');
+    assert.equal(shortEpisodeName(row, true), row.node.name);
+    row.node.name = '石纪元.S03E01.1080p.WEB.mkv';
+    assert.equal(shortEpisodeName(row, false), '石纪元 · 1080p');
 });

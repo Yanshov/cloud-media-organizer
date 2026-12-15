@@ -552,6 +552,76 @@ function initMergedMedia() {
     initSubtitles(flow);
     initMediaOrganizer(flow);
 }
+function diagnosticSummary(event, message) {
+    const batch = /^(.*?) · 总量 (\d+) · .*?耗时 ([\d.]+) 秒 · 成功 (\d+) · 失败 (\d+) · 跳过 (\d+)/.exec(
+        message
+    );
+    if (batch) {
+        const [, stage, total, time, success, failed, skipped] = batch;
+        if (total === '0') return null;
+        const issues = message.match(/(?:未派发|超时|限流) [1-9]\d*/g) || [];
+        const hasIssues = issues.length > 0 || +failed > 0;
+        if (+failed) issues.unshift('失败 ' + failed);
+        if (+skipped) issues.push('跳过 ' + skipped);
+        return {
+            kind: hasIssues ? 'issue' : +success ? 'ok' : 'info',
+            title: stage.replace(/（[^）]*）$/, ''),
+            detail: [success + '/' + total, ...issues, time + ' 秒'].join(' · '),
+        };
+    }
+    if (
+        [
+            '现有字幕确认',
+            '已核验记录复用',
+            '检查文件',
+            '识别记录',
+            '现有字幕',
+            '正文检查',
+            '字幕时长',
+            '字幕解码',
+        ].includes(event)
+    )
+        return null;
+    const text = event + ' ' + message;
+    const issue =
+        /失败(?!\s*0\b)|未通过|未完成|待确认|中断|未发现可用|连接错误|出错|异常|冲突|无法|不一致|无效|未找到|超时(?!\s*0\b)|HTTP [45]\d\d|Failed to fetch/i.test(
+            text
+        );
+    if (!issue && !/成功|已删除|已完成|已确认|结束|结果|字幕检查|目录扫描|预览就绪|已清空/.test(text))
+        return null;
+    if (!issue && /成功$|已删除$/.test(event)) return { kind: 'ok', title: event, detail: '已完成' };
+    return {
+        kind: issue ? 'issue' : /成功|已删除|已完成/.test(text) ? 'ok' : 'info',
+        title: event,
+        detail: message,
+    };
+}
+function diagnosticGroups(records, filter) {
+    const groups = new Map();
+    for (const { task, summary, line } of records) {
+        if (!summary || (filter !== 'all' && filter !== summary.kind)) continue;
+        if (!groups.has(task)) groups.set(task, new Map());
+        const items = groups.get(task);
+        const detail =
+            summary.kind === 'issue'
+                ? summary.detail.replace(/^.*?(?:S\d{1,3})?E\d{1,4}\b[^·]*?\.([a-z0-9]{2,4})\s*·\s*/i, '')
+                : summary.detail;
+        const key = JSON.stringify([summary.kind, summary.title, detail]);
+        if (!items.has(key)) items.set(key, { ...summary, detail, episodes: new Set(), lines: [] });
+        const item = items.get(key);
+        const episode = summary.kind === 'issue' && summary.detail.match(/(?:S\d{1,3})?E\d{1,4}\b/i)?.[0];
+        if (episode && detail !== summary.detail) item.episodes.add(episode);
+        item.lines.push(line);
+    }
+    return [...groups].reverse();
+}
+function shortEpisodeName(row, duplicate) {
+    const name = row.node.name;
+    if (duplicate || !row.parsed.query || row.parsed.episode == null) return name;
+    const quality = name.match(/(?:^|[^a-z0-9])(2160p|1080p|720p|4k|8k)(?=$|[^a-z0-9])/i)?.[1];
+    const title = name.replace(/\.[^.]+$/, '').split(/(?:S\d{1,3})?E\d{1,4}\s*[-–—]\s*/i)[1];
+    return [title || row.parsed.query, quality].filter(Boolean).join(' · ');
+}
 /** Initializes subtitle controls within the shared media organizer. */
 function initSubtitles(flow) {
     const ui = makePanel(
@@ -572,14 +642,13 @@ function initSubtitles(flow) {
             </div>
             <details id="subtitleDeletePreview" name="subtitleFooter" hidden><summary id="subtitleDeleteHeading">确认删除清单</summary><div id="subtitleDeleteList" style="white-space:pre-wrap"></div><div class="panel-actions"><button id="confirmSubtitleDeletes">确认并移入回收站</button><button id="cancelSubtitleDeletes">取消</button></div></details>
             <section id="subtitleSettings" title="ZIP、RAR 只提取通过核验的文本字幕。">
-            <label><input id="useThunder" type="checkbox" checked>迅雷 · 按片名搜索（免 Key，免费）</label>
-            <label><span class="credential-head"><span>射手网整季搜索 Token（可选）</span><a href="https://assrt.net/usercp.php" target="_blank" rel="noopener noreferrer">assrt.net ↗</a></span><input id="assrtKey" type="password" autocomplete="off"></label>
+            <label><input id="useThunder" type="checkbox" checked>迅雷</label>
+            <label><span class="credential-head"><span>射手网 Token</span><a href="https://assrt.net/usercp.php" target="_blank" rel="noopener noreferrer">assrt.net ↗</a></span><input id="assrtKey" placeholder="选填，填写后启用整季搜索" type="password" autocomplete="off"></label>
             <label>字幕语言<select id="subtitleLanguage" title="按发行版本、同季字幕组、字幕包、时长和语言综合选择。"><option value="zh-cn,zh-tw,zh">中文（简体 / 繁体）</option><option value="zh-cn">简体中文</option><option value="zh-tw">繁体中文</option><option value="en">英文</option></select></label>
-            <details id="openSubtitlesSettings" open><summary>OpenSubtitles · 账号与 API</summary>
-            <label><input id="useOpenSubtitles" type="checkbox">启用搜索</label>
-            <label><span class="credential-head"><span>API Key</span><a href="https://www.opensubtitles.com/en/consumers" target="_blank" rel="noopener noreferrer">获取 API ↗</a></span><input id="openSubtitlesKey" type="password" autocomplete="off"></label>
+
+            <label><input id="useOpenSubtitles" type="checkbox">OpenSubtitles</label>
+            <label><span class="credential-head"><span>API Key</span><a href="https://www.opensubtitles.com/en/consumers" target="_blank" rel="noopener noreferrer">获取 API ↗</a></span><input id="openSubtitlesKey" placeholder="API Key" type="password" autocomplete="off"></label>
             <details id="subtitleAccountSettings"><summary title="提高下载配额">账号登录</summary><div><label>用户名<input id="subtitleUsername" autocomplete="off"></label><label>密码<input id="subtitlePassword" type="password" autocomplete="off"></label></div><button id="loginSubtitles">登录</button><p id="subtitleLoginState">密码不保存；令牌仅当前页面有效。</p></details>
-            </details>
             <div class="panel-actions"><button id="saveSubtitleSettings">保存设置</button><button id="forgetSubtitleKey">清除凭证</button></div>
             </section>
             <section id="cacheSettings">
@@ -587,14 +656,16 @@ function initSubtitles(flow) {
             <div class="panel-actions"><button id="clearAppCache" type="button">清理缓存</button><span id="cacheClearState" role="status" aria-live="polite"></span></div>
             </section>
             <section id="subtitleDiagnostics" class="workspace-card workspace-utility" aria-labelledby="subtitleDiagnosticsTitle" tabindex="-1" hidden>
-                <div class="workspace-log-header"><h3 id="subtitleDiagnosticsTitle" class="workspace-card-title">日志</h3><div class="panel-actions"><button id="copySubtitleLog">复制日志</button><button id="clearSubtitleLog">清空日志</button></div></div>
-                <textarea id="subtitleLog" readonly spellcheck="false" aria-label="字幕运行日志"></textarea>
+                <div class="workspace-log-header"><h3 id="subtitleDiagnosticsTitle" class="workspace-card-title">日志</h3><div class="panel-actions"><button id="copySubtitleLog">复制完整日志</button><button id="clearSubtitleLog">清空日志</button></div></div>
+<div id="logFilters"><button data-view="all" aria-pressed="true">概览</button><button data-view="issue">异常</button><button data-view="ok">成功</button><button data-view="raw">详细</button></div>
+<div id="logSummary" tabindex="0"></div>
+                <textarea hidden id="subtitleLog" readonly spellcheck="false" aria-label="字幕运行日志"></textarea>
             </section>
 `,
         'subtitle'
     );
-    ui.moveSettings(['subtitleSettings'], '字幕来源与设置', '#settingsModels');
-    ui.moveSettings(['cacheSettings'], '缓存管理', '#settingsBasics');
+    ui.moveSettings('subtitleSettings', '字幕来源');
+    ui.moveSettings('cacheSettings', '缓存管理');
     let inventory = [],
         drive = null,
         subtitleContext = null,
@@ -654,7 +725,9 @@ function initSubtitles(flow) {
     };
     const progressText = ui.get('subtitleProgress');
     const status = (text) => {
-        progressText.title = progressText.textContent = safeDiagnostic(text);
+        const clean = safeDiagnostic(text);
+        ui.settingsFeedback(clean);
+        progressText.title = progressText.textContent = clean;
     };
     const clearDeletePreview = () => {
         deletePlan = null;
@@ -664,13 +737,23 @@ function initSubtitles(flow) {
         ui.get('subtitleDeleteList').textContent = '';
     };
     const logLines = [];
+    const newTask = () => ({ time: new Date().toLocaleTimeString(), start: Date.now() });
+    let task = newTask(),
+        searchTask = newTask();
     const diag = (event, detail = '') => {
         const message = safeDiagnostic(detail);
         const line = `${new Date().toLocaleTimeString()} [${event}]${message ? ' ' + message : ''}`;
-        logLines.push(line);
+        if (event === '影视入库' && message.startsWith('搜索作品 · ')) searchTask = newTask();
+        const group = event === '影视入库' ? searchTask : task;
+        group.name ||= event === '影视入库' ? message.split(' · ').slice(0, 2).join(' · ') : event;
+        if (event === '检查文件' && !group.work) {
+            group.work = true;
+            group.name = '影视整理 · ' + (message.split('/').at(-2) || '选区');
+        }
+        logLines.push({ line, task: group, summary: diagnosticSummary(event, message) });
         if (logLines.length > 2000) {
             const oldest = logLines.findIndex(
-                (line) => !/\[(批量统计|检查开始|字幕检查|检查复用)\]/.test(line)
+                ({ line }) => !/\[(批量统计|检查开始|字幕检查|检查复用)\]/.test(line)
             );
             logLines.splice(Math.max(0, oldest), 1);
         }
@@ -1052,6 +1135,39 @@ function initSubtitles(flow) {
             }
         host.append(box);
     };
+    const episodeMenu = document.createElement('div');
+    episodeMenu.className = 'episode-menu';
+    episodeMenu.popover = 'auto';
+    results.after(episodeMenu);
+    const episodeActions = (button, row) => {
+        const make = (label, action) => {
+            const item = document.createElement('button');
+            item.textContent = label;
+            item.onclick = () => {
+                episodeMenu.hidePopover();
+                if (!busy) action();
+            };
+            return item;
+        };
+        episodeMenu.replaceChildren(
+            make('另找字幕', () => runSubtitleSearch(row)),
+            make('复制文件名', async () => {
+                try {
+                    await navigator.clipboard.writeText(row.node.name);
+                    status('已复制文件名');
+                } catch {
+                    status('复制失败，请检查剪贴板权限');
+                }
+            })
+        );
+        episodeMenu.showPopover();
+        const rect = button.getBoundingClientRect();
+        episodeMenu.style.left = Math.max(0, rect.right - episodeMenu.offsetWidth) + 'px';
+        episodeMenu.style.top =
+            (rect.bottom + episodeMenu.offsetHeight > window.innerHeight
+                ? rect.top - episodeMenu.offsetHeight
+                : rect.bottom) + 'px';
+    };
     const seasonFilters = new Map();
     const episodeNodes = new Map();
     const episodeWindows = new Map();
@@ -1068,6 +1184,12 @@ function initSubtitles(flow) {
     if (typeof ResizeObserver === 'function') new ResizeObserver(refreshEpisodes).observe(results);
     function seasonList(box, rows, states, pendingFill) {
         const key = rows[0].groupKey;
+        const episodes = new Set(),
+            duplicates = new Set();
+        for (const { parsed } of rows) {
+            if (episodes.has(parsed.episode)) duplicates.add(parsed.episode);
+            episodes.add(parsed.episode);
+        }
         const make = (parent, tag, text = '', cls = '') => {
             const el = document.createElement(tag);
             if (cls) el.className = cls;
@@ -1208,12 +1330,17 @@ function initSubtitles(flow) {
                 check.disabled = busy || !allowed.has(row);
                 check.checked = selection.has(row);
                 make(line, 'strong', id).title = id;
-                make(line, 'span', row.node.name).title = row.path || row.node.name;
+                make(line, 'span', shortEpisodeName(row, duplicates.has(p.episode))).title =
+                    row.path || row.node.name;
                 const badge = make(line, 'span', label, 'state' + (state === 'complete' ? ' done' : ''));
                 badge.title = reason ? safeDiagnostic(reason) : label;
                 make(line, 'span', source, 'source').title = source;
                 if (canSearch) {
-                    const action = make(line, 'button', actionText);
+                    const more = state === 'complete' && !!episodeMenu.showPopover;
+                    const action = make(line, 'button', more ? '···' : actionText);
+                    action.title = actionText;
+                    action.setAttribute('aria-label', id + ' ' + actionText);
+                    if (more) action.dataset.more = 'true';
                     action.type = 'button';
                     action.disabled = busy;
                     action.dataset.index = i;
@@ -1279,7 +1406,11 @@ function initSubtitles(flow) {
             update();
         };
         list.onclick = ({ target }) => {
-            if (target.tagName === 'BUTTON' && !busy) runSubtitleSearch(entries[target.dataset.index].row);
+            if (target.tagName !== 'BUTTON' || busy) return;
+            if (target.dataset.more) {
+                const row = entries[target.dataset.index].row;
+                episodeActions(target, row);
+            } else runSubtitleSearch(entries[target.dataset.index].row);
         };
         draw(saved?.filter && count(saved.filter) ? saved.filter : '');
     }
@@ -1321,6 +1452,7 @@ function initSubtitles(flow) {
             summary.textContent = messages.join(' · ');
             footer.prepend(summary);
         };
+        if (episodeMenu.hidePopover && episodeMenu.matches(':popover-open')) episodeMenu.hidePopover();
         episodeWindows.clear();
         host.replaceChildren();
         const renderRow = (row, mode) => {
@@ -2980,6 +3112,8 @@ function initSubtitles(flow) {
     };
     ui.get('clearSubtitleLog').onclick = () => {
         logLines.length = 0;
+        task = newTask();
+        searchTask = newTask();
         ui.get('subtitleLog').value = '';
         diag('日志', '已清空');
     };
@@ -3068,7 +3202,7 @@ function initSubtitles(flow) {
         }, true);
     ui.get('copySubtitleLog').onclick = async () => {
         try {
-            await navigator.clipboard.writeText(logLines.join('\n') || '（暂无字幕运行日志）');
+            await navigator.clipboard.writeText(rawLog() || '（暂无字幕运行日志）');
             status('运行日志已复制。');
         } catch (error) {
             status('复制日志失败：' + error.message);
@@ -3090,23 +3224,94 @@ function initSubtitles(flow) {
     };
     flow.run = createPanelTask(ui, (busy, stoppable) => {
         active = busy;
+        if (!busy) task.elapsed = ((Date.now() - task.start) / 1000).toFixed(1) + ' 秒';
         if (busy) {
+            task = newTask();
             stopped = false;
             cancelled = false;
         }
         for (const setControls of flow.controls) setControls(busy, stoppable);
         flow.writeLog();
     });
+    const logBox = ui.get('subtitleLog'),
+        summaryBox = ui.get('logSummary'),
+        filters = ui.get('logFilters');
+    let filter = 'all';
+    const rawLog = () => logLines.map((record) => record.line).join('\n');
+    filters.onclick = ({ target }) => {
+        if (!target.dataset.view) return;
+        filter = target.dataset.view;
+        for (const button of filters.children) button.setAttribute('aria-pressed', String(button === target));
+        summaryBox.scrollTop = 0;
+        flow.writeLog();
+    };
     flow.writeLog = () => {
         logQueued = false;
-        const box = ui.get('subtitleLog');
-        if (box.closest('#subtitleDiagnostics')?.hidden) return;
-        box.value = logLines.join('\n');
-        box.scrollTop = box.scrollHeight;
+        if (logBox.closest('#subtitleDiagnostics')?.hidden) return;
+        logBox.hidden = filter !== 'raw';
+        summaryBox.hidden = !logBox.hidden;
+        if (!logBox.hidden) {
+            const follow = logBox.scrollHeight - logBox.clientHeight - logBox.scrollTop < 20;
+            logBox.value = rawLog();
+            if (follow) logBox.scrollTop = logBox.scrollHeight;
+            return;
+        }
+        const fragment = document.createDocumentFragment();
+        const add = (parent, tag, text) => {
+            const el = document.createElement(tag);
+            el.textContent = text;
+            parent.append(el);
+            return el;
+        };
+        for (const [task, items] of diagnosticGroups(logLines, filter)) {
+            const count = [...items.values()].filter((item) => item.kind === 'issue').length;
+            const group = add(fragment, 'details', '');
+            group.open =
+                task.open?.[filter] ?? (!!count || filter !== 'all' || fragment.childElementCount === 1);
+            const header = add(
+                group,
+                'summary',
+                [task.time, task.name || '运行记录', count ? '异常 ' + count : '', task.elapsed]
+                    .filter(Boolean)
+                    .join(' · ')
+            );
+            header.onclick = () => {
+                task.open ||= {};
+                task.open[filter] = !group.open;
+            };
+            for (const item of items.values()) {
+                const row = add(group, 'div', '');
+                row.className = 'log-entry ' + item.kind;
+                add(row, 'b', { ok: '✓ ', issue: '! ', info: '· ' }[item.kind] + item.title);
+                const episodes = [...item.episodes];
+                const prefix = episodes.length
+                    ? episodes.slice(0, 5).join('、') + (episodes.length > 5 ? ' 等' : '') + ' · '
+                    : '';
+                add(
+                    row,
+                    'span',
+                    prefix + item.detail + (item.lines.length > 1 ? ' × ' + item.lines.length : '')
+                );
+                row.title = item.lines[0];
+            }
+        }
+        if (!fragment.childElementCount)
+            add(
+                fragment,
+                'p',
+                filter === 'issue'
+                    ? '暂无异常'
+                    : filter === 'ok'
+                      ? '暂无成功记录'
+                      : logLines.length
+                        ? '处理中，详细日志可查看每一步。'
+                        : '暂无运行记录'
+            );
+        summaryBox.replaceChildren(fragment);
     };
     ui.onOpenDiagnostics = flow.writeLog;
     flow.flushLog = () => {
-        if (logQueued) return;
+        if (logQueued || logBox.closest('#subtitleDiagnostics')?.hidden) return;
         logQueued = true;
         const flush = () => {
             if (logQueued) flow.writeLog();
