@@ -1367,6 +1367,19 @@ async function searchSubtitleSources(row, config, service, log = () => {}, check
     }
     const title = subtitleQueryTitle(row.parsed.query, row.parsed.year);
     const languageChecked = new Set();
+    const englishSamples = new Map();
+    const verifyService = config.englishFolder
+        ? {
+              fetchFile: async (candidate, ...args) => {
+                  const file = await service.fetchFile(candidate, ...args);
+                  if (!candidate.language && file.bytes.length <= 512 * 1024) {
+                      englishSamples.set(candidate, file);
+                      evict(englishSamples, 6);
+                  }
+                  return file;
+              },
+          }
+        : service;
     const rejectedLanguage = new Set();
     const keepLanguage = (candidate) => {
         if (
@@ -1418,7 +1431,7 @@ async function searchSubtitleSources(row, config, service, log = () => {}, check
                     selection,
                     candidate,
                     config,
-                    service,
+                    verifyService,
                     (phase, message) => log(phase, `${row.node.name} · ${message}`),
                     check,
                     true
@@ -1446,6 +1459,7 @@ async function searchSubtitleSources(row, config, service, log = () => {}, check
                     rejectedLanguage.add(candidate);
                     selection.candidates = selection.candidates.filter((item) => item !== candidate);
                 }
+                if (config.englishFolder && !candidate.language) row.englishCandidates.push(candidate);
                 candidate.matchReason = subtitleDiagnosticText(error.message, config);
                 log('候选语言未通过', `${row.node.name} · ${candidate.name} · ${candidate.matchReason}`);
                 if (error.downloadPaused || subtitleSourcePaused(error)) break;
@@ -1698,6 +1712,6 @@ async function searchSubtitleSources(row, config, service, log = () => {}, check
     check();
     selectSubtitleCandidate(row, config.language);
     row.searchMessage = subtitleSearchMessage(row);
-    if (!resume && config.englishFolder && subtitleSearchState(row) === 'notFound')
-        await exportEnglishSubtitle(row, config, service, log, check);
+    if (!resume && !row.selectedCandidate && (config.englishFolder || config.englishEnabled))
+        await exportEnglishSubtitle(row, config, service, log, check, englishSamples);
 }

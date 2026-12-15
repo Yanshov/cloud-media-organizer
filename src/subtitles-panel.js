@@ -690,8 +690,13 @@ function initSubtitles(flow) {
     ui.get('useThunder').checked = prefs.thunder !== false;
     ui.get('assrtKey').value = prefs.assrtKey || '';
     let englishFolder = null;
+    const rememberEnglish = (enabled) => GM_setValue('cmo-local-english-enabled', enabled);
     const enableEnglish = ui.get('saveEnglish');
     const directoryLabel = ui.get('englishDirectoryName');
+    if (GM_getValue('cmo-local-english-enabled', false)) {
+        enableEnglish.checked = true;
+        directoryLabel.textContent = '请重新选择文件夹授权';
+    }
     const pickEnglishFolder = async () => {
         try {
             if (!window.showDirectoryPicker) throw new Error('请使用支持选择本地文件夹的 Chrome 或 Edge');
@@ -703,15 +708,18 @@ function initSubtitles(flow) {
         } catch (error) {
             if (error.name !== 'AbortError') ui.settingsFeedback('目录选择失败 · ' + error.message);
         }
-        enableEnglish.checked = !!englishFolder;
+        enableEnglish.checked = !!englishFolder || enableEnglish.checked;
+        rememberEnglish(enableEnglish.checked);
+        if (!englishFolder && enableEnglish.checked) directoryLabel.textContent = '未授权，请选择文件夹';
     };
     ui.get('englishDirectory').onclick = pickEnglishFolder;
     enableEnglish.onchange = () => {
         if (enableEnglish.checked) return pickEnglishFolder();
         englishFolder = null;
+        rememberEnglish(false);
         directoryLabel.textContent = '仅当前页面有效';
     };
-    const searchSettings = () => ({ ...settings(), englishFolder });
+    const searchSettings = () => ({ ...settings(), englishFolder, englishEnabled: enableEnglish.checked });
     const settings = () => ({
         assrtKey: ui.get('assrtKey').value.trim(),
         key: ui.get('openSubtitlesKey').value.trim(),
@@ -1256,7 +1264,6 @@ function initSubtitles(flow) {
             options.set(state, label);
             counts.set(state, count(state) + 1);
         }
-        make(summary, 'span', '已有字幕 ' + count('complete') + ' / ' + entries.length);
         for (const [state, label] of options) {
             const n = state ? count(state) : entries.length;
             if (!n) continue;
@@ -2230,6 +2237,14 @@ function initSubtitles(flow) {
         preparedCandidates.clear();
         config.preparedCandidates = preparedCandidates;
         config.videoCid = drive?.videoCid;
+        diag(
+            '本地英文字幕',
+            config.englishFolder
+                ? '已选择目录 · ' + config.englishFolder.name
+                : config.englishEnabled
+                  ? '未授权，请到字幕来源重新选择文件夹'
+                  : '未开启，可在字幕来源选择本地目录'
+        );
         if (!config.assrtKey && !config.thunder && !(config.open && config.key)) {
             ui.openSettings('subtitleSettings');
             status('请启用迅雷免 Key 搜索，或配置其他字幕来源。');

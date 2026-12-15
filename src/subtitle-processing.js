@@ -104,6 +104,9 @@ const englishLabels = {
     exists: '本地已有英文',
     failed: '英文保存失败',
     missing: '未找到英文',
+    permission: '目录未授权',
+    download: '英文下载失败',
+    invalid: '英文核验未过',
 };
 function englishSummary(rows) {
     const counts = new Map();
@@ -139,14 +142,13 @@ function englishExportPath(parsed) {
     };
 }
 
-async function exportEnglishSubtitle(row, config, service, log, check) {
+async function exportEnglishSubtitle(row, config, service, log, check, samples = new Map()) {
     const root = config.englishFolder;
     if (
-        !root ||
+        (!root && !config.englishEnabled) ||
         row.englishResult ||
         row.selectedCandidate ||
         subtitleCoveredForLanguage(row, CHINESE_SUBTITLES) ||
-        row.candidates?.some((c) => !c.downloadFailed) ||
         row.coverageUnconfirmed
     )
         return;
@@ -158,6 +160,7 @@ async function exportEnglishSubtitle(row, config, service, log, check) {
         row.englishDetail = message;
         log('本地英文字幕', row.node.name + ' · ' + message);
     };
+    if (!root) return report('permission', '请到设置 → 字幕来源选择本地文件夹');
     try {
         await enqueueByKey(englishExports, [...folders, stem].join('/').toLowerCase(), async () => {
             check();
@@ -186,16 +189,25 @@ async function exportEnglishSubtitle(row, config, service, log, check) {
             const english = { ...config, language: 'en' };
             const score = (c) => (c.ext === 'srt' ? 100 : 0) + subtitleScore(row, c, 'en');
             const tried = new Set();
-            let best;
+            let best, downloadError, invalid;
             const choose = async (candidates) => {
                 for (const c of candidates
                     .filter(
                         (c) =>
-                            c.language === 'en' &&
+                            (!c.language || c.language === 'en') &&
                             !c.bilingual &&
                             !c.hardMismatch &&
                             !c.opaque &&
-                            (c.identityMatched || c.titleMatched) &&
+                            (c.identityMatched ||
+                                c.titleMatched ||
+                                (row.parsed.tv &&
+                                    c.language === 'en' &&
+                                    /^[A-Z]{2,5}-\d+ \d+ /i.test(c.name) &&
+                                    subtitleCandidateFilter(
+                                        row.parsed,
+                                        [],
+                                        c.name.replace(/^[A-Z]{2,5}-\d+ \d+ /i, '')
+                                    ).titleMatched)) &&
                             !subtitleCandidateFormatIssue(c) &&
                             ['srt', 'ass', 'ssa', 'vtt'].includes(c.ext) &&
                             (!row.parsed.tv ||
@@ -206,15 +218,35 @@ async function exportEnglishSubtitle(row, config, service, log, check) {
                     )
                     .sort((a, b) => score(b) - score(a))) {
                     const key = c.source + ':' + (c.url || c.fileId || c.name);
-                    if (tried.has(key) || service.searchUnavailable?.(c.source)) continue;
+                    if (tried.has(key)) continue;
+                    if (!samples.has(c) && service.searchUnavailable?.(c.source)) {
+                        downloadError = service.searchUnavailable(c.source);
+                        continue;
+                    }
                     if (best && score(c) + 30 <= best.score) break;
                     tried.add(key);
                     check();
                     try {
-                        const { bytes, result } = await service.fetchFile(c, english, () => {}, check);
+                        const { bytes, result } =
+                            samples.get(c) || (await service.fetchFile(c, english, () => {}, check));
                         check();
                         const ext = result.ext;
-                        const verified = subtitleValidateContent(row, bytes, ext, 'en', () => {}, true);
+                        let verified;
+                        try {
+                            verified = subtitleValidateContent(row, bytes, ext, 'en', () => {}, true);
+                        } catch (error) {
+                            invalid = error.message;
+                            continue;
+                        }
+                        if (
+                            row.parsed.tv &&
+                            verified.duration &&
+                            Math.abs(verified.end - verified.duration) >
+                                Math.max(120, verified.duration * 0.25)
+                        ) {
+                            invalid = '英文字幕与本集时长差距过大';
+                            continue;
+                        }
                         const dialogue = subtitleDialogue(verified.text, ext);
                         const words =
                             dialogue
@@ -222,7 +254,10 @@ async function exportEnglishSubtitle(row, config, service, log, check) {
                                 .match(
                                     /\b(?:the|you|and|that|this|what|are|is|it|to|of|in|my|your|for|have|we|not|was|with|they|can|do|me|it's|i'm)\b/g
                                 ) || [];
-                        if (new Set(words).size < 3 || /[\u3400-\u9fff]/.test(dialogue)) continue;
+                        if (new Set(words).size < 3 || /[\u3400-\u9fff]/.test(dialogue)) {
+                            invalid = '未确认纯英文对白';
+                            continue;
+                        }
                         const value = (ext === 'srt' ? 100 : 0) + subtitleScore(row, c, 'en', verified);
                         const compared = !!best;
                         if (!best || value > best.score) best = { text: verified.text, ext, score: value };
@@ -230,15 +265,29 @@ async function exportEnglishSubtitle(row, config, service, log, check) {
                     } catch (error) {
                         check();
                         if (error.stop || error.phase === 'drive-auth') throw error;
+                        downloadError = error.message;
                         if (error.downloadPaused || subtitleSourcePaused(error)) break;
                     }
                 }
             };
-            await choose(row.englishCandidates || []);
+            await choose([
+                ...(row.englishCandidates || []),
+                ...(row.candidates || []).filter((c) => !c.language),
+            ]);
             if (!best && config.open && config.key && !service.searchUnavailable?.('OpenSubtitles')) {
                 check();
-                await choose(await service.search(row, english));
+                try {
+                    await choose(await service.search(row, english));
+                } catch (error) {
+                    check();
+                    if (error.stop || error.phase === 'drive-auth') throw error;
+                    downloadError = error.message;
+                }
             }
+            if (!best && downloadError)
+                return report('download', '英文下载失败 · ' + subtitleDiagnosticText(downloadError, config));
+            if (!best && invalid)
+                return report('invalid', '英文核验未通过 · ' + subtitleDiagnosticText(invalid, config));
             if (!best) return report('missing', '未找到通过核验的英文字幕');
             check();
             if (!dir) {
@@ -334,11 +383,6 @@ async function downloadPanelSubtitle(
                 break;
         } catch (error) {
             observe(error);
-            candidate.englishFallbackAllowed = !!(
-                error.subtitleLanguageMismatch ||
-                error.subtitleDanmaku ||
-                error.subtitleCorrupt
-            );
             check();
             if (error.phase === 'drive-auth' || (error.stop && !isSubtitleSourceError(error))) throw error;
             candidate.downloadFailed = true;
@@ -371,8 +415,7 @@ async function downloadPanelSubtitle(
         return best;
     }
     if (suspicious) row.coverageUnconfirmed = true;
-    if (attempted.size && [...attempted].every((c) => c.englishFallbackAllowed))
-        await exportEnglishSubtitle(row, config, service, log, check);
+    if (attempted.size) await exportEnglishSubtitle(row, config, service, log, check);
     throw new Error(
         (suspicious ? '字幕可疑，待确认：' : '候选均未通过下载/正文检查：') + failures.join('；')
     );

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      2.0.59
+// @version      2.0.60
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
 	'use strict';
-	const VERSION = '2.0.59';
+	const VERSION = '2.0.60';
 	const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
 	const nativeFetch = /* @__PURE__ */ page.fetch.bind(page);
 	const capture = { token: '' };
@@ -1062,7 +1062,6 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .episode-header,.episode-summary{display:flex;align-items:center;gap:12px;min-width:0}
 .episode-header{justify-content:space-between;flex-wrap:wrap;row-gap:2px}
 .episode-summary{margin-left:auto;justify-content:flex-end;text-align:right;max-width:100%;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
-.episode-summary span{white-space:nowrap}
 #subtitleRows .episode-summary #subtitleProgress{max-width:none;line-height:1.5}
 .episode-meter{display:flex;gap:min(4px,.55%);margin:8px 0 10px}
 .episode-meter i{height:4px;flex:1;border-radius:4px;background:linear-gradient(to right,var(--text) var(--filled,0%),var(--border) var(--filled,0%))}
@@ -2580,9 +2579,15 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 		}
 		return false;
 	}
+	function mediaSubtitleBase(name) {
+		const stem = mediaStem(name);
+		return stem
+			.replace(/([. _-](?:zh[._-]?(?:cn|tw|hans|hant)?|chs|cht|en|eng|中文|中英|简体|繁体))\s*[(（]\d+[)）]$/i, '$1')
+			.replace(/\.(?:srt|ass|ssa|vtt)$/i, '');
+	}
 	function mediaSubtitleSuffix(videoName, subtitleName) {
 		const video = mediaStem(videoName),
-			sub = mediaStem(subtitleName);
+			sub = mediaSubtitleBase(subtitleName);
 		if (sub.toLowerCase() === video.toLowerCase()) return '';
 		if (!sub.toLowerCase().startsWith(video.toLowerCase())) return null;
 		const suffix = sub.slice(video.length).replace(/zh[._ -](cn|tw|hans|hant)(?=[. _&+-]|$)/gi, 'zh$1');
@@ -2786,7 +2791,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 			const subParent = parentId ?? sub.parentId;
 			const saved = history?.get(sub, subParent, records);
 			const intended = saved?.videoId && videosById.get(saved.videoId);
-			const subtitlePrefix = mediaStem(sub.name).toLowerCase().slice(0, prefixLength);
+			const subtitlePrefix = mediaSubtitleBase(sub.name).toLowerCase().slice(0, prefixLength);
 			const prefixCandidates = videosBySubtitlePrefix.get(subtitlePrefix) || [];
 			const candidates = saved?.videoId
 				? history.associated(saved, intended, parentId ?? intended?.parentId)
@@ -2797,6 +2802,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 			const explicitEpisode = !saved?.videoId && !candidates.length ? mediaEpisodeSubtitle(sub.name) : null;
 			const releaseEpisode = useReleaseNumber && !explicitEpisode ? mediaReleaseSubtitle(sub.name) : null;
 			const episode = explicitEpisode || releaseEpisode;
+			const otherResolutions = [];
 			if (episode) {
 				const subtitle = episode.parsed;
 				const keyOf = releaseEpisode ? mediaReleaseTitleKey : titleKey;
@@ -2827,12 +2833,23 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 							parsed.season === subtitle.season &&
 							parsed.episode === subtitle.episode &&
 							parsed.endEpisode === subtitle.endEpisode &&
-							(!episode.resolution || !resolution || episode.resolution === resolution) &&
 							(!parsed.year || !subtitle.year || parsed.year === subtitle.year) &&
 							(releaseEpisode ? releaseTitles : titles).has(title)
 						)
-							candidates.push(video2);
+							if (episode.resolution && resolution && episode.resolution !== resolution) {
+								if (parentId != null && explicitEpisode && !subtitle3dIssue(sub.name)) otherResolutions.push(video2);
+							} else candidates.push(video2);
 					}
+				if (!candidates.length && otherResolutions.length === 1) candidates.push(otherResolutions[0]);
+			}
+			if (parentId != null && !saved?.videoId && !candidates.length && !subtitle3dIssue(sub.name)) {
+				const bare = mediaSubtitleBase(sub.name).match(/^(S\d{1,2}E\d{1,3})(?=$|[. _-])/i);
+				if (bare && mediaSubtitleSuffix(bare[1] + '.mkv', sub.name) !== null) {
+					for (const video2 of videos) {
+						const p = parseMediaName(video2.name);
+						if (!p.standalone && exactSubtitleEpisode(sub.name, p)) candidates.push(video2);
+					}
+				}
 			}
 			let matchedLanguage;
 			if (!candidates.length && recognizedEpisodes.length && !subtitle3dIssue(sub.name)) {
@@ -11329,6 +11346,19 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 		}
 		const title = subtitleQueryTitle(row.parsed.query, row.parsed.year);
 		const languageChecked = /* @__PURE__ */ new Set();
+		const englishSamples = /* @__PURE__ */ new Map();
+		const verifyService = config.englishFolder
+			? {
+					fetchFile: async (candidate, ...args) => {
+						const file = await service.fetchFile(candidate, ...args);
+						if (!candidate.language && file.bytes.length <= 512 * 1024) {
+							englishSamples.set(candidate, file);
+							evict(englishSamples, 6);
+						}
+						return file;
+					},
+				}
+			: service;
 		const rejectedLanguage = /* @__PURE__ */ new Set();
 		const keepLanguage = (candidate) => {
 			if (
@@ -11374,7 +11404,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 						selection,
 						candidate,
 						config,
-						service,
+						verifyService,
 						(phase, message) => log(phase, `${row.node.name} · ${message}`),
 						check,
 						true
@@ -11394,6 +11424,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 						rejectedLanguage.add(candidate);
 						selection.candidates = selection.candidates.filter((item) => item !== candidate);
 					}
+					if (config.englishFolder && !candidate.language) row.englishCandidates.push(candidate);
 					candidate.matchReason = subtitleDiagnosticText(error.message, config);
 					log('候选语言未通过', `${row.node.name} · ${candidate.name} · ${candidate.matchReason}`);
 					if (error.downloadPaused || subtitleSourcePaused(error)) break;
@@ -11631,8 +11662,8 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 		check();
 		selectSubtitleCandidate(row, config.language);
 		row.searchMessage = subtitleSearchMessage(row);
-		if (!resume && config.englishFolder && subtitleSearchState(row) === 'notFound')
-			await exportEnglishSubtitle(row, config, service, log, check);
+		if (!resume && !row.selectedCandidate && (config.englishFolder || config.englishEnabled))
+			await exportEnglishSubtitle(row, config, service, log, check, englishSamples);
 	}
 	function mkvChineseSubtitle(tag, name) {
 		const chineseLabel =
@@ -12571,6 +12602,9 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 		exists: '本地已有英文',
 		failed: '英文保存失败',
 		missing: '未找到英文',
+		permission: '目录未授权',
+		download: '英文下载失败',
+		invalid: '英文核验未过',
 	};
 	function englishSummary(rows) {
 		const counts = /* @__PURE__ */ new Map();
@@ -12605,14 +12639,13 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			stem: title + '.S' + pad(season) + 'E' + pad(episode) + range + '.en',
 		};
 	}
-	async function exportEnglishSubtitle(row, config, service, log, check) {
+	async function exportEnglishSubtitle(row, config, service, log, check, samples = /* @__PURE__ */ new Map()) {
 		const root = config.englishFolder;
 		if (
-			!root ||
+			(!root && !config.englishEnabled) ||
 			row.englishResult ||
 			row.selectedCandidate ||
 			subtitleCoveredForLanguage(row, CHINESE_SUBTITLES) ||
-			row.candidates?.some((c) => !c.downloadFailed) ||
 			row.coverageUnconfirmed
 		)
 			return;
@@ -12624,6 +12657,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			row.englishDetail = message;
 			log('本地英文字幕', row.node.name + ' · ' + message);
 		};
+		if (!root) return report('permission', '请到设置 → 字幕来源选择本地文件夹');
 		try {
 			await enqueueByKey(englishExports, [...folders, stem].join('/').toLowerCase(), async () => {
 				check();
@@ -12650,16 +12684,21 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				const english = { ...config, language: 'en' };
 				const score = (c) => (c.ext === 'srt' ? 100 : 0) + subtitleScore(row, c, 'en');
 				const tried = /* @__PURE__ */ new Set();
-				let best;
+				let best, downloadError, invalid;
 				const choose = async (candidates) => {
 					for (const c of candidates
 						.filter(
 							(c2) =>
-								c2.language === 'en' &&
+								(!c2.language || c2.language === 'en') &&
 								!c2.bilingual &&
 								!c2.hardMismatch &&
 								!c2.opaque &&
-								(c2.identityMatched || c2.titleMatched) &&
+								(c2.identityMatched ||
+									c2.titleMatched ||
+									(row.parsed.tv &&
+										c2.language === 'en' &&
+										/^[A-Z]{2,5}-\d+ \d+ /i.test(c2.name) &&
+										subtitleCandidateFilter(row.parsed, [], c2.name.replace(/^[A-Z]{2,5}-\d+ \d+ /i, '')).titleMatched)) &&
 								!subtitleCandidateFormatIssue(c2) &&
 								['srt', 'ass', 'ssa', 'vtt'].includes(c2.ext) &&
 								(!row.parsed.tv ||
@@ -12669,15 +12708,33 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 						)
 						.sort((a, b) => score(b) - score(a))) {
 						const key = c.source + ':' + (c.url || c.fileId || c.name);
-						if (tried.has(key) || service.searchUnavailable?.(c.source)) continue;
+						if (tried.has(key)) continue;
+						if (!samples.has(c) && service.searchUnavailable?.(c.source)) {
+							downloadError = service.searchUnavailable(c.source);
+							continue;
+						}
 						if (best && score(c) + 30 <= best.score) break;
 						tried.add(key);
 						check();
 						try {
-							const { bytes, result } = await service.fetchFile(c, english, () => {}, check);
+							const { bytes, result } = samples.get(c) || (await service.fetchFile(c, english, () => {}, check));
 							check();
 							const ext = result.ext;
-							const verified = subtitleValidateContent(row, bytes, ext, 'en', () => {}, true);
+							let verified;
+							try {
+								verified = subtitleValidateContent(row, bytes, ext, 'en', () => {}, true);
+							} catch (error) {
+								invalid = error.message;
+								continue;
+							}
+							if (
+								row.parsed.tv &&
+								verified.duration &&
+								Math.abs(verified.end - verified.duration) > Math.max(120, verified.duration * 0.25)
+							) {
+								invalid = '英文字幕与本集时长差距过大';
+								continue;
+							}
 							const dialogue = subtitleDialogue(verified.text, ext);
 							const words =
 								dialogue
@@ -12685,7 +12742,10 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 									.match(
 										/\b(?:the|you|and|that|this|what|are|is|it|to|of|in|my|your|for|have|we|not|was|with|they|can|do|me|it's|i'm)\b/g
 									) || [];
-							if (new Set(words).size < 3 || /[\u3400-\u9fff]/.test(dialogue)) continue;
+							if (new Set(words).size < 3 || /[\u3400-\u9fff]/.test(dialogue)) {
+								invalid = '未确认纯英文对白';
+								continue;
+							}
 							const value = (ext === 'srt' ? 100 : 0) + subtitleScore(row, c, 'en', verified);
 							const compared = !!best;
 							if (!best || value > best.score) best = { text: verified.text, ext, score: value };
@@ -12693,15 +12753,25 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 						} catch (error) {
 							check();
 							if (error.stop || error.phase === 'drive-auth') throw error;
+							downloadError = error.message;
 							if (error.downloadPaused || subtitleSourcePaused(error)) break;
 						}
 					}
 				};
-				await choose(row.englishCandidates || []);
+				await choose([...(row.englishCandidates || []), ...(row.candidates || []).filter((c) => !c.language)]);
 				if (!best && config.open && config.key && !service.searchUnavailable?.('OpenSubtitles')) {
 					check();
-					await choose(await service.search(row, english));
+					try {
+						await choose(await service.search(row, english));
+					} catch (error) {
+						check();
+						if (error.stop || error.phase === 'drive-auth') throw error;
+						downloadError = error.message;
+					}
 				}
+				if (!best && downloadError)
+					return report('download', '英文下载失败 · ' + subtitleDiagnosticText(downloadError, config));
+				if (!best && invalid) return report('invalid', '英文核验未通过 · ' + subtitleDiagnosticText(invalid, config));
 				if (!best) return report('missing', '未找到通过核验的英文字幕');
 				check();
 				if (!dir) {
@@ -12791,7 +12861,6 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 					break;
 			} catch (error) {
 				observe(error);
-				candidate.englishFallbackAllowed = !!(error.subtitleLanguageMismatch || error.subtitleDanmaku || error.subtitleCorrupt);
 				check();
 				if (error.phase === 'drive-auth' || (error.stop && !isSubtitleSourceError(error))) throw error;
 				candidate.downloadFailed = true;
@@ -12822,8 +12891,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			return best;
 		}
 		if (suspicious) row.coverageUnconfirmed = true;
-		if (attempted.size && [...attempted].every((c) => c.englishFallbackAllowed))
-			await exportEnglishSubtitle(row, config, service, log, check);
+		if (attempted.size) await exportEnglishSubtitle(row, config, service, log, check);
 		throw new Error((suspicious ? '字幕可疑，待确认：' : '候选均未通过下载/正文检查：') + failures.join('；'));
 	}
 	const subtitleWriteQueues = /* @__PURE__ */ new Map();
@@ -13904,8 +13972,13 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 		ui.get('useThunder').checked = prefs.thunder !== false;
 		ui.get('assrtKey').value = prefs.assrtKey || '';
 		let englishFolder = null;
+		const rememberEnglish = (enabled) => GM_setValue('cmo-local-english-enabled', enabled);
 		const enableEnglish = ui.get('saveEnglish');
 		const directoryLabel = ui.get('englishDirectoryName');
+		if (GM_getValue('cmo-local-english-enabled', false)) {
+			enableEnglish.checked = true;
+			directoryLabel.textContent = '请重新选择文件夹授权';
+		}
 		const pickEnglishFolder = async () => {
 			try {
 				if (!window.showDirectoryPicker) throw new Error('请使用支持选择本地文件夹的 Chrome 或 Edge');
@@ -13916,15 +13989,18 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			} catch (error) {
 				if (error.name !== 'AbortError') ui.settingsFeedback('目录选择失败 · ' + error.message);
 			}
-			enableEnglish.checked = !!englishFolder;
+			enableEnglish.checked = !!englishFolder || enableEnglish.checked;
+			rememberEnglish(enableEnglish.checked);
+			if (!englishFolder && enableEnglish.checked) directoryLabel.textContent = '未授权，请选择文件夹';
 		};
 		ui.get('englishDirectory').onclick = pickEnglishFolder;
 		enableEnglish.onchange = () => {
 			if (enableEnglish.checked) return pickEnglishFolder();
 			englishFolder = null;
+			rememberEnglish(false);
 			directoryLabel.textContent = '仅当前页面有效';
 		};
-		const searchSettings = () => ({ ...settings(), englishFolder });
+		const searchSettings = () => ({ ...settings(), englishFolder, englishEnabled: enableEnglish.checked });
 		const settings = () => ({
 			assrtKey: ui.get('assrtKey').value.trim(),
 			key: ui.get('openSubtitlesKey').value.trim(),
@@ -14426,7 +14502,6 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				options.set(state, label);
 				counts.set(state, count(state) + 1);
 			}
-			make(summary, 'span', '已有字幕 ' + count('complete') + ' / ' + entries.length);
 			for (const [state, label] of options) {
 				const n = state ? count(state) : entries.length;
 				if (!n) continue;
@@ -15322,6 +15397,14 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			preparedCandidates.clear();
 			config.preparedCandidates = preparedCandidates;
 			config.videoCid = drive?.videoCid;
+			diag(
+				'本地英文字幕',
+				config.englishFolder
+					? '已选择目录 · ' + config.englishFolder.name
+					: config.englishEnabled
+						? '未授权，请到字幕来源重新选择文件夹'
+						: '未开启，可在字幕来源选择本地目录'
+			);
 			if (!config.assrtKey && !config.thunder && !(config.open && config.key)) {
 				ui.openSettings('subtitleSettings');
 				status('请启用迅雷免 Key 搜索，或配置其他字幕来源。');

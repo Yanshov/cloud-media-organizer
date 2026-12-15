@@ -4964,3 +4964,85 @@ test('Local English fallback isolates cloud selection, validates content and ded
     assert.equal(chinese.selectedCandidate.url, 'cn');
     assert.equal(downloads, 1);
 });
+
+test('Nathan For You reuses unlabelled English text while other candidates need review', async () => {
+    const m = loadMatcher();
+    const makeRow = () => ({
+        node: { name: '救援高手.2013.S04E01.1080p.mkv' },
+        parsed: {
+            tv: true,
+            query: '救援高手',
+            aliases: ['Nathan For You'],
+            season: 4,
+            episode: 1,
+            year: 2013,
+        },
+    });
+    const config = { language: 'zh-cn,zh-tw,zh', thunder: true, englishEnabled: true };
+    const good = {
+        source: '迅雷',
+        name: 'Nathan For You - s04e01 - The Richards Tip.srt',
+        language: '',
+        ext: 'srt',
+        titleMatched: true,
+        url: 'a',
+    };
+    let downloads = 0,
+        saved = '';
+    const service = {
+        thunderSearch: async () => [good, { ...good, titleMatched: false, url: 'b' }],
+        fetchFile: async () => {
+            downloads++;
+            return {
+                result: { ext: 'srt', fileName: good.name },
+                bytes: new TextEncoder().encode(
+                    '1\n00:22:01,000 --> 00:22:04,000\nWhat is the name of your town?\n\n'
+                ),
+            };
+        },
+    };
+    const folder = {
+        queryPermission: async () => 'granted',
+        getDirectoryHandle: async () => folder,
+        getFileHandle: async (name, options) => {
+            if (!options?.create) throw Object.assign(Error(), { name: 'NotFoundError' });
+            return {
+                getFile: async () => ({ size: 0 }),
+                createWritable: async () => ({
+                    write: async (text) => (saved = text),
+                    close: async () => {},
+                }),
+            };
+        },
+    };
+    const row = makeRow();
+    await m.searchSubtitleSources(row, { ...config, englishFolder: folder }, service);
+    assert.equal(row.englishResult, 'saved');
+    assert.equal(downloads, 1);
+    assert.match(saved, /your town/);
+    assert.equal(m.subtitleSearchState(row), 'choice');
+    const noFolder = makeRow();
+    await m.searchSubtitleSources(noFolder, config, service);
+    assert.equal(noFolder.englishResult, 'permission');
+});
+test('same folder supports copied language suffix, repeated extensions and unique episode despite resolution', () => {
+    const m = loadMatcher();
+    const video = { id: '1', name: '救援高手.2013.S04E01.1080p.mkv' };
+    const names = [
+        '救援高手.2013.S04E01.1080p.zh-cn(1).srt',
+        '救援高手.S04E01.720p.srt.srt',
+        'S04E01.zh-cn.srt',
+        'S03E01.srt',
+        '其他作品.S04E01.srt',
+    ];
+    const subs = names.map((name, i) => ({ id: String(i + 3), name }));
+    const result = m.mediaSubtitleLinks([video, ...subs], '42');
+    assert.deepEqual(
+        Array.from(result.unmatched, (s) => s.name),
+        names.slice(3)
+    );
+    assert.equal(
+        m.mediaSubtitleLinks([video, { id: '2', name: '其他作品.S04E01.mkv' }, subs[2]], '42').linked.size,
+        0
+    );
+});

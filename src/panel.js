@@ -520,7 +520,6 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .episode-header,.episode-summary{display:flex;align-items:center;gap:12px;min-width:0}
 .episode-header{justify-content:space-between;flex-wrap:wrap;row-gap:2px}
 .episode-summary{margin-left:auto;justify-content:flex-end;text-align:right;max-width:100%;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
-.episode-summary span{white-space:nowrap}
 #subtitleRows .episode-summary #subtitleProgress{max-width:none;line-height:1.5}
 .episode-meter{display:flex;gap:min(4px,.55%);margin:8px 0 10px}
 .episode-meter i{height:4px;flex:1;border-radius:4px;background:linear-gradient(to right,var(--text) var(--filled,0%),var(--border) var(--filled,0%))}

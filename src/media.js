@@ -701,9 +701,18 @@ async function mediaDestinationConflict(item, rootId, children, check) {
     return false;
 }
 
+function mediaSubtitleBase(name) {
+    const stem = mediaStem(name);
+    return stem
+        .replace(
+            /([. _-](?:zh[._-]?(?:cn|tw|hans|hant)?|chs|cht|en|eng|中文|中英|简体|繁体))\s*[(（]\d+[)）]$/i,
+            '$1'
+        )
+        .replace(/\.(?:srt|ass|ssa|vtt)$/i, '');
+}
 function mediaSubtitleSuffix(videoName, subtitleName) {
     const video = mediaStem(videoName),
-        sub = mediaStem(subtitleName);
+        sub = mediaSubtitleBase(subtitleName);
     if (sub.toLowerCase() === video.toLowerCase()) return '';
     if (!sub.toLowerCase().startsWith(video.toLowerCase())) return null;
     const suffix = sub.slice(video.length).replace(/zh[._ -](cn|tw|hans|hant)(?=[. _&+-]|$)/gi, 'zh$1');
@@ -929,7 +938,7 @@ function mediaSubtitleLinks(siblings, parentId, history) {
         const subParent = parentId ?? sub.parentId;
         const saved = history?.get(sub, subParent, records);
         const intended = saved?.videoId && videosById.get(saved.videoId);
-        const subtitlePrefix = mediaStem(sub.name).toLowerCase().slice(0, prefixLength);
+        const subtitlePrefix = mediaSubtitleBase(sub.name).toLowerCase().slice(0, prefixLength);
         const prefixCandidates = videosBySubtitlePrefix.get(subtitlePrefix) || [];
         const candidates = saved?.videoId
             ? history.associated(saved, intended, parentId ?? intended?.parentId)
@@ -942,6 +951,7 @@ function mediaSubtitleLinks(siblings, parentId, history) {
         const explicitEpisode = !saved?.videoId && !candidates.length ? mediaEpisodeSubtitle(sub.name) : null;
         const releaseEpisode = useReleaseNumber && !explicitEpisode ? mediaReleaseSubtitle(sub.name) : null;
         const episode = explicitEpisode || releaseEpisode;
+        const otherResolutions = [];
         if (episode) {
             const subtitle = episode.parsed;
             const keyOf = releaseEpisode ? mediaReleaseTitleKey : titleKey;
@@ -972,12 +982,24 @@ function mediaSubtitleLinks(siblings, parentId, history) {
                         parsed.season === subtitle.season &&
                         parsed.episode === subtitle.episode &&
                         parsed.endEpisode === subtitle.endEpisode &&
-                        (!episode.resolution || !resolution || episode.resolution === resolution) &&
                         (!parsed.year || !subtitle.year || parsed.year === subtitle.year) &&
                         (releaseEpisode ? releaseTitles : titles).has(title)
                     )
-                        candidates.push(video);
+                        if (episode.resolution && resolution && episode.resolution !== resolution) {
+                            if (parentId != null && explicitEpisode && !subtitle3dIssue(sub.name))
+                                otherResolutions.push(video);
+                        } else candidates.push(video);
                 }
+            if (!candidates.length && otherResolutions.length === 1) candidates.push(otherResolutions[0]);
+        }
+        if (parentId != null && !saved?.videoId && !candidates.length && !subtitle3dIssue(sub.name)) {
+            const bare = mediaSubtitleBase(sub.name).match(/^(S\d{1,2}E\d{1,3})(?=$|[. _-])/i);
+            if (bare && mediaSubtitleSuffix(bare[1] + '.mkv', sub.name) !== null) {
+                for (const video of videos) {
+                    const p = parseMediaName(video.name);
+                    if (!p.standalone && exactSubtitleEpisode(sub.name, p)) candidates.push(video);
+                }
+            }
         }
         let matchedLanguage;
         if (!candidates.length && recognizedEpisodes.length && !subtitle3dIssue(sub.name)) {
