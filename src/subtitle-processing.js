@@ -213,32 +213,3 @@ async function recoverPanelSubtitles(drive, row, report, check) {
         row.subtitles.push(sub);
     }
 }
-
-// Require a shared package or a repeated, explicitly numbered release name.
-function uniformSubtitleSet(rows, candidates, language) {
-    const sets = new Map();
-    for (const row of rows) {
-        const selection = { node: row.node, parsed: row.parsed, candidates: candidates.get(row) || [] };
-        selectSubtitleCandidate(selection, language);
-        for (const item of selection.autoCandidates) {
-            if (item.opaque || !item.name) continue;
-            let series = item.packId ? 'pack:' + item.packId : isSubtitleArchive(item.ext) ? item.url : '';
-            if (!series && exactSubtitleEpisode(item.name, row.parsed)) {
-                const name = item.name.normalize('NFKC').toLowerCase();
-                series = name.replace(
-                    /(s\d{1,3}[ ._-]*e|(?:^|[ ._[-])ep?|第)0*(\d{1,4})(?!\d)/gi,
-                    (match, prefix, n) => (Number(n) === Number(row.parsed.episode) ? prefix + '#' : match)
-                );
-                if (series === name) continue;
-            }
-            if (!series) continue;
-            const key = JSON.stringify([item.source, series, item.ext, item.language]);
-            if (!sets.has(key)) sets.set(key, new Map());
-            const set = sets.get(key);
-            if (!set.has(row)) set.set(row, item);
-        }
-    }
-    return [...sets.values()]
-        .filter((set) => new Set([...set.keys()].map((row) => row.parsed.episode)).size >= 2)
-        .sort((a, b) => b.size - a.size)[0];
-}
