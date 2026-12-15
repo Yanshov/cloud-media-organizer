@@ -266,6 +266,8 @@ function createSubtitleService({ wait = (ms) => sleep(ms), check = () => {}, log
                 }
                 const matched = [...found].filter(([, candidate]) => candidate);
                 if (!matched.length) continue;
+                if (new Set(matched.map(([row]) => row.parsed.episode)).size >= 2)
+                    for (const [, candidate] of matched) candidate.seasonPackVerified = true;
                 log(
                     '射手网包内匹配',
                     pack.filename + ' · 匹配 ' + matched.length + '/' + rows.length + ' 集'
@@ -1346,24 +1348,10 @@ async function searchSubtitleSources(row, config, service, log = () => {}, check
             source.count = selection.candidates.length;
             row.sources.push(source);
             selectSubtitleCandidate(row, config.language);
-            const assrtBackup =
-                name !== '射手网' && config.assrtKey && !service.searchUnavailable?.('射手网')
-                    ? service.assrtCachedEpisode?.(row)
-                    : null;
-            if (assrtBackup?.length) {
-                row.sources.push({
-                    name: '射手网',
-                    deferred: true,
-                    cachedCandidates: assrtBackup,
-                    skipped: '已匹配整季包，保留为下载备选',
-                });
-                log('整季备选', row.node.name + ' · 射手网已匹配本集，首选字幕失败后自动尝试');
-            }
             log(
                 '整季快速命中',
                 `${row.node.name} · ${name} · 复查缓存中的片名、年份及准确季集后选中；跳过本集视频取样与来源搜索，下载后仍检查正文`
             );
-            break;
         }
     }
     if (!resume && !row.selectedCandidate)
@@ -1485,12 +1473,6 @@ async function searchSubtitleSources(row, config, service, log = () => {}, check
             );
         }
     };
-    if (resume)
-        await run('射手网', !!config.assrtKey, true, (_report, source) => {
-            const candidates = source.cachedCandidates || [];
-            delete source.cachedCandidates;
-            return candidates;
-        });
     if (!row.selectedCandidate) log('查找阶段', `${row.node.name} · 迅雷片名搜索`);
     await run('迅雷', config.thunder, true, (report, source) =>
         service.thunderSearch(

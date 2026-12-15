@@ -82,12 +82,57 @@ function subtitleFileInfo(name, fallback = '') {
 }
 function subtitlePreference(candidate, language) {
     const info = subtitleFileInfo(candidate.name, candidate.language);
-    if (language === 'en')
-        return info.language === 'en' ? 300 : info.bilingual || candidate.bilingual ? 200 : 0;
-    const chinese = ['zh-cn', 'zh-tw', 'zh'].includes(info.language);
     return (
-        (chinese && (info.bilingual || candidate.bilingual) ? 400 : 0) +
-        (info.language === 'zh-cn' ? 30 : info.language === 'zh-tw' ? 20 : info.language === 'zh' ? 10 : 0)
+        (language !== 'en' && info.language === 'zh-cn' ? 15 : 0) +
+        (info.bilingual || candidate.bilingual ? 10 : 0)
+    );
+}
+
+function subtitleTeam(name) {
+    const tag = /^[\[【]([^\]】]{2,40})[\]】]/u.exec(name || '')?.[1]?.trim();
+    if (
+        !tag ||
+        /^(?:\d+|[48]k|chs|cht|简体|繁体|中文|zh[-_]\w+|.*\d{3,4}p.*|web[- .]?dl|bdrip|bluray)$/i.test(tag)
+    )
+        return '';
+    return /字幕组|字幕社|工作室|sub|team/i.test(tag) || /^[a-z][\w.-]+$/i.test(tag) ? tag.toLowerCase() : '';
+}
+
+// Count each team once per episode. A tie gives no continuity bonus.
+function seasonSubtitleTeam(rows, candidatesOf) {
+    const counts = new Map();
+    for (const row of rows) {
+        if (!row.parsed.tv || row.parsed.episode == null) continue;
+        const files = candidatesOf
+            ? candidatesOf(row)
+            : [row.verifiedSubtitleCandidate || row.verifiedSubtitle];
+        for (const file of files) {
+            const team = subtitleTeam(file?.name) || subtitleTeam(file?.release);
+            if (!team) continue;
+            if (!counts.has(team)) counts.set(team, new Set());
+            counts.get(team).add(row.parsed.episode);
+        }
+    }
+    const [first, second] = [...counts].sort((a, b) => b[1].size - a[1].size);
+    return first && first[1].size > (second?.[1].size || 0) && (!candidatesOf || first[1].size >= 2)
+        ? first[0]
+        : '';
+}
+
+function subtitleScore(row, file, language, timing = file.verification) {
+    const version =
+        subtitleReleaseMatches(row, file.name) ||
+        subtitleReleaseMatches(row, file.release || file.archiveName);
+    const team = subtitleTeam(file.name) || subtitleTeam(file.release || file.archiveName);
+    const close =
+        timing?.duration > 0 &&
+        Math.abs(timing.duration - timing.end) <= Math.max(30, timing.duration * 0.05);
+    return (
+        (version ? 50 : 0) +
+        (team && team === row.subtitleTeam ? 40 : 0) +
+        (row.parsed?.tv && file.seasonPackVerified ? 35 : 0) +
+        (close ? 30 : 0) +
+        subtitlePreference(file, language)
     );
 }
 function subtitleCandidateLabel(candidate) {
@@ -1026,31 +1071,27 @@ function subtitleLanguageMatch(name, wanted) {
                   : info.language === language
         );
 }
-/** Counts release attributes shared by a video's original name and a subtitle. */
+/** Resolution and codec alone do not identify the video edition. */
 function subtitleReleaseMatches(row, name) {
-    const tokens = (value) =>
-        new Set(
-            (
-                String(value)
-                    .toLowerCase()
-                    .match(/2160p|1080p|720p|bluray|bdrip|webrip|web[ ._-]?dl|remux|hdtv|x26[45]/g) || []
-            ).map((v) => v.replace(/[ ._-]/g, ''))
-        );
+    if (!name) return false;
+    const source = (value) =>
+        value
+            ?.match(/blu[ .-]?ray|bdrip|webrip|web[ ._-]?dl|remux|hdtv|dvd[ .-]?rip/i)?.[0]
+            .toLowerCase()
+            .replace(/[ ._-]/g, '');
     const original = row.node.originalName || row.node.name;
-    const candidate = tokens(name);
     const group = (value) =>
-        (
-            /^\[([a-z\d][a-z\d._ -]*)\]/i.exec(value)?.[1] ||
-            /(?:\bx26[45]|\b[HA]EVC|\bAVC|\bFLAC[\d.]*|\bAAC[\d.]*)-([a-z][a-z\d]+)(?:\.[^.]+)*$/i.exec(
-                value
-            )?.[1] ||
-            ''
-        ).toLowerCase();
-    const releaseGroup = group(original);
-    return (
-        [...tokens(original)].filter((token) => candidate.has(token)).length +
-        (releaseGroup && group(name) === releaseGroup ? 2 : 0)
-    );
+        subtitleTeam(value) ||
+        value
+            ?.match(/(?:x26[45]|HEVC|AVC|FLAC[\d.]*|AAC[\d.]*)-([a-z][a-z\d]+)(?:\.[^.]+)*$/i)?.[1]
+            .toLowerCase();
+    const a = source(original),
+        b = source(name),
+        release = group(original);
+    if (a && b && a !== b) return false;
+    const other = group(name);
+    if (release && other) return release === other;
+    return !!a && a === b;
 }
 function selectSubtitleCandidate(row, language) {
     const wanted = language.split(',');
@@ -1059,10 +1100,6 @@ function selectSubtitleCandidate(row, language) {
         .map((candidate) => {
             const editionMismatch =
                 row.parsed && subtitleNetworkEditionMismatch(row.parsed, [candidate.name, candidate.release]);
-            const overlaps = Math.max(
-                subtitleReleaseMatches(row, candidate.name || ''),
-                subtitleReleaseMatches(row, candidate.release || '')
-            );
             const lang =
                 wanted.includes(candidate.language) ||
                 wanted.some((value) => subtitleLanguageMatch(candidate.name, value));
@@ -1073,26 +1110,19 @@ function selectSubtitleCandidate(row, language) {
                 !!identity &&
                 lang &&
                 !editionMismatch;
-            const preference = wanted.indexOf(candidate.language);
             return {
                 candidate,
                 reliable,
-                preference: subtitlePreference(candidate, language),
-                score:
-                    (candidate.identityMatched ? 100 : 0) +
-                    (candidate.titleMatched ? 50 : 0) +
-                    (candidate.seasonPackVerified ? 20 : 0) +
-                    overlaps * 10 +
-                    (lang ? 5 : 0) +
-                    (preference < 0 ? 0 : (wanted.length - preference) / 10),
+                score: subtitleScore(row, candidate, language),
+                identity: Number(!!candidate.identityMatched),
             };
         })
         .sort(
             (a, b) =>
                 Number(!!a.candidate.opaque) - Number(!!b.candidate.opaque) ||
                 Number(b.reliable) - Number(a.reliable) ||
-                b.preference - a.preference ||
-                b.score - a.score
+                b.score - a.score ||
+                b.identity - a.identity
         );
     row.candidates = scored.map((item) => item.candidate);
     row.autoCandidates = scored.filter((item) => item.reliable).map((item) => item.candidate);

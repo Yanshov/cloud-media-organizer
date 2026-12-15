@@ -16,7 +16,7 @@ function loadMatcher(storage = new Map(), fetchRequest = fetch, binaryRequest, e
     const matcher = vm.runInNewContext(
         '(() => {\n' +
             body +
-            '\nreturn { searchSubtitleSources,subtitleImportPreference, createMovieImportQueue, createMovieImportProcessor,  subtitle3dIssue, subtitleCandidateFilter, subtitleAICandidate, subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaCoversSelectedSeason, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, cachedDriveChildren, sharePendingDirectoryReads, mediaClassificationRoot, mediaDestinationConflict, prepareSeasonSubtitleWrites, mediaOrganizerWriter, executeMediaRenameWave, mediaSubtitleLinks, mediaFileHistory, mediaRecords, inspectExistingSubtitles, subtitleCoverageState, subtitleCoveredForLanguage, subtitleCanSupplement, subtitleOrganizeHints, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, inferMediaTrailingEpisodes, mediaShorterTitles, searchImportWorks, initMovieSearch, selectMovieRelease, importMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
+            '\nreturn { subtitleScore,seasonSubtitleTeam,downloadPanelSubtitle,searchSubtitleSources,subtitleImportPreference, createMovieImportQueue, createMovieImportProcessor,  subtitle3dIssue, subtitleCandidateFilter, subtitleAICandidate, subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaCoversSelectedSeason, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, cachedDriveChildren, sharePendingDirectoryReads, mediaClassificationRoot, mediaDestinationConflict, prepareSeasonSubtitleWrites, mediaOrganizerWriter, executeMediaRenameWave, mediaSubtitleLinks, mediaFileHistory, mediaRecords, inspectExistingSubtitles, subtitleCoverageState, subtitleCoveredForLanguage, subtitleCanSupplement, subtitleOrganizeHints, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, inferMediaTrailingEpisodes, mediaShorterTitles, searchImportWorks, initMovieSearch, selectMovieRelease, importMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
         {
             window: { fetch: fetchRequest },
             AbortController,
@@ -4251,4 +4251,69 @@ test('Subtitle ranking respects language and release preferences before format',
         m.selectSubtitleCandidate(row, language);
         assert.equal(row.selectedCandidate, ass);
     }
+});
+
+test('season scoring respects release, team, pack and timing independently of format', () => {
+    const m = loadMatcher();
+    const language = 'zh-cn,zh-tw,zh';
+    const row = {
+        node: { name: '刀剑神域.S02E14.WEB-DL.mkv' },
+        parsed: { tv: true, query: '刀剑神域', season: 2, episode: 14 },
+    };
+    const sub = {
+        name: '[星光字幕组]刀剑神域.S02E14.WEB-DL.简英.ass',
+        titleMatched: true,
+        language: 'zh-cn',
+        ext: 'ass',
+        seasonPackVerified: true,
+    };
+    row.subtitleTeam = m.seasonSubtitleTeam([{ parsed: row.parsed, verifiedSubtitle: sub }]);
+    assert.equal(m.subtitleScore(row, sub, language, { end: 1390, duration: 1440 }), 180);
+    assert.equal(
+        m.subtitleScore(row, { ...sub, ext: 'srt', name: sub.name.replace('.ass', '.srt') }, language),
+        150
+    );
+    const other = { name: '刀剑神域.S02E14.BluRay.简英.srt', language: 'zh-cn', titleMatched: true };
+    row.candidates = [other, { ...sub, hardMismatch: true }];
+    m.selectSubtitleCandidate(row, language);
+    assert.equal(row.selectedCandidate, other);
+});
+test('time comparison reads at most one extra valid subtitle and keeps closer timing', async () => {
+    const m = loadMatcher();
+    const files = [1, 2, 3].map((n) => ({
+        name: '刀剑神域.S02E14.' + n + '.chs.srt',
+        ext: 'srt',
+        url: String(n),
+        source: '迅雷',
+        titleMatched: true,
+        language: 'zh-cn',
+    }));
+    const row = {
+        node: { name: '刀剑神域.S02E14.mkv', durationSeconds: 1200 },
+        parsed: { tv: true, season: 2, episode: 14, query: '刀剑神域' },
+        sources: [],
+        candidates: files,
+    };
+    m.selectSubtitleCandidate(row, 'zh-cn');
+    let calls = 0;
+    const chosen = await m.downloadPanelSubtitle(
+        row,
+        { language: 'zh-cn' },
+        {
+            fetchFile: async (c) => {
+                calls++;
+                const min = c.url === '1' ? '14' : '19';
+                return {
+                    result: { fileName: c.name, ext: 'srt' },
+                    bytes: new TextEncoder().encode(
+                        '1\n00:' + min + ':30,000 --> 00:' + min + ':32,000\n今天的天气真好。\n'
+                    ),
+                };
+            },
+        },
+        () => {},
+        () => {}
+    );
+    assert.equal(calls, 2);
+    assert.equal(chosen.candidate, files[1]);
 });

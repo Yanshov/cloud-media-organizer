@@ -194,24 +194,7 @@ function subtitleImportGroups(inventory) {
     });
 }
 function subtitleImportPreference(entry, language) {
-    const info = subtitleFileInfo(entry.name);
-    let preference = 0;
-    if (language === 'en') {
-        preference = info.language === 'en' ? (info.bilingual ? 500 : 600) : 0;
-    } else if (language === 'zh-tw') {
-        preference = info.language === 'zh-tw' ? (info.bilingual ? 400 : 500) : 0;
-    } else if (info.language === 'zh-cn') {
-        preference = info.bilingual ? 500 : 600;
-    } else if (info.language === 'zh-tw') {
-        preference = info.bilingual ? 300 : 400;
-    } else if (info.language === 'zh') {
-        preference = 200;
-    }
-    return (
-        preference * 100 +
-        subtitleReleaseMatches(entry.row, entry.name) * 2 +
-        (entry.ext?.toLowerCase() === 'srt' ? 1 : 0)
-    );
+    return subtitleScore(entry.row, entry, language);
 }
 /** Reads a single release episode number for use when the selected videos have no known season. */
 function subtitleImportReleaseNumber(name, path = '') {
@@ -380,6 +363,24 @@ async function planSubtitleImport(
             });
         }
     }
+    const readyFiles = groupBatch(
+        planned.filter((entry) => entry.state === 'ready'),
+        (entry) => entry.row
+    );
+    const byRow = new Map(readyFiles.map((files) => [files[0].row, files]));
+    for (const season of subtitleSearchGroups(rows)) {
+        if (!season[0].parsed.tv) continue;
+        const team = seasonSubtitleTeam(season) || seasonSubtitleTeam(season, (row) => byRow.get(row) || []);
+        const files = season.flatMap((row) => byRow.get(row) || []);
+        for (const entry of files) entry.row.subtitleTeam = team;
+        for (const pack of groupBatch(
+            files.filter((entry) => entry.archiveName),
+            (entry) => entry.source
+        )) {
+            if (new Set(pack.map((entry) => entry.row.parsed.episode)).size >= 2)
+                for (const file of pack) file.seasonPackVerified = true;
+        }
+    }
     for (const matches of groupBatch(
         planned.filter((entry) => entry.state === 'ready' || entry.needsIdentity),
         (entry) => entry.row
@@ -426,7 +427,7 @@ async function planSubtitleImport(
             for (const entry of group)
                 if (entry !== preferred[0]) {
                     entry.state = 'skip';
-                    entry.reason = '已选择更符合语言偏好的字幕';
+                    entry.reason = '已选择综合评分更高的字幕';
                 }
         } else
             for (const entry of group) {
@@ -574,7 +575,7 @@ function initSubtitles(flow) {
             <section id="subtitleSettings" title="ZIP、RAR 只提取通过核验的文本字幕。">
             <label><input id="useThunder" type="checkbox" checked>迅雷 · 按片名搜索（免 Key，免费）</label>
             <label><span class="credential-head"><span>射手网整季搜索 Token（可选）</span><a href="https://assrt.net/usercp.php" target="_blank" rel="noopener noreferrer">assrt.net ↗</a></span><input id="assrtKey" type="password" autocomplete="off"></label>
-            <label>字幕语言<select id="subtitleLanguage" title="中文优先双语、简体，再繁体。"><option value="zh-cn,zh-tw,zh">中文（简体 / 繁体）</option><option value="zh-cn">简体中文</option><option value="zh-tw">繁体中文</option><option value="en">英文</option></select></label>
+            <label>字幕语言<select id="subtitleLanguage" title="按发行版本、同季字幕组、字幕包、时长和语言综合选择。"><option value="zh-cn,zh-tw,zh">中文（简体 / 繁体）</option><option value="zh-cn">简体中文</option><option value="zh-tw">繁体中文</option><option value="en">英文</option></select></label>
             <details id="openSubtitlesSettings" open><summary>OpenSubtitles · 账号与 API</summary>
             <label><input id="useOpenSubtitles" type="checkbox">启用搜索</label>
             <label><span class="credential-head"><span>API Key</span><a href="https://www.opensubtitles.com/en/consumers" target="_blank" rel="noopener noreferrer">获取 API ↗</a></span><input id="openSubtitlesKey" type="password" autocomplete="off"></label>
@@ -2184,6 +2185,18 @@ function initSubtitles(flow) {
                 8,
                 '复用整季缓存，迅雷、OpenSubtitles 和 AI 保持各自限速'
             );
+            for (const season of seasons) {
+                const team =
+                    seasonSubtitleTeam(inventory.filter((row) => row.groupKey === season[0].groupKey)) ||
+                    seasonSubtitleTeam(season, (row) => row.autoCandidates || []);
+                for (const row of season) {
+                    row.subtitleTeam = team;
+                    if (row.candidates?.length) {
+                        selectSubtitleCandidate(row, config.language);
+                        row.searchMessage = subtitleSearchMessage(row);
+                    }
+                }
+            }
             const fillTargets = new Set(eligibleFill(rows));
             for (const row of rows) {
                 const state = fillSearchState(row, fillTargets.has(row));

@@ -106,6 +106,8 @@ async function downloadPanelSubtitle(
     check,
     { pausedDownloads = new Set(), observe = () => {}, makeName } = {}
 ) {
+    let best = null,
+        bestScore = -1;
     const candidates = [
         ...(row.selectedCandidate ? [row.selectedCandidate] : []),
         ...(row.autoCandidates || []).filter((item) => item !== row.selectedCandidate),
@@ -118,6 +120,7 @@ async function downloadPanelSubtitle(
         candidates.length ||
         row.sources.some((source) => source.deferred || source.deferredTerms?.length)
     ) {
+        if (best && !candidates.length) break;
         if (!candidates.length) {
             log('来源补查', `${row.node.name} · 已有候选下载失败，查询此前暂缓的来源`);
             await searchSubtitleSources(row, config, service, log, check, true);
@@ -139,7 +142,21 @@ async function downloadPanelSubtitle(
             const prepared = await prepareOnlineSubtitle(row, candidate, config, service, log, check, true);
             const name = makeName ? makeName(prepared) : prepared.name;
             assertSubtitleWriteName(row, name);
-            return name === prepared.name ? prepared : { ...prepared, name };
+            const score = subtitleScore(row, candidate, config.language, prepared.verification);
+            log('字幕评分', candidate.name + ' · ' + score + ' 分');
+            const compared = !!best;
+            if (score > bestScore) {
+                best = name === prepared.name ? prepared : { ...prepared, name };
+                bestScore = score;
+            }
+            // Only compare one extra candidate if timing could change the winner.
+            if (
+                compared ||
+                !prepared.verification.duration ||
+                !candidates.length ||
+                subtitleScore(row, candidates[0], config.language) + 30 <= bestScore
+            )
+                break;
         } catch (error) {
             observe(error);
             check();
@@ -166,7 +183,12 @@ async function downloadPanelSubtitle(
                 candidate.source + ' · ' + (candidate.name || candidate.release) + '：' + error.message
             );
             log('候选失败', `${row.node.name} · ${candidate.source}：${error.message}`);
+            if (best) break;
         }
+    }
+    if (best) {
+        row.selectedCandidate = best.candidate;
+        return best;
     }
     if (suspicious) row.coverageUnconfirmed = true;
     throw new Error(

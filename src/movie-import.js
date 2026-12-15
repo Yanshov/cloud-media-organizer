@@ -452,6 +452,8 @@ function createMovieImportProcessor(settings, service, log) {
             groupBatch(items, ({ job }) => job.account ?? job.session.token).flatMap((account) =>
                 subtitleSearchGroups(account, ({ row }) => row).map(async (group) => {
                     const missing = group.filter((item) => !item.coverage);
+                    const team = seasonSubtitleTeam(group.map((item) => item.row));
+                    for (const item of missing) item.row.subtitleTeam = team;
                     if (missing.length) await supplement(missing, config, pausedDownloads);
                     const verified = [];
                     for (const item of group) {
