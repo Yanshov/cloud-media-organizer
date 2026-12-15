@@ -99,6 +99,21 @@ async function prepareSeasonSubtitleWrites(entries, source, read, check, log, on
 
 // Local exports are deliberately separate from drive candidates and upload state.
 const englishExports = new Map();
+const englishLabels = {
+    saved: '英文已下载',
+    exists: '本地已有英文',
+    failed: '英文保存失败',
+    missing: '未找到英文',
+};
+function englishSummary(rows) {
+    const counts = new Map();
+    for (const { englishResult: state } of rows || [])
+        if (englishLabels[state]) counts.set(state, (counts.get(state) || 0) + 1);
+    return Object.entries(englishLabels)
+        .filter(([state]) => counts.has(state))
+        .map(([state, label]) => ' · ' + label + ' ' + counts.get(state) + ' 份')
+        .join('');
+}
 function englishExportPath(parsed) {
     const clean = (value) =>
         Array.from(
@@ -140,6 +155,7 @@ async function exportEnglishSubtitle(row, config, service, log, check) {
     const { folders, stem } = path;
     const report = (state, message) => {
         row.englishResult = state;
+        row.englishDetail = message;
         log('本地英文字幕', row.node.name + ' · ' + message);
     };
     try {
@@ -162,7 +178,7 @@ async function exportEnglishSubtitle(row, config, service, log, check) {
                     try {
                         const file = await dir.getFileHandle(stem + '.' + ext);
                         if ((await file.getFile()).size)
-                            return report('exists', '已有 ' + file.name + '，跳过');
+                            return report('exists', '已有 ' + [...folders, file.name].join('/') + '，跳过');
                     } catch (error) {
                         if (error.name !== 'NotFoundError') throw error;
                     }

@@ -381,7 +381,13 @@ function createMovieImportProcessor(settings, service, log) {
             for (const item of group) {
                 const failure = failures.has(item) ? [item, failures.get(item)] : firstFailure;
                 const reason = failure ? failure[0].row.node.name + ' · ' + failure[1] : '';
-                const detail = ['整批补齐暂缓', issue, reason, '可用「识别并检查」继续处理']
+                const detail = [
+                    englishLabels[item.row.englishResult],
+                    '整批补齐暂缓',
+                    issue,
+                    reason,
+                    '可用「识别并检查」继续处理',
+                ]
                     .filter(Boolean)
                     .join(' · ');
                 item.job.report(detail, 'attention');
@@ -389,7 +395,13 @@ function createMovieImportProcessor(settings, service, log) {
             return;
         }
         for (const [item, reason] of failures)
-            item.job.report('字幕仍待补齐 · ' + reason + ' · 可用「识别并检查」继续处理', 'attention');
+            item.job.report(
+                (englishLabels[item.row.englishResult] ? englishLabels[item.row.englishResult] + ' · ' : '') +
+                    '字幕仍待补齐 · ' +
+                    reason +
+                    ' · 可用「识别并检查」继续处理',
+                'attention'
+            );
         await Promise.all(
             groupBatch(entries, ({ row }) => String(row.node.parentId || '0')).map((batch) =>
                 enqueueByKey(subtitleWriteQueues, String(batch[0].row.node.parentId || '0'), async () => {

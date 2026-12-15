@@ -1297,7 +1297,10 @@ function initSubtitles(flow) {
             for (const button of filters.querySelectorAll('[data-filter]'))
                 button.setAttribute('aria-pressed', String(button.dataset.filter === filter));
             const renderLine = ({ row, state, label, canSearch, index: i }) => {
-                const reason = row.error || row.searchMessage || row.embedded?.message;
+                const english = state === 'missing' && englishLabels[row.englishResult];
+                const reason = english
+                    ? row.englishDetail
+                    : row.error || row.searchMessage || row.embedded?.message;
                 const source = row.embedded?.chinese
                     ? '内嵌'
                     : row.verifiedSubtitleCandidate?.source ||
@@ -1315,6 +1318,7 @@ function initSubtitles(flow) {
                     reason,
                     source,
                     actionText,
+                    english,
                     busy,
                     allowed.has(row),
                     row.node.name,
@@ -1344,7 +1348,12 @@ function initSubtitles(flow) {
                 check.checked = selection.has(row);
                 make(line, 'strong', id).title = id;
                 make(line, 'span', row.node.name).title = row.path || row.node.name;
-                const badge = make(line, 'span', label, 'state' + (state === 'complete' ? ' done' : ''));
+                const badge = make(
+                    line,
+                    'span',
+                    english || label,
+                    'state' + (state === 'complete' ? ' done' : '')
+                );
                 badge.title = reason ? safeDiagnostic(reason) : label;
                 make(line, 'span', source, 'source').title = source;
                 if (canSearch) {
@@ -1501,6 +1510,10 @@ function initSubtitles(flow) {
                 const episode = document.createElement('strong');
                 episode.textContent = subtitleEpisodeRangeSummary([row]);
                 text.append(episode);
+            }
+            if (coverage === 'missing' && englishLabels[row.englishResult]) {
+                badge.textContent = '缺中文字幕 · ' + englishLabels[row.englishResult];
+                badge.title = row.englishDetail || '';
             }
             text.append(badge);
             if (mode === 'delete') text.append(document.createTextNode(' ' + row.node.name));
@@ -2198,6 +2211,7 @@ function initSubtitles(flow) {
             failed +
             ' · 待对账 ' +
             pending +
+            englishSummary(draft.searchedRows) +
             (interrupted ? ' · ' + interrupted : '');
         meter(done + failed + pending, total);
         status(action + (interrupted ? '中断 · ' : '结束 · ') + summary);
@@ -2518,9 +2532,7 @@ function initSubtitles(flow) {
                 rows.filter((row) => row.autoCandidates?.length).length +
                 ' · 可补齐 ' +
                 fillTargets.size +
-                (config.englishFolder
-                    ? ' · 英文已保存 ' + rows.filter((row) => row.englishResult === 'saved').length + ' 份'
-                    : '') +
+                englishSummary(rows) +
                 (unconfirmed.length
                     ? ' · 同组字幕写入或关联待核对 ' + unconfirmed.length + ' 项，请查看日志'
                     : '');
@@ -2757,13 +2769,14 @@ function initSubtitles(flow) {
             for (const row of rows)
                 Object.assign(row, {
                     cardSearched: true,
+                    englishResult: '',
                     candidates: [],
                     autoCandidates: [],
                     selectedCandidate: null,
                     sources: [],
                 });
             if ((await searchRows(rows)) && !cancelled)
-                await fillSearchedSubtitles(eligibleFill(rows), !!target);
+                await fillSearchedSubtitles(eligibleFill(rows), !!target, rows);
         }, true);
     ui.get('readSubtitles').onclick = () => runSubtitleSearch();
     const scopeKey = (context) =>
@@ -3067,7 +3080,7 @@ function initSubtitles(flow) {
                 );
             }
         }, true);
-    const fillSearchedSubtitles = async (targets, allowCovered) => {
+    const fillSearchedSubtitles = async (targets, allowCovered, searchedRows) => {
         if (!targets.length) return;
         const config = { ...searchSettings(), preparedCandidates, reviewCandidates };
         const groups = groupBatch(targets, (row) => (row.parsed.tv ? row.groupKey : null));
@@ -3125,6 +3138,7 @@ function initSubtitles(flow) {
             await requireCheckedSelection();
             const draft = {
                 online: true,
+                searchedRows,
                 scan,
                 drive,
                 language: config.language,
@@ -3140,7 +3154,7 @@ function initSubtitles(flow) {
             draft.view = 'ready';
             importDraft = draft;
             if (plan.some((entry) => entry.state === 'ready')) await commitSubtitlePreview(draft, plan);
-            else status('补齐暂缓 · ' + plan.length + ' 项待处理');
+            else status('补齐暂缓 · ' + plan.length + ' 项待处理' + englishSummary(searchedRows));
         } catch (error) {
             status('补齐预览已结束 · ' + error.message);
             diag('补齐预览已结束', error.message);

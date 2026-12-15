@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      2.0.58
+// @version      2.0.59
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
 	'use strict';
-	const VERSION = '2.0.58';
+	const VERSION = '2.0.59';
 	const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
 	const nativeFetch = /* @__PURE__ */ page.fetch.bind(page);
 	const capture = { token: '' };
@@ -12566,6 +12566,21 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 		return prepared;
 	}
 	const englishExports = /* @__PURE__ */ new Map();
+	const englishLabels = {
+		saved: '英文已下载',
+		exists: '本地已有英文',
+		failed: '英文保存失败',
+		missing: '未找到英文',
+	};
+	function englishSummary(rows) {
+		const counts = /* @__PURE__ */ new Map();
+		for (const { englishResult: state } of rows || [])
+			if (englishLabels[state]) counts.set(state, (counts.get(state) || 0) + 1);
+		return Object.entries(englishLabels)
+			.filter(([state]) => counts.has(state))
+			.map(([state, label]) => ' · ' + label + ' ' + counts.get(state) + ' 份')
+			.join('');
+	}
 	function englishExportPath(parsed) {
 		const clean = (value) =>
 			Array.from(
@@ -12606,6 +12621,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 		const { folders, stem } = path;
 		const report = (state, message) => {
 			row.englishResult = state;
+			row.englishDetail = message;
 			log('本地英文字幕', row.node.name + ' · ' + message);
 		};
 		try {
@@ -12626,7 +12642,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 					for (const ext of ['srt', 'ass', 'ssa', 'vtt']) {
 						try {
 							const file = await dir.getFileHandle(stem + '.' + ext);
-							if ((await file.getFile()).size) return report('exists', '已有 ' + file.name + '，跳过');
+							if ((await file.getFile()).size) return report('exists', '已有 ' + [...folders, file.name].join('/') + '，跳过');
 						} catch (error) {
 							if (error.name !== 'NotFoundError') throw error;
 						}
@@ -13184,13 +13200,21 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				for (const item of group) {
 					const failure = failures.has(item) ? [item, failures.get(item)] : firstFailure;
 					const reason = failure ? failure[0].row.node.name + ' · ' + failure[1] : '';
-					const detail = ['整批补齐暂缓', issue, reason, '可用「识别并检查」继续处理'].filter(Boolean).join(' · ');
+					const detail = [englishLabels[item.row.englishResult], '整批补齐暂缓', issue, reason, '可用「识别并检查」继续处理']
+						.filter(Boolean)
+						.join(' · ');
 					item.job.report(detail, 'attention');
 				}
 				return;
 			}
 			for (const [item, reason] of failures)
-				item.job.report('字幕仍待补齐 · ' + reason + ' · 可用「识别并检查」继续处理', 'attention');
+				item.job.report(
+					(englishLabels[item.row.englishResult] ? englishLabels[item.row.englishResult] + ' · ' : '') +
+						'字幕仍待补齐 · ' +
+						reason +
+						' · 可用「识别并检查」继续处理',
+					'attention'
+				);
 			await Promise.all(
 				groupBatch(entries, ({ row }) => String(row.node.parentId || '0')).map((batch) =>
 					enqueueByKey(subtitleWriteQueues, String(batch[0].row.node.parentId || '0'), async () => {
@@ -14438,7 +14462,8 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				for (const button of filters.querySelectorAll('[data-filter]'))
 					button.setAttribute('aria-pressed', String(button.dataset.filter === filter));
 				const renderLine = ({ row, state, label, canSearch, index: i }) => {
-					const reason = row.error || row.searchMessage || row.embedded?.message;
+					const english = state === 'missing' && englishLabels[row.englishResult];
+					const reason = english ? row.englishDetail : row.error || row.searchMessage || row.embedded?.message;
 					const source = row.embedded?.chinese
 						? '内嵌'
 						: row.verifiedSubtitleCandidate?.source || (row.complete ? '外置' : row.selectedCandidate?.source || '—');
@@ -14455,6 +14480,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 						reason,
 						source,
 						actionText,
+						english,
 						busy,
 						allowed.has(row),
 						row.node.name,
@@ -14484,7 +14510,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 					check2.checked = selection.has(row);
 					make(line, 'strong', id).title = id;
 					make(line, 'span', row.node.name).title = row.path || row.node.name;
-					const badge = make(line, 'span', label, 'state' + (state === 'complete' ? ' done' : ''));
+					const badge = make(line, 'span', english || label, 'state' + (state === 'complete' ? ' done' : ''));
 					badge.title = reason ? safeDiagnostic(reason) : label;
 					make(line, 'span', source, 'source').title = source;
 					if (canSearch) {
@@ -14635,6 +14661,10 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 					const episode = document.createElement('strong');
 					episode.textContent = subtitleEpisodeRangeSummary([row]);
 					text.append(episode);
+				}
+				if (coverage === 'missing' && englishLabels[row.englishResult]) {
+					badge.textContent = '缺中文字幕 · ' + englishLabels[row.englishResult];
+					badge.title = row.englishDetail || '';
 				}
 				text.append(badge);
 				if (mode === 'delete') text.append(document.createTextNode(' ' + row.node.name));
@@ -15275,6 +15305,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				failed +
 				' · 待对账 ' +
 				pending +
+				englishSummary(draft.searchedRows) +
 				(interrupted ? ' · ' + interrupted : '');
 			meter(done + failed + pending, total);
 			status(action + (interrupted ? '中断 · ' : '结束 · ') + summary);
@@ -15551,7 +15582,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 					rows.filter((row) => row.autoCandidates?.length).length +
 					' · 可补齐 ' +
 					fillTargets.size +
-					(config.englishFolder ? ' · 英文已保存 ' + rows.filter((row) => row.englishResult === 'saved').length + ' 份' : '') +
+					englishSummary(rows) +
 					(unconfirmed.length ? ' · 同组字幕写入或关联待核对 ' + unconfirmed.length + ' 项，请查看日志' : '');
 				status('查找结束 · ' + message);
 				diag('查找结束', message);
@@ -15773,12 +15804,13 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				for (const row of rows)
 					Object.assign(row, {
 						cardSearched: true,
+						englishResult: '',
 						candidates: [],
 						autoCandidates: [],
 						selectedCandidate: null,
 						sources: [],
 					});
-				if ((await searchRows(rows)) && !cancelled) await fillSearchedSubtitles(eligibleFill(rows), !!target);
+				if ((await searchRows(rows)) && !cancelled) await fillSearchedSubtitles(eligibleFill(rows), !!target, rows);
 			}, true);
 		ui.get('readSubtitles').onclick = () => runSubtitleSearch();
 		const scopeKey = (context) =>
@@ -16054,7 +16086,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 					);
 				}
 			}, true);
-		const fillSearchedSubtitles = async (targets, allowCovered) => {
+		const fillSearchedSubtitles = async (targets, allowCovered, searchedRows) => {
 			if (!targets.length) return;
 			const config = { ...searchSettings(), preparedCandidates, reviewCandidates };
 			const groups = groupBatch(targets, (row) => (row.parsed.tv ? row.groupKey : null));
@@ -16112,6 +16144,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				await requireCheckedSelection();
 				const draft = {
 					online: true,
+					searchedRows,
 					scan,
 					drive,
 					language: config.language,
@@ -16127,7 +16160,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				draft.view = 'ready';
 				importDraft = draft;
 				if (plan.some((entry) => entry.state === 'ready')) await commitSubtitlePreview(draft, plan);
-				else status('补齐暂缓 · ' + plan.length + ' 项待处理');
+				else status('补齐暂缓 · ' + plan.length + ' 项待处理' + englishSummary(searchedRows));
 			} catch (error) {
 				status('补齐预览已结束 · ' + error.message);
 				diag('补齐预览已结束', error.message);
