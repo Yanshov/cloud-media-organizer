@@ -1281,23 +1281,30 @@ async function searchSubtitleSources(row, config, service, log = () => {}, check
     const title = subtitleQueryTitle(row.parsed.query, row.parsed.year);
     const languageChecked = new Set();
     const verifyCandidateLanguage = async (selection) => {
-        if (
-            selection.selectedCandidate ||
-            !selection.parsed.tv ||
-            (config.language !== 'en' && !config.language.split(',').includes('zh'))
-        )
-            return;
-        for (const candidate of selection.candidates) {
+        if (selection.selectedCandidate) return;
+        const strict = config.language === 'zh-cn' || config.language === 'zh-tw';
+        if (!strict && !selection.parsed.tv) return;
+        const candidates = selection.candidates
+            .filter((candidate) => {
+                const lang = subtitleFileInfo(candidate.name, candidate.language).language;
+                return config.language === 'en' ? !lang : !lang || lang === 'zh';
+            })
+            .sort((a, b) => Number(b.language === 'zh') - Number(a.language === 'zh'));
+        for (const candidate of candidates) {
             if (
                 !(candidate.titleMatched || candidate.identityMatched || candidate.aiAccepted) ||
                 candidate.hardMismatch ||
                 candidate.opaque ||
                 candidate.downloadFailed ||
                 isSubtitleArchive(candidate.ext) ||
-                !exactSubtitleEpisode(candidate.embeddedVideoName || candidate.name, selection.parsed)
+                (selection.parsed.tv &&
+                    !exactSubtitleEpisode(candidate.embeddedVideoName || candidate.name, selection.parsed))
             )
                 continue;
-            const key = JSON.stringify([candidate.source, candidate.url || candidate.fileId]);
+            const key = JSON.stringify([
+                candidate.source,
+                candidate.url || candidate.fileId || candidate.name,
+            ]);
             if (languageChecked.has(key)) continue;
             languageChecked.add(key);
             check();
@@ -1315,7 +1322,7 @@ async function searchSubtitleSources(row, config, service, log = () => {}, check
                     check,
                     true
                 );
-                candidate.language = config.language === 'en' ? 'en' : 'zh';
+                candidate.language = strict ? config.language : config.language === 'en' ? 'en' : 'zh';
                 prepared.language = candidate.language;
                 candidate.matchReason = '';
                 selectSubtitleCandidate(selection, config.language);

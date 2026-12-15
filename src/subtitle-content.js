@@ -683,6 +683,28 @@ function normalizeOnlineSrt(text) {
         '$1$2 --> $3'
     );
 }
+// Require three distinct markers and a 4:1 lead so one repeated character cannot decide the script.
+function subtitleChineseScript(dialogue) {
+    const simplified = new Set(),
+        traditional = new Set();
+    for (const char of dialogue) {
+        if (
+            /[这们个为会说过来时还对让该样问题没见话现给从开听觉吗爱谁应实点头机发车门长东风书声国学动无边当间亲读错难诉经认识气带进离关帮贝钱场种变脸终妈请记欢万几顾轻刚别写画电龙转体简汉语战梦远许够块总]/.test(
+                char
+            )
+        )
+            simplified.add(char);
+        else if (
+            /[這們個為會說過來時還對讓該樣問題沒見話現給從開聽覺嗎愛誰應實點頭機發車門長東風書聲國學動無邊當間親讀錯難訴經認識氣帶進離關幫貝錢場種變臉終媽請記歡萬幾顧輕剛別寫畫電龍轉體簡漢語戰夢遠許夠塊總]/.test(
+                char
+            )
+        )
+            traditional.add(char);
+    }
+    if (simplified.size >= 3 && simplified.size >= 4 * traditional.size) return 'zh-cn';
+    if (traditional.size >= 3 && traditional.size >= 4 * simplified.size) return 'zh-tw';
+    return '';
+}
 function subtitleValidateContent(row, bytes, ext, language, log = () => {}, online = false) {
     if (!bytes.length || bytes.length > SUBTITLE_LIMIT || !['srt', 'ass', 'ssa', 'vtt'].includes(ext))
         throw new Error('仅支持单个 SRT、ASS、SSA、VTT 字幕，不导入压缩包或不完整字幕对');
@@ -726,6 +748,7 @@ function subtitleValidateContent(row, bytes, ext, language, log = () => {}, onli
         throw Object.assign(new Error('字幕正文未检测到英文，未上传'), { subtitleLanguageMismatch: true });
     return {
         text,
+        script: language === 'zh-cn' || language === 'zh-tw' ? subtitleChineseScript(dialogue) : '',
         encoding: description,
         repaired,
         ...timing,
@@ -772,6 +795,19 @@ function prepareSubtitleWrite(row, { bytes, ext, originalName, candidate, work }
         ? subtitleCandidateUploadName(row, candidate, originalName, ext)
         : subtitleUploadName(originalName, ext);
     const marked = subtitleFileInfo(name).language;
+    if (candidate && (language === 'zh-cn' || language === 'zh-tw')) {
+        const declared = marked || candidate.language;
+        if (
+            (declared && declared !== 'zh' && declared !== language) ||
+            (verification.script && verification.script !== language) ||
+            (!verification.script && declared !== language)
+        ) {
+            throw Object.assign(
+                new Error(verification.script ? '字幕简繁与所选语言不符' : '无法确认字幕简繁，已跳过'),
+                { subtitleLanguageMismatch: true }
+            );
+        }
+    }
     if (!candidate && ['zh-cn', 'zh-tw'].includes(language) && marked !== language)
         throw new Error('字幕文件未标注当前设置要求的简繁语言');
     return {
@@ -781,7 +817,7 @@ function prepareSubtitleWrite(row, { bytes, ext, originalName, candidate, work }
         verification,
         candidate,
         language: candidate
-            ? marked || candidate.language || (language === 'en' ? 'en' : 'zh')
+            ? verification.script || marked || candidate.language || (language === 'en' ? 'en' : 'zh')
             : language === 'en'
               ? 'en'
               : marked.startsWith('zh')
@@ -941,7 +977,7 @@ function subtitleVerificationContext(row) {
     const node = row.node,
         parsed = row.parsed || {};
     return JSON.stringify([
-        6,
+        7,
         String(node.id),
         String(node.parentId ?? ''),
         node.name,

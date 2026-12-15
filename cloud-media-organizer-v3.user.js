@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      2.0.49
+// @version      2.0.50
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
 	'use strict';
-	const VERSION = '2.0.49';
+	const VERSION = '2.0.50';
 	const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
 	const nativeFetch = /* @__PURE__ */ page.fetch.bind(page);
 	const capture = { token: '' };
@@ -9774,6 +9774,27 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			'$1$2 --> $3'
 		);
 	}
+	function subtitleChineseScript(dialogue) {
+		const simplified = /* @__PURE__ */ new Set(),
+			traditional = /* @__PURE__ */ new Set();
+		for (const char of dialogue) {
+			if (
+				/[这们个为会说过来时还对让该样问题没见话现给从开听觉吗爱谁应实点头机发车门长东风书声国学动无边当间亲读错难诉经认识气带进离关帮贝钱场种变脸终妈请记欢万几顾轻刚别写画电龙转体简汉语战梦远许够块总]/.test(
+					char
+				)
+			)
+				simplified.add(char);
+			else if (
+				/[這們個為會說過來時還對讓該樣問題沒見話現給從開聽覺嗎愛誰應實點頭機發車門長東風書聲國學動無邊當間親讀錯難訴經認識氣帶進離關幫貝錢場種變臉終媽請記歡萬幾顧輕剛別寫畫電龍轉體簡漢語戰夢遠許夠塊總]/.test(
+					char
+				)
+			)
+				traditional.add(char);
+		}
+		if (simplified.size >= 3 && simplified.size >= 4 * traditional.size) return 'zh-cn';
+		if (traditional.size >= 3 && traditional.size >= 4 * simplified.size) return 'zh-tw';
+		return '';
+	}
 	function subtitleValidateContent(row, bytes, ext, language, log = () => {}, online = false) {
 		if (!bytes.length || bytes.length > SUBTITLE_LIMIT || !['srt', 'ass', 'ssa', 'vtt'].includes(ext))
 			throw new Error('仅支持单个 SRT、ASS、SSA、VTT 字幕，不导入压缩包或不完整字幕对');
@@ -9811,6 +9832,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			throw Object.assign(new Error('字幕正文未检测到英文，未上传'), { subtitleLanguageMismatch: true });
 		return {
 			text,
+			script: language === 'zh-cn' || language === 'zh-tw' ? subtitleChineseScript(dialogue) : '',
 			encoding: description,
 			repaired,
 			...timing,
@@ -9849,6 +9871,18 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			? subtitleCandidateUploadName(row, candidate, originalName, ext)
 			: subtitleUploadName(originalName, ext);
 		const marked = subtitleFileInfo(name).language;
+		if (candidate && (language === 'zh-cn' || language === 'zh-tw')) {
+			const declared = marked || candidate.language;
+			if (
+				(declared && declared !== 'zh' && declared !== language) ||
+				(verification.script && verification.script !== language) ||
+				(!verification.script && declared !== language)
+			) {
+				throw Object.assign(new Error(verification.script ? '字幕简繁与所选语言不符' : '无法确认字幕简繁，已跳过'), {
+					subtitleLanguageMismatch: true,
+				});
+			}
+		}
 		if (!candidate && ['zh-cn', 'zh-tw'].includes(language) && marked !== language)
 			throw new Error('字幕文件未标注当前设置要求的简繁语言');
 		return {
@@ -9858,7 +9892,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			verification,
 			candidate,
 			language: candidate
-				? marked || candidate.language || (language === 'en' ? 'en' : 'zh')
+				? verification.script || marked || candidate.language || (language === 'en' ? 'en' : 'zh')
 				: language === 'en'
 					? 'en'
 					: marked.startsWith('zh')
@@ -9994,7 +10028,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 		const node = row.node,
 			parsed = row.parsed || {};
 		return JSON.stringify([
-			6,
+			7,
 			String(node.id),
 			String(node.parentId ?? ''),
 			node.name,
@@ -11162,23 +11196,26 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 		const title = subtitleQueryTitle(row.parsed.query, row.parsed.year);
 		const languageChecked = /* @__PURE__ */ new Set();
 		const verifyCandidateLanguage = async (selection) => {
-			if (
-				selection.selectedCandidate ||
-				!selection.parsed.tv ||
-				(config.language !== 'en' && !config.language.split(',').includes('zh'))
-			)
-				return;
-			for (const candidate of selection.candidates) {
+			if (selection.selectedCandidate) return;
+			const strict = config.language === 'zh-cn' || config.language === 'zh-tw';
+			if (!strict && !selection.parsed.tv) return;
+			const candidates = selection.candidates
+				.filter((candidate) => {
+					const lang = subtitleFileInfo(candidate.name, candidate.language).language;
+					return config.language === 'en' ? !lang : !lang || lang === 'zh';
+				})
+				.sort((a, b) => Number(b.language === 'zh') - Number(a.language === 'zh'));
+			for (const candidate of candidates) {
 				if (
 					!(candidate.titleMatched || candidate.identityMatched || candidate.aiAccepted) ||
 					candidate.hardMismatch ||
 					candidate.opaque ||
 					candidate.downloadFailed ||
 					isSubtitleArchive(candidate.ext) ||
-					!exactSubtitleEpisode(candidate.embeddedVideoName || candidate.name, selection.parsed)
+					(selection.parsed.tv && !exactSubtitleEpisode(candidate.embeddedVideoName || candidate.name, selection.parsed))
 				)
 					continue;
-				const key = JSON.stringify([candidate.source, candidate.url || candidate.fileId]);
+				const key = JSON.stringify([candidate.source, candidate.url || candidate.fileId || candidate.name]);
 				if (languageChecked.has(key)) continue;
 				languageChecked.add(key);
 				check();
@@ -11193,7 +11230,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 						check,
 						true
 					);
-					candidate.language = config.language === 'en' ? 'en' : 'zh';
+					candidate.language = strict ? config.language : config.language === 'en' ? 'en' : 'zh';
 					prepared.language = candidate.language;
 					candidate.matchReason = '';
 					selectSubtitleCandidate(selection, config.language);
@@ -11663,11 +11700,10 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				if (
 					language !== 'zh-cn,zh-tw,zh' &&
 					language !== 'en' &&
-					sub.language !== language &&
-					!subtitleLanguageMatch(sub.name, language)
+					(result.script ? result.script !== language : sub.language !== language && !subtitleLanguageMatch(sub.name, language))
 				) {
 					row.coverageUnconfirmed = true;
-					rejected.push(sub.name + '：正文含中文，但所选简繁标记未确认');
+					rejected.push(sub.name + (result.script ? '：字幕正文与所选简繁不符' : '：正文含中文，但所选简繁标记未确认'));
 					continue;
 				}
 				if (review) result.work = await review(row, text, ext, check);

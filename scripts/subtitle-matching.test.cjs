@@ -4532,3 +4532,79 @@ test('short display names preserve original names for duplicate episodes', () =>
     row.node.name = '石纪元.S03E01.1080p.WEB.mkv';
     assert.equal(shortEpisodeName(row, false), '石纪元 · 1080p');
 });
+test('Re Monster verifies generic Chinese then unknown dialogue, skipping English and wrong episodes', async () => {
+    const m = loadMatcher();
+    const generic = '[LoliHouse] Re Monster - 01 [WebRip 1080p HEVC-10bit AAC ASSx2]_track3_[chi].ass';
+    const unknown = '[subsplease] re monster - 01 (720p) [43165c49].ass';
+    const cn = '我们现在应该怎么做，这个问题谁能解决？';
+    const tw = '我們現在應該怎麼做，這個問題誰能解決？';
+    async function run(first, second, language = 'zh-cn', explicit = false) {
+        const row = {
+            parsed: {
+                tv: true,
+                query: '怪物转生',
+                seasons: [{ season_number: 1, episode_count: 12 }],
+                season: 1,
+                episode: 1,
+            },
+            node: { name: 'Re Monster - 01.mkv' },
+        };
+        const file = (name, language = '') => ({
+            name,
+            language,
+            source: '迅雷',
+            url: name,
+            titleMatched: true,
+            ext: 'ass',
+        });
+        const calls = [];
+        const candidates = [
+            file('Re Monster - 01.eng.ass', 'en'),
+            file('Re Monster - 02.ass'),
+            file('Re Monster.S02E01.ass'),
+            file(unknown),
+            file(generic, 'zh'),
+        ];
+        if (explicit) candidates.push(file('Re Monster - 01.chs.ass', 'zh-cn'));
+        const config = { language, thunder: true, preparedCandidates: new Map() };
+        const service = {
+            thunderSearch: () => candidates,
+            fetchFile: async (c) => {
+                calls.push(c.name);
+                const text = c.name === generic ? first : second;
+                return {
+                    result: { fileName: c.name, ext: 'ass' },
+                    bytes: new TextEncoder().encode(
+                        new TextDecoder()
+                            .decode(danmakuFixture('Default', ''))
+                            .replaceAll('今天的天气真好', text)
+                    ),
+                };
+            },
+        };
+        await m.searchSubtitleSources(row, config, service);
+        return { row, calls, config, service };
+    }
+    const a = await run(cn, tw);
+    assert.deepEqual(a.calls, [generic]);
+    assert.equal(a.row.selectedCandidate?.name, generic);
+    const chosen = await m.downloadPanelSubtitle(
+        a.row,
+        a.config,
+        a.service,
+        () => {},
+        () => {}
+    );
+    assert.equal(chosen.language, 'zh-cn');
+    assert.equal(a.calls.length, 1);
+    const existing = { ...a.row, subtitles: [{ name: generic }] };
+    await m.inspectExistingSubtitles(existing, { read: async () => chosen.bytes }, 'zh-cn');
+    assert.equal(existing.complete, true);
+    const b = await run(tw, cn);
+    assert.deepEqual(b.calls, [generic, unknown]);
+    assert.equal(b.row.selectedCandidate?.name, unknown);
+    assert.equal((await run(cn, tw, 'zh-tw')).row.selectedCandidate?.name, unknown);
+    assert.equal((await run('hello world', '你好')).row.selectedCandidate, null);
+    assert.equal((await run('���' + cn, tw)).row.selectedCandidate, null);
+    assert.deepEqual((await run(cn, cn, 'zh-cn', true)).calls, []);
+});

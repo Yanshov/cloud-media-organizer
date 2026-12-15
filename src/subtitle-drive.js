@@ -67,11 +67,15 @@ async function inspectExistingSubtitles(
             if (
                 language !== 'zh-cn,zh-tw,zh' &&
                 language !== 'en' &&
-                sub.language !== language &&
-                !subtitleLanguageMatch(sub.name, language)
+                (result.script
+                    ? result.script !== language
+                    : sub.language !== language && !subtitleLanguageMatch(sub.name, language))
             ) {
                 row.coverageUnconfirmed = true;
-                rejected.push(sub.name + '：正文含中文，但所选简繁标记未确认');
+                rejected.push(
+                    sub.name +
+                        (result.script ? '：字幕正文与所选简繁不符' : '：正文含中文，但所选简繁标记未确认')
+                );
                 continue;
             }
             if (review) result.work = await review(row, text, ext, check);
