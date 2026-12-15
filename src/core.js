@@ -1,4 +1,4 @@
-const VERSION = '2.0.38';
+const VERSION = '2.0.39';
 const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
 const nativeFetch = /* @__PURE__ */ page.fetch.bind(page);
 const capture = { token: '' };

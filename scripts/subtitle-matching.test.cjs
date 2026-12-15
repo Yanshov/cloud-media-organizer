@@ -16,7 +16,7 @@ function loadMatcher(storage = new Map(), fetchRequest = fetch, binaryRequest, e
     const matcher = vm.runInNewContext(
         '(() => {\n' +
             body +
-            '\nreturn { createMovieImportQueue, createMovieImportProcessor,  subtitle3dIssue, subtitleCandidateFilter, subtitleAICandidate, subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaCoversSelectedSeason, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, cachedDriveChildren, sharePendingDirectoryReads, mediaClassificationRoot, mediaDestinationConflict, prepareSeasonSubtitleWrites, mediaOrganizerWriter, executeMediaRenameWave, mediaSubtitleLinks, mediaFileHistory, mediaRecords, inspectExistingSubtitles, subtitleCoverageState, subtitleCoveredForLanguage, subtitleCanSupplement, subtitleOrganizeHints, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, inferMediaTrailingEpisodes, mediaShorterTitles, searchImportWorks, initMovieSearch, selectMovieRelease, importMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
+            '\nreturn { uniformSubtitleSet, createMovieImportQueue, createMovieImportProcessor,  subtitle3dIssue, subtitleCandidateFilter, subtitleAICandidate, subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaCoversSelectedSeason, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, cachedDriveChildren, sharePendingDirectoryReads, mediaClassificationRoot, mediaDestinationConflict, prepareSeasonSubtitleWrites, mediaOrganizerWriter, executeMediaRenameWave, mediaSubtitleLinks, mediaFileHistory, mediaRecords, inspectExistingSubtitles, subtitleCoverageState, subtitleCoveredForLanguage, subtitleCanSupplement, subtitleOrganizeHints, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, inferMediaTrailingEpisodes, mediaShorterTitles, searchImportWorks, initMovieSearch, selectMovieRelease, importMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
         {
             window: { fetch: fetchRequest },
             AbortController,
@@ -4203,4 +4203,29 @@ test('a season subfolder disambiguates an archive that spans multiple seasons', 
         }).outOfScope,
         true
     );
+});
+
+test('uniform subtitles choose the widest consistent season release and skip unrelated names', () => {
+    const { uniformSubtitleSet } = loadMatcher();
+    const rows = [1, 2, 3].map((episode) => ({
+        node: { name: '刀剑神域.S02E0' + episode + '.mkv' },
+        parsed: { tv: true, season: 2, episode, query: '刀剑神域' },
+    }));
+    const sub = (row, group) => ({
+        name: group + '.刀剑神域.S02E0' + row.parsed.episode + '.chs.ass',
+        language: 'zh-cn',
+        ext: 'ass',
+        source: '迅雷',
+        titleMatched: true,
+    });
+    const files = new Map(rows.map((row) => [row, [sub(row, 'A'), sub(row, 'B')]]));
+    files.get(rows[0])[0].hardMismatch = true;
+    const selected = uniformSubtitleSet(rows, files, 'zh-cn');
+    assert.equal(selected.size, 3);
+    assert.ok([...selected.values()].every((item) => item.name.startsWith('B.')));
+    for (const [row] of files) files.set(row, [sub(row, '组' + row.parsed.episode)]);
+    assert.equal(uniformSubtitleSet(rows, files, 'zh-cn'), undefined);
+    for (const set of files.values()) set[0].packId = 42;
+    assert.equal(uniformSubtitleSet(rows, files, 'zh-cn').size, 3);
+    assert.equal(uniformSubtitleSet(rows, files, 'en'), undefined);
 });

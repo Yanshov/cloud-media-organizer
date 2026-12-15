@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      2.0.38
+// @version      2.0.39
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
 	'use strict';
-	const VERSION = '2.0.38';
+	const VERSION = '2.0.39';
 	const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
 	const nativeFetch = /* @__PURE__ */ page.fetch.bind(page);
 	const capture = { token: '' };
@@ -756,10 +756,9 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 #movieImportTaskSummary,.movie-import-task-name,.movie-import-task-id{color:var(--muted);font-size:13px}
 #movieImportTaskSummary{margin:0 var(--pad) 12px}
 .search-panel{display:flex;flex-direction:column;flex:1;min-height:0}
-.search-heading{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin:var(--pad)}
-.search-heading h3{padding:0}
-.search-tabs{display:flex;background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:3px}
-.search-tabs button{font-size:13px;background:transparent;border-color:transparent;color:var(--muted);padding:6px 12px}
+.search-heading{margin-inline:var(--pad)}
+.search-tabs{display:flex;background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:2px}
+.search-tabs button{font-size:13px;background:transparent;border-color:transparent;color:var(--muted);line-height:18px;padding:4px 12px}
 .search-tabs [aria-selected=true]{background:var(--surface);border-color:var(--border);color:var(--text);font-weight:600;box-shadow:0 1px 3px #0001}
 .search-nav{position:relative;display:flex}
 #searchButton{flex:1}
@@ -959,55 +958,56 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 }
 .sync-preview{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:14px;margin-bottom:14px}.sync-preview h4{margin:0 0 8px}.sync-preview p{margin:6px 0}
 .credential-head{display:flex;justify-content:space-between;align-items:center;gap:12px}.credential-head a{font-size:15px;flex-shrink:0}
-#workspaceSettings{grid-template-rows:minmax(0,1fr);overflow:hidden;overscroll-behavior:contain}
-.settings-main{overflow:auto;overscroll-behavior:contain;display:flex;flex-direction:column;min-width:0;min-height:0;padding:16px var(--surface-pad);background:var(--panel)}
-.settings-heading{display:flex;flex:none;align-items:center;justify-content:space-between;gap:14px;margin-bottom:14px}.settings-heading h3{margin:0;font-size:22px;line-height:1.3}
-.settings-title{display:flex;align-items:baseline;gap:10px}.settings-title small{color:var(--muted);font-size:13px}
-.settings-appearance{display:flex;align-items:center;gap:12px;margin-left:auto}.settings-appearance label{display:flex;align-items:center;gap:6px;margin:0;font-size:15px;white-space:nowrap}.settings-appearance select{width:auto}#workspaceSettings .settings-appearance select{margin:0}
-.settings-column{min-width:0}.settings-column:empty{display:none}
-#settingsBasics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));flex:none;gap:16px;margin-bottom:14px}#settingsBasics:empty{display:none}
-#settingsBasics>.sync-item{display:flex;flex-direction:column;min-width:0;min-height:0;padding:12px 16px;border:1px solid var(--border);border-radius:13px;background:var(--surface)}
-#settingsBasics .sync-item h3{display:flex;align-items:center;gap:8px;flex:none;margin:0 0 6px;font-size:16px}
-#settingsBasics .sync-item h3{justify-content:flex-start;flex-wrap:wrap}
-#workspaceSettings .settings-card-title{display:flex;align-items:center;gap:8px;flex:0 0 auto;white-space:nowrap}
-#workspaceSettings .settings-card-title>svg{width:22px;height:22px;flex:none;color:var(--accent)}
-#settingsModels .settings-card-title>svg{width:24px;height:24px}
-#settingsBasics .sync-item h3>.panel-actions{flex:none;align-items:center;gap:6px;margin:0 0 0 auto}
-#settingsBasics .sync-item>section{display:flex;flex:1;flex-direction:column;justify-content:flex-end;min-width:0;gap:8px}
-#settingsBasics #mediaSettings{align-items:stretch;gap:8px}
-#settingsBasics #mediaSettings>label{flex:1;min-width:180px;margin:0}
-#settingsBasics #mediaSettings>label{display:flex;align-items:center;gap:12px}
-#settingsBasics .credential-head{flex:none}
-#settingsBasics #tmdbKey{margin:0}
-#settingsBasics #mediaSettings .panel-actions{margin-top:auto}
-#settingsModels{display:grid;flex:1 1 0;min-height:0;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:minmax(0,1fr);gap:16px}
-#settingsModels:has(>:only-child){grid-template-columns:minmax(0,1fr)}#settingsModels:empty{display:none}
-#workspaceSettings .sync-item{margin:0;min-inline-size:0}#workspaceSettings h3>svg{width:18px;height:18px;flex:none;color:var(--accent)}
-#workspaceSettings .sync-item h3{display:flex;align-items:center;gap:8px;margin:0 0 8px;font-size:18px}
-#settingsBasics .sync-item:has(#cacheSettings) h3{margin-bottom:8px}
-#settingsBasics #cacheSettings{justify-content:space-between;gap:10px;flex-wrap:wrap}
-#settingsBasics #cacheSettings>p{flex:1;min-width:180px;margin:0}
-#settingsBasics #cacheSettings .panel-actions{align-items:center;margin-top:auto}
-#settingsModels>.sync-item{display:flex;flex-direction:column;min-height:0;padding:16px;border:1px solid var(--border);border-radius:13px;background:var(--surface)}
-
-#settingsModels .sync-item h3{flex:none;margin-bottom:10px;font-size:17px}
-#settingsModels .sync-item>section{display:flex;flex:1;flex-direction:column;gap:clamp(4px,1cqh,10px);min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
-#settingsModels .sync-item>section>*{flex-shrink:0}
-#settingsModels .sync-item>section>.panel-actions{margin-top:auto;padding-top:8px;border-top:1px solid var(--border)}
-#openSubtitlesSettings{padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--panel)}
+#workspaceSettings{--space:clamp(8px,1.65cqh,18px);--control:clamp(32px,5cqh,46px);font-size:clamp(14px,1.22cqw,17px);line-height:1.45;overflow:auto;overscroll-behavior:contain}
+.settings-main{min-width:0;display:grid;grid-template-rows:auto auto 1fr;gap:var(--space);padding:var(--space) var(--pad)}
+.settings-heading,.settings-title,.settings-appearance,.settings-appearance label,.settings-card-title,#workspaceSettings .sync-item h3,#mediaSettings label{display:flex;align-items:center;gap:8px}
+.settings-heading,.settings-appearance,#workspaceSettings .sync-item h3{flex-wrap:wrap}
+.settings-heading h3{margin:0;font-size:1.4em}
+.settings-appearance,#settingsBasics .panel-actions{margin-left:auto}
+.settings-appearance select{width:auto}
+.settings-column{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space)}
+.settings-column:empty,#mediaAIState:empty{display:none}
+#workspaceSettings .sync-item{display:flex;flex-direction:column;min-inline-size:0;margin:0;padding:var(--space) var(--pad);border:1px solid var(--border);border-radius:14px;background:var(--surface)}
+#workspaceSettings .sync-item h3{font-size:1.16em;margin:0 0 calc(var(--space)*.65)}
+.settings-card-title svg{width:1.2em;height:1.2em}
+#workspaceSettings label,#workspaceSettings p{margin:0;overflow-wrap:anywhere}
+#workspaceSettings p,.settings-title small{color:var(--muted);font-size:max(14px,.93em);line-height:1.5}
+#workspaceSettings label:has(>input[type=checkbox]){align-items:center}
+#workspaceSettings input[type=checkbox]{margin:0}
+#workspaceSettings :is(input:not([type=checkbox]),select){min-height:var(--control);padding:4px 9px;margin-top:4px}
+#workspaceSettings :is(.settings-appearance,#mediaSettings) :is(input,select){margin:0}
+#mediaSettings .credential-head{flex:none}
+#workspaceSettings .credential-head{gap:4px 8px;flex-wrap:wrap}
+#workspaceSettings .credential-head a{font-size:14px}
+#workspaceSettings button{min-height:calc(var(--control) - 2px);font-size:clamp(14px,1.12cqw,16px);padding:4px 10px}
+#workspaceSettings .panel-actions{gap:6px;margin-block:0}
+#workspaceSettings :is(#saveMediaKey,#saveMediaAI,#saveSubtitleSettings){background:var(--button);border-color:var(--button);color:var(--button-text);font-weight:600}
+#workspaceSettings :is(#saveMediaKey,#saveMediaAI,#saveSubtitleSettings):hover:not(:disabled){background:var(--button-hover)}
+#settingsModels .sync-item>section{display:grid;flex:1;grid-template-columns:repeat(2,minmax(0,1fr));gap:calc(var(--space)*.62) 12px;grid-auto-rows:max-content;align-content:space-between}
+#settingsModels section>*{grid-column:1/-1;min-width:0}
+#mediaAISettings>label:has(#mediaAIProvider,#mediaAIModelSelect){grid-column:auto}
+#settingsModels section>.panel-actions{order:1;padding-top:var(--space);border-top:1px solid var(--border)}
+#openSubtitlesSettings{padding:calc(var(--space)*.8);border:1px solid var(--border);border-radius:10px;background:var(--panel)}
+#openSubtitlesSettings[open]>*+*,#subtitleAccountSettings[open]>*+*{margin-top:calc(var(--space)*.65)}
 #subtitleAccountSettings>div{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-#workspaceSettings label,#workspaceSettings p{overflow-wrap:anywhere}#workspaceSettings .sync-item label,#workspaceSettings p{margin:4px 0}#workspaceSettings p{line-height:1.45;color:var(--muted);font-size:14px}#workspaceSettings input,#workspaceSettings select{min-height:38px;padding:6px 9px;margin-top:4px;line-height:1.45}#workspaceSettings input[type=checkbox]{min-height:0;margin:3px 0 0}
-#workspaceSettings .panel-actions{gap:6px;margin:6px 0 0}#workspaceSettings button{padding:6px 9px;font-size:14px;line-height:1.4;min-height:35px}#workspaceSettings details[open]>summary{margin-bottom:7px}#workspaceSettings .credential-head{flex-wrap:wrap;gap:0 8px}#workspaceSettings .credential-head a{font-size:14px}
-#workspaceSettings :is(#saveMediaKey,#saveMediaAI,#saveSubtitleSettings){background:var(--button);border-color:var(--button);color:var(--button-text);font-weight:600}#workspaceSettings :is(#saveMediaKey,#saveMediaAI,#saveSubtitleSettings):hover:not(:disabled){background:var(--button-hover)}
-#settingsModels .sync-item:has(#mediaAISettings)>section{display:grid;grid-template-columns:minmax(0,.95fr) minmax(0,1.05fr);grid-auto-rows:max-content;column-gap:10px;align-content:start}#mediaAISettings>*{grid-column:1/-1}#mediaAISettings>label:has(#mediaAIProvider,#mediaAIModelSelect){grid-column:auto;min-width:0}#mediaAIState:empty{display:none}
-#toggle{display:grid;place-items:center;width:50px;height:50px;padding:0;border-radius:12px;background:var(--button);color:var(--button-text);box-shadow:0 5px 20px #0003}#toggle:hover:not(:disabled){background:var(--button-hover)}#toggle svg{width:24px;height:24px;pointer-events:none}#toggle[aria-expanded=true]{visibility:hidden}
-@container(max-width:1050px){
-    .settings-main{padding-block:14px}
-    .settings-heading{padding-bottom:10px;margin-bottom:10px}.settings-heading h3{font-size:20px}
-    #settingsModels{gap:10px}#settingsModels .sync-item{padding:10px}#settingsModels .sync-item>section{gap:2px}
-    .settings-appearance label{font-size:14px}
+@container(max-height:760px){
+    #workspaceSettings{--space:8px;--control:32px;font-size:14px}
+    #workspaceSettings .sync-item{padding:8px 12px}
+    #workspaceSettings :is(#subtitleSettings,#mediaAISettings) label:has(>#subtitleLanguage,>#assrtKey,>#openSubtitlesKey,>#mediaAIBase,>#mediaAIKey){display:flex;gap:8px;align-items:center;white-space:nowrap}
+    #workspaceSettings :is(#subtitleSettings,#mediaAISettings) :is(input,select){margin:0}
+    #workspaceSettings #assrtKey{flex:1}
+    #workspaceSettings .credential-head{flex:none}
+    #workspaceSettings button{padding:3px 7px}
 }
-@container(max-height:660px){#workspaceSettings .sync-item label{margin:2px 0}#workspaceSettings .sync-item input:not([type=checkbox]),#workspaceSettings .sync-item select{min-height:34px;padding-block:4px}#settingsBasics{margin-bottom:10px}}
+@container(max-width:880px){
+    .settings-column{grid-template-columns:minmax(0,1fr)}
+    .settings-main{grid-template-rows:auto auto auto}
+    .settings-appearance{order:1;width:100%;margin:0}
+    #backToTools{margin-left:auto}
+    #workspaceSettings #mediaSettings label,#workspaceSettings #subtitleSettings label:has(>#assrtKey){display:block}
+    #workspaceSettings .credential-head{white-space:normal}
+}
+#toggle{display:grid;place-items:center;width:50px;height:50px;padding:0;border-radius:12px;background:var(--button);color:var(--button-text);box-shadow:0 5px 20px #0003}#toggle:hover:not(:disabled){background:var(--button-hover)}#toggle svg{width:24px;height:24px;pointer-events:none}#toggle[aria-expanded=true]{visibility:hidden}
 @container(max-width:790px){
     .workspace-header,.workspace-body{--surface-pad:12px}
 
@@ -1016,47 +1016,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
     .workspace-window-actions :is(#settingsWorkspace,.workspace-utility-toggle) svg{display:none}
     #settingsWorkspace::after{display:none}
     .workspace-utility{top:48px}
-    #workspaceSettings .settings-heading{align-items:flex-start}
-    .settings-heading,.settings-appearance{flex-wrap:wrap}
-    #settingsBasics{grid-template-columns:minmax(0,1fr);gap:10px;margin-bottom:10px}
-    #settingsModels{grid-template-columns:minmax(0,1fr);grid-template-rows:auto;align-content:start;flex-basis:auto;flex-grow:0}
-    #settingsModels .sync-item>section{overflow:visible}
     .tool-list-heading{flex-wrap:wrap;gap:5px}
-}
-@container(max-height:660px){
-    #workspaceSettings .settings-appearance{padding:0;gap:6px}
-    #settingsModels .sync-item h3{margin-bottom:6px;font-size:18px}
-    #subtitleSettings>label:has(#subtitleLanguage){
-        display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:8px
-    }
-    #subtitleSettings #subtitleLanguage{margin:0}
-    #mediaAISettings>label:has(#mediaAIBase,#mediaAIKey){
-        display:grid;grid-template-columns:5em minmax(0,1fr);align-items:center;gap:6px
-    }
-}
-@container(max-height:720px){
-    #workspaceSettings .settings-main{padding-block:10px}
-    #workspaceSettings .settings-heading{padding-bottom:0;margin-bottom:8px}
-    #workspaceSettings .sync-item h3{margin-bottom:5px;font-size:16px}
-    #workspaceSettings button{padding-block:4px;min-height:30px;font-size:13px}
-    #workspaceSettings #settingsBasics .panel-actions{margin:0 0 0 auto}
-    #workspaceSettings #settingsModels .panel-actions{padding-top:5px}
-    #workspaceSettings #openSubtitlesSettings{padding:5px 8px}
-    #workspaceSettings #openSubtitlesSettings>label:has(#openSubtitlesKey),#workspaceSettings #subtitleSettings>label:has(#assrtKey){display:grid;align-items:center;grid-template-columns:1fr 1fr;gap:8px}
-    #workspaceSettings #openSubtitlesSettings>label:has(#openSubtitlesKey){grid-template-columns:120px 1fr}
-    #workspaceSettings #subtitleSettings .credential-head{font-size:13px}
-    #workspaceSettings #subtitleSettings .credential-head a{font-size:12px}
-    #workspaceSettings #subtitleSettings :is(#assrtKey,#openSubtitlesKey){margin:0}
-    #workspaceSettings details[open]>summary{margin-bottom:4px}
-    #workspaceSettings #settingsBasics{margin-bottom:8px}
-    #workspaceSettings #settingsModels{gap:10px}
-    #workspaceSettings #settingsBasics>.sync-item{min-height:0;padding:8px 12px}
-    #workspaceSettings #settingsModels>.sync-item{padding:10px 12px 6px}
-    #workspaceSettings #settingsModels .sync-item>section{gap:2px}
-    #workspaceSettings .sync-item label{margin:2px 0}
-    #workspaceSettings p{margin:3px 0}
-    #workspaceSettings input,#workspaceSettings select{min-height:32px;padding-block:3px;margin-top:3px}
-    #workspaceSettings .panel-actions{margin:3px 0}
 }
 #subtitlePane{grid-template-columns:180px minmax(0,1fr);grid-template-rows:minmax(0,1fr);background:var(--surface)}
 #subtitlePane>.workspace-card{border:0;border-radius:0;box-shadow:none;grid-column:2;grid-row:1}
@@ -1078,14 +1038,14 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 #selectionInfo span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 #workspaceTitle{flex:none}
 .workspace-header .workspace-window-actions{margin-left:auto}
-#subtitlePane .tool-commandbar{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0;padding:var(--pad) 0 14px;border:0;overflow:visible;flex-wrap:wrap}
+#subtitlePane :is(.tool-commandbar,.search-heading){display:flex;align-items:center;justify-content:space-between;gap:10px;padding:var(--pad) 0 14px;border:0;overflow:visible;flex-wrap:wrap}
 #subtitlePane .tool-commandbar>.panel-actions{width:auto;min-width:0;flex-wrap:wrap;gap:6px}
 #subtitlePane .tool-commandbar button{min-height:34px;padding:6px 11px;font-size:13px;flex:auto}
 #subtitlePane .tool-commandbar #scanMedia{border-color:var(--border);background:var(--surface);color:var(--text)}
 #subtitlePane .tool-commandbar #scanMedia:hover:enabled{background:var(--hover)}
 #subtitlePane .tool-commandbar #readSubtitles{background:var(--button);color:var(--button-text)}
 #subtitlePane .tool-commandbar #readSubtitles:hover:enabled{background:var(--button-hover)}
-#subtitlePane .tool-commandbar h3{padding:0;font-size:20px}
+#subtitlePane :is(.tool-commandbar,.search-heading) h3{padding:0;font-size:20px}
 #subtitlePane .tool-list-heading{min-height:0;margin-bottom:10px;font-size:13px}
 #subtitlePane #subtitleScope{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:0;flex:1;min-width:0;color:var(--muted);font-size:13px}
 #subtitlePane #allowWithoutSubtitles{margin-left:auto}
@@ -1120,7 +1080,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 #subtitleRows .subtitle-card .subtitle-action-footer :is(select,button){font-size:13px;padding:5px 8px}
 #subtitleRows .subtitle-card .subtitle-action-summary{font-size:12px}
 @container(max-height:680px){
-#subtitlePane .tool-commandbar{padding:10px 0}
+#subtitlePane :is(.tool-commandbar,.search-heading){padding:10px 0}
 #subtitlePane .tool-list-heading{margin-bottom:5px}
 #subtitlePane .tool-statusbar{padding-block:6px}
 #subtitleRows .episode-filters{margin:5px 0}
@@ -1270,7 +1230,6 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 				workspaceTitle: 'cinema',
 				organizeButton: 'library',
 				searchButton: 'film',
-				movieSearchTitle: 'film',
 				movieSearch: 'search',
 				movieEmpty: 'emptyFilm',
 				openDiagnostics: 'journal',
@@ -10160,6 +10119,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 								url: url.href,
 								ext,
 								release: pack.filename,
+								packId: hit.id,
 								archiveFields: fields,
 								archiveSeason: subtitlePackSeason(fields),
 							};
@@ -10195,6 +10155,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 							ext,
 							titleMatched: true,
 							release: pack.filename,
+							packId: hit.id,
 						});
 					}
 					const matched = [...found].filter(([, candidate]) => candidate);
@@ -12314,6 +12275,32 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			row.subtitles.push(sub);
 		}
 	}
+	function uniformSubtitleSet(rows, candidates, language) {
+		const sets = /* @__PURE__ */ new Map();
+		for (const row of rows) {
+			const selection = { node: row.node, parsed: row.parsed, candidates: candidates.get(row) || [] };
+			selectSubtitleCandidate(selection, language);
+			for (const item of selection.autoCandidates) {
+				if (item.opaque || !item.name) continue;
+				let series = item.packId ? 'pack:' + item.packId : isSubtitleArchive(item.ext) ? item.url : '';
+				if (!series && exactSubtitleEpisode(item.name, row.parsed)) {
+					const name = item.name.normalize('NFKC').toLowerCase();
+					series = name.replace(/(s\d{1,3}[ ._-]*e|(?:^|[ ._[-])ep?|第)0*(\d{1,4})(?!\d)/gi, (match, prefix, n) =>
+						Number(n) === Number(row.parsed.episode) ? prefix + '#' : match
+					);
+					if (series === name) continue;
+				}
+				if (!series) continue;
+				const key = JSON.stringify([item.source, series, item.ext, item.language]);
+				if (!sets.has(key)) sets.set(key, /* @__PURE__ */ new Map());
+				const set = sets.get(key);
+				if (!set.has(row)) set.set(row, item);
+			}
+		}
+		return [...sets.values()]
+			.filter((set) => new Set([...set.keys()].map((row) => row.parsed.episode)).size >= 2)
+			.sort((a, b) => b.size - a.size)[0];
+	}
 	const movieOrganizationQueues = /* @__PURE__ */ new Map();
 	async function recycleDuplicateMovieImport(entry, rootId, existingId, log) {
 		const { job, row, source, sourceFolders, newlyImported, importedSubtitles, videoItem } = entry;
@@ -13471,7 +13458,11 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			const actions = document.createElement('div');
 			actions.className = 'subtitle-import-actions';
 			const heading = document.createElement('h5');
-			heading.textContent = draft.online ? '在线字幕补齐预览' : '本地字幕导入预览';
+			heading.textContent = draft.uniform
+				? '统一已有字幕 · 新增外置字幕，保留原字幕'
+				: draft.online
+					? '在线字幕补齐预览'
+					: '本地字幕导入预览';
 			header.append(heading);
 			box.append(header);
 			if (!draft.online) {
@@ -13513,7 +13504,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				};
 				header.append(target);
 			}
-			const action = draft.online ? '补齐' : '导入';
+			const action = draft.uniform ? '统一' : draft.online ? '补齐' : '导入';
 			const { plan } = draft;
 			const label = { ready: '可' + action, unmatched: '待匹配', invalid: '检测失败', skip: '已跳过' };
 			const byState = { ready: [], unmatched: [], invalid: [], skip: [] };
@@ -13523,7 +13514,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				else byState[entry.state].push({ entry, index });
 			}
 			const count = byState.ready.length;
-			const confirmLabel = draft.online ? '确认补齐 ' : '仅导入缺字幕项 · ';
+			const confirmLabel = draft.uniform ? '确认新增 ' : draft.online ? '确认补齐 ' : '仅导入缺字幕项 · ';
 			const confirm = addButton(actions, confirmLabel + count + ' 项', 'import-confirm', () =>
 				flow.run(() => commitSubtitlePreview(draft, plan), true)
 			);
@@ -13742,6 +13733,21 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			}
 			const pager = make(filters, 'select');
 			pager.setAttribute('aria-label', '切换页码，翻页清空勾选');
+			const existing = entries
+				.filter(
+					(item) =>
+						item.state === 'complete' &&
+						item.canSearch &&
+						(!item.row.parsed.endEpisode || item.row.parsed.endEpisode === item.row.parsed.episode)
+				)
+				.map((item) => item.row);
+			if (existing.length >= 2) {
+				const unify = make(filters, 'button', '统一已有字幕');
+				unify.type = 'button';
+				unify.disabled = busy;
+				unify.title = '查找本季已检查的 ' + existing.length + ' 集的同套字幕，预览后新增，保留原文件';
+				unify.onclick = () => previewUniform(existing);
+			}
 			const run = make(filters, 'button', '补齐所选');
 			run.type = 'button';
 			const selection = /* @__PURE__ */ new Set();
@@ -14367,7 +14373,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 		};
 		const commitSubtitlePreview = async (draft, plan) => {
 			const targets = plan.filter((entry) => entry.state === 'ready');
-			const action = draft.online ? '补齐' : '导入';
+			const action = draft.uniform ? '统一' : draft.online ? '补齐' : '导入';
 			if (!targets.length || draft !== importDraft || draft.plan !== plan || !importScopeMatches(draft)) {
 				status(action + '预览已失效，请重新检查目录并预览。');
 				return;
@@ -14380,7 +14386,11 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				return;
 			}
 			importDraft = null;
-			const total = draft.online ? plan.length : targets.length;
+			const total = draft.uniform
+				? plan.filter((entry) => entry.state !== 'skip').length
+				: draft.online
+					? plan.length
+					: targets.length;
 			meter(0, total);
 			let done = 0,
 				failed = draft.online ? total - targets.length : 0,
@@ -15279,7 +15289,31 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 					);
 				}
 			}, true);
-		const fillSearchedSubtitles = async (targets, allowCovered) => {
+		const previewUniform = (rows) =>
+			flow.run(async () => {
+				try {
+					await flow.requireScope();
+					const config = settings();
+					if (!config.thunder && !config.assrtKey) throw new Error('请启用迅雷或配置射手网 Token');
+					status('正在查找同套字幕 · ' + rows.length + ' 集');
+					service.resetSearchBatch();
+					await service.prepareSeason(rows, config, check);
+					const candidates = /* @__PURE__ */ new Map();
+					for (const row of rows) {
+						check();
+						const files = [...service.assrtCachedEpisode(row)];
+						if (config.thunder) files.push(...(await service.thunderCachedEpisode(row, config, void 0, check)));
+						candidates.set(row, files);
+					}
+					const uniform = uniformSubtitleSet(rows, candidates, config.language);
+					if (!uniform) throw new Error('没有找到至少覆盖两集的同套字幕，原字幕已保留');
+					await fillSearchedSubtitles(rows, true, uniform);
+				} catch (error) {
+					status('统一字幕 · ' + safeDiagnostic(error.message));
+					diag('统一字幕', safeDiagnostic(error.message));
+				}
+			}, true);
+		const fillSearchedSubtitles = async (targets, allowCovered, uniform) => {
 			if (!targets.length) return;
 			const config = { ...settings(), preparedCandidates, reviewCandidates };
 			const groups = groupBatch(targets, (row) => (row.parsed.tv ? row.groupKey : null));
@@ -15298,10 +15332,33 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 						row.error = '';
 						try {
 							status('正在核验候选字幕 · ' + row.node.name);
-							const payload = await downloadPanelSubtitle(row, config, service, diag, check2, {
-								pausedDownloads,
-								observe,
-							});
+							if (uniform && !uniform.has(row)) {
+								plan[index] = {
+									row,
+									label: row.node.name,
+									state: 'skip',
+									reason: '同套字幕未覆盖本集',
+								};
+								return 'skipped';
+							}
+							const payload = uniform
+								? await prepareOnlineSubtitle(row, uniform.get(row), config, service, diag, check2)
+								: await downloadPanelSubtitle(row, config, service, diag, check2, {
+										pausedDownloads,
+										observe,
+									});
+							if (uniform) {
+								if (row.subtitles.some((sub) => sub.md5?.toLowerCase() === payload.digest)) {
+									plan[index] = {
+										row,
+										label: payload.name,
+										state: 'skip',
+										reason: '已有相同内容',
+									};
+									return 'skipped';
+								}
+								assertSubtitleWriteName(row, payload.name);
+							}
 							if (row.parsed.tv && stagedBytes + payload.bytes.length > SUBTITLE_BATCH_LIMIT)
 								throw new Error('整批剧集字幕超过 64 MiB，请缩小选区');
 							stagedBytes += payload.bytes.length;
@@ -15335,7 +15392,15 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			};
 			try {
 				await requireCheckedSelection();
-				const draft = { online: true, scan, drive, language: config.language, config, allowCovered };
+				const draft = {
+					online: true,
+					scan,
+					drive,
+					language: config.language,
+					config,
+					allowCovered,
+					uniform: !!uniform,
+				};
 				const plan = [];
 				for (const rows of groups) plan.push(...(await fillGroup(rows)));
 				check();
@@ -15344,7 +15409,26 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				draft.plan = plan;
 				draft.view = 'ready';
 				importDraft = draft;
-				if (plan.some((entry) => entry.state === 'ready')) await commitSubtitlePreview(draft, plan);
+				if (uniform) {
+					for (const entries of groupBatch(
+						plan.filter((item) => item.state === 'ready'),
+						(item) => item.digest
+					)) {
+						if (new Set(entries.map((entry) => entry.row.parsed.episode)).size < 2) continue;
+						for (const entry of entries)
+							Object.assign(entry, {
+								state: 'invalid',
+								reason: '不同集的字幕内容完全相同，请核对',
+							});
+					}
+					const ready2 = plan.filter((item) => item.state === 'ready');
+					if (new Set(ready2.map(subtitleWriteDestination)).size !== ready2.length) {
+						importDraft = null;
+						throw new Error('同套字幕包含重名文件，已停止');
+					}
+					results.closest('.tool-surface')?.scrollTo(0, 0);
+					status('统一字幕 · 可新增 ' + ready2.length + ' / ' + targets.length + ' 集，原字幕保留');
+				} else if (plan.some((entry) => entry.state === 'ready')) await commitSubtitlePreview(draft, plan);
 				else status('补齐暂缓 · ' + plan.length + ' 项待处理');
 			} catch (error) {
 				status('补齐预览已结束 · ' + error.message);

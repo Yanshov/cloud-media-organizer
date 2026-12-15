@@ -829,7 +829,11 @@ function initSubtitles(flow) {
         const actions = document.createElement('div');
         actions.className = 'subtitle-import-actions';
         const heading = document.createElement('h5');
-        heading.textContent = draft.online ? '在线字幕补齐预览' : '本地字幕导入预览';
+        heading.textContent = draft.uniform
+            ? '统一已有字幕 · 新增外置字幕，保留原字幕'
+            : draft.online
+              ? '在线字幕补齐预览'
+              : '本地字幕导入预览';
         header.append(heading);
         box.append(header);
         if (!draft.online) {
@@ -877,7 +881,7 @@ function initSubtitles(flow) {
             };
             header.append(target);
         }
-        const action = draft.online ? '补齐' : '导入';
+        const action = draft.uniform ? '统一' : draft.online ? '补齐' : '导入';
         const { plan } = draft;
         const label = { ready: '可' + action, unmatched: '待匹配', invalid: '检测失败', skip: '已跳过' };
         const byState = { ready: [], unmatched: [], invalid: [], skip: [] };
@@ -887,7 +891,7 @@ function initSubtitles(flow) {
             else byState[entry.state].push({ entry, index });
         }
         const count = byState.ready.length;
-        const confirmLabel = draft.online ? '确认补齐 ' : '仅导入缺字幕项 · ';
+        const confirmLabel = draft.uniform ? '确认新增 ' : draft.online ? '确认补齐 ' : '仅导入缺字幕项 · ';
         const confirm = addButton(actions, confirmLabel + count + ' 项', 'import-confirm', () =>
             flow.run(() => commitSubtitlePreview(draft, plan), true)
         );
@@ -1124,6 +1128,21 @@ function initSubtitles(flow) {
         }
         const pager = make(filters, 'select');
         pager.setAttribute('aria-label', '切换页码，翻页清空勾选');
+        const existing = entries
+            .filter(
+                (item) =>
+                    item.state === 'complete' &&
+                    item.canSearch &&
+                    (!item.row.parsed.endEpisode || item.row.parsed.endEpisode === item.row.parsed.episode)
+            )
+            .map((item) => item.row);
+        if (existing.length >= 2) {
+            const unify = make(filters, 'button', '统一已有字幕');
+            unify.type = 'button';
+            unify.disabled = busy;
+            unify.title = '查找本季已检查的 ' + existing.length + ' 集的同套字幕，预览后新增，保留原文件';
+            unify.onclick = () => previewUniform(existing);
+        }
         const run = make(filters, 'button', '补齐所选');
         run.type = 'button';
         const selection = new Set();
@@ -1803,7 +1822,7 @@ function initSubtitles(flow) {
     };
     const commitSubtitlePreview = async (draft, plan) => {
         const targets = plan.filter((entry) => entry.state === 'ready');
-        const action = draft.online ? '补齐' : '导入';
+        const action = draft.uniform ? '统一' : draft.online ? '补齐' : '导入';
         if (!targets.length || draft !== importDraft || draft.plan !== plan || !importScopeMatches(draft)) {
             status(action + '预览已失效，请重新检查目录并预览。');
             return;
@@ -1816,7 +1835,11 @@ function initSubtitles(flow) {
             return;
         }
         importDraft = null;
-        const total = draft.online ? plan.length : targets.length;
+        const total = draft.uniform
+            ? plan.filter((entry) => entry.state !== 'skip').length
+            : draft.online
+              ? plan.length
+              : targets.length;
         meter(0, total);
         let done = 0,
             failed = draft.online ? total - targets.length : 0,
@@ -2811,7 +2834,32 @@ function initSubtitles(flow) {
                 );
             }
         }, true);
-    const fillSearchedSubtitles = async (targets, allowCovered) => {
+    const previewUniform = (rows) =>
+        flow.run(async () => {
+            try {
+                await flow.requireScope();
+                const config = settings();
+                if (!config.thunder && !config.assrtKey) throw new Error('请启用迅雷或配置射手网 Token');
+                status('正在查找同套字幕 · ' + rows.length + ' 集');
+                service.resetSearchBatch();
+                await service.prepareSeason(rows, config, check);
+                const candidates = new Map();
+                for (const row of rows) {
+                    check();
+                    const files = [...service.assrtCachedEpisode(row)];
+                    if (config.thunder)
+                        files.push(...(await service.thunderCachedEpisode(row, config, undefined, check)));
+                    candidates.set(row, files);
+                }
+                const uniform = uniformSubtitleSet(rows, candidates, config.language);
+                if (!uniform) throw new Error('没有找到至少覆盖两集的同套字幕，原字幕已保留');
+                await fillSearchedSubtitles(rows, true, uniform);
+            } catch (error) {
+                status('统一字幕 · ' + safeDiagnostic(error.message));
+                diag('统一字幕', safeDiagnostic(error.message));
+            }
+        }, true);
+    const fillSearchedSubtitles = async (targets, allowCovered, uniform) => {
         if (!targets.length) return;
         const config = { ...settings(), preparedCandidates, reviewCandidates };
         const groups = groupBatch(targets, (row) => (row.parsed.tv ? row.groupKey : null));
@@ -2830,10 +2878,33 @@ function initSubtitles(flow) {
                     row.error = '';
                     try {
                         status('正在核验候选字幕 · ' + row.node.name);
-                        const payload = await downloadPanelSubtitle(row, config, service, diag, check, {
-                            pausedDownloads,
-                            observe,
-                        });
+                        if (uniform && !uniform.has(row)) {
+                            plan[index] = {
+                                row,
+                                label: row.node.name,
+                                state: 'skip',
+                                reason: '同套字幕未覆盖本集',
+                            };
+                            return 'skipped';
+                        }
+                        const payload = uniform
+                            ? await prepareOnlineSubtitle(row, uniform.get(row), config, service, diag, check)
+                            : await downloadPanelSubtitle(row, config, service, diag, check, {
+                                  pausedDownloads,
+                                  observe,
+                              });
+                        if (uniform) {
+                            if (row.subtitles.some((sub) => sub.md5?.toLowerCase() === payload.digest)) {
+                                plan[index] = {
+                                    row,
+                                    label: payload.name,
+                                    state: 'skip',
+                                    reason: '已有相同内容',
+                                };
+                                return 'skipped';
+                            }
+                            assertSubtitleWriteName(row, payload.name);
+                        }
                         if (row.parsed.tv && stagedBytes + payload.bytes.length > SUBTITLE_BATCH_LIMIT)
                             throw new Error('整批剧集字幕超过 64 MiB，请缩小选区');
                         stagedBytes += payload.bytes.length;
@@ -2867,7 +2938,15 @@ function initSubtitles(flow) {
         };
         try {
             await requireCheckedSelection();
-            const draft = { online: true, scan, drive, language: config.language, config, allowCovered };
+            const draft = {
+                online: true,
+                scan,
+                drive,
+                language: config.language,
+                config,
+                allowCovered,
+                uniform: !!uniform,
+            };
             const plan = [];
             for (const rows of groups) plan.push(...(await fillGroup(rows)));
             check();
@@ -2876,7 +2955,27 @@ function initSubtitles(flow) {
             draft.plan = plan;
             draft.view = 'ready';
             importDraft = draft;
-            if (plan.some((entry) => entry.state === 'ready')) await commitSubtitlePreview(draft, plan);
+            if (uniform) {
+                for (const entries of groupBatch(
+                    plan.filter((item) => item.state === 'ready'),
+                    (item) => item.digest
+                )) {
+                    if (new Set(entries.map((entry) => entry.row.parsed.episode)).size < 2) continue;
+                    for (const entry of entries)
+                        Object.assign(entry, {
+                            state: 'invalid',
+                            reason: '不同集的字幕内容完全相同，请核对',
+                        });
+                }
+                const ready = plan.filter((item) => item.state === 'ready');
+                if (new Set(ready.map(subtitleWriteDestination)).size !== ready.length) {
+                    importDraft = null;
+                    throw new Error('同套字幕包含重名文件，已停止');
+                }
+                results.closest('.tool-surface')?.scrollTo(0, 0);
+                status('统一字幕 · 可新增 ' + ready.length + ' / ' + targets.length + ' 集，原字幕保留');
+            } else if (plan.some((entry) => entry.state === 'ready'))
+                await commitSubtitlePreview(draft, plan);
             else status('补齐暂缓 · ' + plan.length + ' 项待处理');
         } catch (error) {
             status('补齐预览已结束 · ' + error.message);

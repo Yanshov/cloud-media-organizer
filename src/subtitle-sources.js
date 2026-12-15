@@ -226,6 +226,7 @@ function createSubtitleService({ wait = (ms) => sleep(ms), check = () => {}, log
                             url: url.href,
                             ext,
                             release: pack.filename,
+                            packId: hit.id,
                             archiveFields: fields,
                             archiveSeason: subtitlePackSeason(fields),
                         };
@@ -262,6 +263,7 @@ function createSubtitleService({ wait = (ms) => sleep(ms), check = () => {}, log
                         ext,
                         titleMatched: true,
                         release: pack.filename,
+                        packId: hit.id,
                     });
                 }
                 const matched = [...found].filter(([, candidate]) => candidate);
