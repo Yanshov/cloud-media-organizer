@@ -16,7 +16,7 @@ function loadMatcher(storage = new Map(), fetchRequest = fetch, binaryRequest, e
     const matcher = vm.runInNewContext(
         '(() => {\n' +
             body +
-            '\nreturn { subtitleVideoCid,createSubtitleService,readableLog, selectableSubtitleIds, subtitleValidateContent,createSearchClient,subtitleRequestPool,subtitleCandidateArchive,subtitleScore,seasonSubtitleTeam,downloadPanelSubtitle,searchSubtitleSources,subtitleImportPreference, createMovieImportQueue, createMovieImportProcessor,  subtitle3dIssue, subtitleCandidateFilter, subtitleAICandidate, subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaCoversSelectedSeason, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, cachedDriveChildren, sharePendingDirectoryReads, mediaClassificationRoot, mediaDestinationConflict, prepareSeasonSubtitleWrites, mediaOrganizerWriter, executeMediaRenameWave, mediaSubtitleLinks, mediaFileHistory, mediaRecords, inspectExistingSubtitles, subtitleCoverageState, subtitleCoveredForLanguage, subtitleCanSupplement, subtitleOrganizeHints, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, inferMediaTrailingEpisodes, mediaShorterTitles, searchImportWorks, initMovieSearch, selectMovieRelease, importMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
+            '\nreturn { subtitleSearchState,subtitleVideoCid,createSubtitleService,readableLog, selectableSubtitleIds, subtitleValidateContent,createSearchClient,subtitleRequestPool,subtitleCandidateArchive,subtitleScore,seasonSubtitleTeam,downloadPanelSubtitle,searchSubtitleSources,subtitleImportPreference, createMovieImportQueue, createMovieImportProcessor,  subtitle3dIssue, subtitleCandidateFilter, subtitleAICandidate, subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaCoversSelectedSeason, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, cachedDriveChildren, sharePendingDirectoryReads, mediaClassificationRoot, mediaDestinationConflict, prepareSeasonSubtitleWrites, mediaOrganizerWriter, executeMediaRenameWave, mediaSubtitleLinks, mediaFileHistory, mediaRecords, inspectExistingSubtitles, subtitleCoverageState, subtitleCoveredForLanguage, subtitleCanSupplement, subtitleOrganizeHints, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, inferMediaTrailingEpisodes, mediaShorterTitles, searchImportWorks, initMovieSearch, selectMovieRelease, importMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
         {
             window: { fetch: fetchRequest },
             AbortController,
@@ -4844,4 +4844,44 @@ test('Chinese subtitle sources overlap, remove duplicates and prefer reliable bi
     };
     await m.searchSubtitleSources(row, config, service);
     assert.equal(row.selectedCandidate, single);
+});
+
+test('Who Is America drops English and verified non-Chinese subtitles without a manual choice', async () => {
+    let requests = 0;
+    const m = loadMatcher(new Map(), fetch, (req) => {
+        requests++;
+        req.onload({
+            status: 200,
+            responseText: JSON.stringify({
+                code: 0,
+                data: ['英语', '其他'].map((lang, i) => ({
+                    languages: [lang],
+                    name: 'Who.Is.America.S01E01.720p.' + (i ? 'WEB' : 'HDTV') + '.srt',
+                    url: 'https://example.org/' + i + '.srt',
+                })),
+            }),
+        });
+    });
+    const row = {
+        node: { name: 'Who.Is.America.S01E01.1080p.AMZN.WEB-DL.Rus.Eng.mkv' },
+        parsed: { tv: true, query: '谁是美国？', aliases: ['Who Is America?'], season: 1, episode: 1 },
+    };
+    const config = { language: 'zh-cn,zh-tw,zh', thunder: true };
+    const service = m.createSubtitleService();
+    let checked = 0;
+    service.fetchFile = async () => {
+        checked++;
+        throw Object.assign(Error('no Chinese'), { subtitleLanguageMismatch: true });
+    };
+    await m.searchSubtitleSources(row, config, service);
+    assert.equal(requests, 2);
+    assert.equal(checked, 1);
+    assert.equal(m.subtitleSearchState(row), 'notFound');
+    assert.equal(row.candidates.length, 0);
+    service.fetchFile = async () => {
+        throw Error('timeout');
+    };
+    await m.searchSubtitleSources(row, config, service);
+    assert.equal(m.subtitleSearchState(row), 'choice');
+    assert.equal(requests, 2);
 });

@@ -801,7 +801,8 @@ function createSubtitleService({ wait = (ms) => sleep(ms), check = () => {}, log
                         !(config.language || 'zh-cn,zh-tw,zh').split(',').includes(info.language) &&
                         !info.bilingual &&
                         !info.language.startsWith('zh') &&
-                        info.language !== 'en'
+                        (info.language !== 'en' ||
+                            (config.language === CHINESE_SUBTITLES && !isSubtitleArchive(ext)))
                     ) {
                         excluded.语言++;
                         sampleRejection(name, '语言 ' + info.language);
@@ -905,6 +906,30 @@ function createSubtitleService({ wait = (ms) => sleep(ms), check = () => {}, log
                         verify();
                         attempt.rawCount = found.length;
                         rawCount = (rawCount ?? 0) + found.length;
+                        // A release name already contains the original title and episode.
+                        // Skip its shorter spelling only after two identical non-empty responses.
+                        const next = queries[index + 1];
+                        if (
+                            config.language === CHINESE_SUBTITLES &&
+                            parsed.tv &&
+                            index === 1 &&
+                            queries[0] === releaseQuery &&
+                            next &&
+                            next.endsWith(suffix) &&
+                            titleKey(releaseQuery).startsWith(titleKey(next)) &&
+                            found.length &&
+                            items.length === found.length
+                        ) {
+                            const keys = new Set(items.map((item) => item.url));
+                            if (
+                                keys.size === found.length &&
+                                !keys.has(undefined) &&
+                                found.every((item) => item.url && keys.delete(item.url))
+                            ) {
+                                log('迅雷 查询', '两次结果相同，跳过同一版本的简写：' + next);
+                                index++;
+                            }
+                        }
                         items.push(...found);
                     } catch (error) {
                         check();
@@ -1338,6 +1363,13 @@ async function searchSubtitleSources(row, config, service, log = () => {}, check
     }
     const title = subtitleQueryTitle(row.parsed.query, row.parsed.year);
     const languageChecked = new Set();
+    const rejectedLanguage = new Set();
+    const keepLanguage = (candidate) =>
+        config.language !== CHINESE_SUBTITLES ||
+        isSubtitleArchive(candidate.ext) ||
+        candidate.language !== 'en' ||
+        candidate.bilingual ||
+        subtitleFileInfo(candidate.name).bilingual;
     const verifyCandidateLanguage = async (selection) => {
         if (selection.selectedCandidate) return;
         const strict = config.language === 'zh-cn' || config.language === 'zh-tw';
@@ -1400,6 +1432,10 @@ async function searchSubtitleSources(row, config, service, log = () => {}, check
             } catch (error) {
                 check();
                 if (error.stop || error.phase === 'drive-auth') throw error;
+                if (config.language === CHINESE_SUBTITLES && error.subtitleLanguageMismatch) {
+                    rejectedLanguage.add(candidate);
+                    selection.candidates = selection.candidates.filter((item) => item !== candidate);
+                }
                 candidate.matchReason = subtitleDiagnosticText(error.message, config);
                 log('候选语言未通过', `${row.node.name} · ${candidate.name} · ${candidate.matchReason}`);
                 if (error.downloadPaused || subtitleSourcePaused(error)) break;
@@ -1434,7 +1470,7 @@ async function searchSubtitleSources(row, config, service, log = () => {}, check
                 continue;
             }
             if (!Array.isArray(cached)) throw new TypeError('整季缓存未返回候选列表：' + name);
-            const selection = { node: row.node, parsed: row.parsed, candidates: cached };
+            const selection = { node: row.node, parsed: row.parsed, candidates: cached.filter(keepLanguage) };
             selectSubtitleCandidate(selection, config.language);
             await verifyCandidateLanguage(selection);
             if (!selection.selectedCandidate && cached.length && config.reviewCandidates)
@@ -1484,7 +1520,7 @@ async function searchSubtitleSources(row, config, service, log = () => {}, check
             if (cid) {
                 const candidates = await service.thunderFingerprint(row, cid, check);
                 check();
-                row.candidates.push(...candidates);
+                row.candidates.push(...candidates.filter(keepLanguage));
                 selectSubtitleCandidate(row, config.language);
                 await verifyCandidateLanguage(row);
                 log(
@@ -1575,7 +1611,8 @@ async function searchSubtitleSources(row, config, service, log = () => {}, check
                     .filter((candidate) => candidate.source === name)
                     .map((candidate) => candidate.url || candidate.fileId || candidate.name)
             );
-            const fresh = found.filter((candidate) => {
+            const eligible = found.filter(keepLanguage);
+            const fresh = eligible.filter((candidate) => {
                 const id = candidate.url || candidate.fileId || candidate.name;
                 if (known.has(id)) return false;
                 known.add(id);
@@ -1586,13 +1623,17 @@ async function searchSubtitleSources(row, config, service, log = () => {}, check
             log('来源', `${name} 返回 ${found.length} 个文件候选`);
             selectSubtitleCandidate(row, config.language);
             await verifyCandidateLanguage(row);
-            if (!row.selectedCandidate && config.reviewCandidates)
-                await config.reviewCandidates(row, fresh, check);
+            const remaining = fresh.filter((candidate) => !rejectedLanguage.has(candidate));
+            const languageExcluded = found.length - eligible.length + fresh.length - remaining.length;
+            if (languageExcluded)
+                (source.excluded ||= {}).语言 = (source.excluded.语言 || 0) + languageExcluded;
+            if (!row.selectedCandidate && config.reviewCandidates && remaining.length)
+                await config.reviewCandidates(row, remaining, check);
             const kept = fresh.filter((candidate) => row.candidates.includes(candidate)).length;
             source.count = (earlier.count || 0) + kept;
-            source.rejected = (earlier.rejected || 0) + fresh.length - kept;
-            if (found.length > fresh.length)
-                (source.excluded ||= {}).重复 = (source.excluded.重复 || 0) + found.length - fresh.length;
+            source.rejected = (earlier.rejected || 0) + remaining.length - kept;
+            if (eligible.length > fresh.length)
+                (source.excluded ||= {}).重复 = (source.excluded.重复 || 0) + eligible.length - fresh.length;
             log(
                 '来源判断',
                 `${row.node.name} · ${name} · 返回 ${found.length}，AI 排除 ${source.rejected}，保留 ${source.count} · ${row.selectedCandidate ? '已有可靠候选' : source.count ? '只有待确认候选，继续下一来源' : '没有可用候选，继续下一来源'}`
