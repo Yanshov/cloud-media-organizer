@@ -676,7 +676,6 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 <button aria-controls="subtitleSettings">字幕来源</button>
 <button aria-controls="mediaSettings">影视识别</button>
 <button aria-controls="mediaAISettings">AI 设置</button>
-<button aria-controls="cacheSettings">缓存管理</button>
 <button id="backToTools" type="button">返回工作区</button><small>v${VERSION}</small></nav>
 <div class="settings-main"><section id="appearanceSettings"><h3>常规</h3>
                             <label>窗口尺寸<select id="workspaceSize"><option value="960x600">960 × 600</option><option value="1280x800" selected>1280 × 800（默认）</option><option value="1440x900">1440 × 900</option><option value="1600x1000">1600 × 1000</option></select></label>
@@ -1053,7 +1052,6 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 heading.prepend(
                     workspaceIcon(
                         {
-                            cacheSettings: 'storage',
                             mediaSettings: 'key-round',
                             mediaAISettings: 'cpu',
                             subtitleSettings: 'languages',

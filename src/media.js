@@ -1128,11 +1128,6 @@ async function collectMediaSelection(selected, source, progress = () => {}, chec
     return { videos, linked, namesByParent, unmatched, refreshSubtitleLinks, readSubtitleLinks };
 }
 const tmdbClients = new Map();
-function clearMediaRequestCaches() {
-    let cleared = 0;
-    for (const client of tmdbClients.values()) cleared += client.clearCache();
-    return cleared;
-}
 /** Loads episode names and adds English aliases from matching episode IDs when available. */
 async function mediaSeasonEpisodes(client, seriesId, seasonNumber) {
     const path = '/tv/' + seriesId + '/season/' + seasonNumber;

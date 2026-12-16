@@ -648,10 +648,6 @@ function initSubtitles(flow) {
             <button id="englishDirectory" type="button">选择文件夹</button><span id="englishDirectoryName" role="status">仅当前页面有效</span></div>
             <div class="panel-actions"><button id="saveSubtitleSettings">保存设置</button><button id="forgetSubtitleKey">清除凭证</button></div>
             </section>
-            <section id="cacheSettings">
-            <p>清理字幕搜索、压缩包、TMDB 查询缓存和当前账号的字幕正文核验缓存。不会清除密钥、整理记录或上传恢复记录。</p>
-            <div class="panel-actions"><button id="clearAppCache" type="button">清理缓存</button><span id="cacheClearState" role="status" aria-live="polite"></span></div>
-            </section>
             <section id="subtitleDiagnostics" class="workspace-card workspace-utility" aria-labelledby="subtitleDiagnosticsTitle" tabindex="-1" hidden>
                 <div class="workspace-log-header"><h3 id="subtitleDiagnosticsTitle" class="workspace-card-title">日志</h3><div class="panel-actions"><button id="copySubtitleLog">复制完整日志</button><button id="clearSubtitleLog">清空日志</button></div></div>
                 <textarea placeholder="运行任务后，日志会显示在这里。" id="subtitleLog" readonly spellcheck="false" aria-label="字幕运行日志"></textarea>
@@ -660,7 +656,6 @@ function initSubtitles(flow) {
         'subtitle'
     );
     ui.moveSettings('subtitleSettings', '字幕来源');
-    ui.moveSettings('cacheSettings', '缓存管理');
     let inventory = [],
         drive = null,
         subtitleContext = null,
@@ -3191,25 +3186,6 @@ function initSubtitles(flow) {
         ui.get('subtitleLoginState').textContent = '未登录';
         GM_setValue('cross-drive-subtitle-settings', settings());
         status('已清除凭证和当前账号的字幕核验记录。');
-    };
-    ui.get('clearAppCache').onclick = () => {
-        preparedCandidates.clear();
-        const subtitleCount = service.clearCache();
-        const mediaCount = clearMediaRequestCaches();
-        const embeddedCount = embeddedSubtitleResults.size;
-        embeddedSubtitleResults.clear();
-        let verificationStatus = '未找到当前账号的字幕核验记录';
-        try {
-            const session = { provider: '光鸭', token: capture.token };
-            if (session?.token) {
-                const verifiedCount = subtitleDrive({ session, source: {} }).verified.clear();
-                verificationStatus = `已清理当前账号字幕正文核验记录 ${verifiedCount} 条`;
-            }
-        } catch (error) {
-            verificationStatus = '当前账号核验记录未清理：' + error.message;
-        }
-        ui.get('cacheClearState').textContent =
-            `已清理运行期缓存 ${subtitleCount + mediaCount + embeddedCount} 项（字幕 ${subtitleCount}，字幕轨 ${embeddedCount}，TMDB ${mediaCount}）；${verificationStatus}。`;
     };
     ui.get('loginSubtitles').onclick = () =>
         flow.run(async () => {

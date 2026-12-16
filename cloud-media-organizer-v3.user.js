@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v3.0
 // @namespace    local.cloud-media-organizer
-// @version      3.0.5
+// @version      3.0.6
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -182,7 +182,7 @@ SOFTWARE.
 */
 (() => {
 	'use strict';
-	const VERSION = '3.0.5';
+	const VERSION = '3.0.6';
 	const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
 	const nativeFetch = /* @__PURE__ */ page.fetch.bind(page);
 	const capture = { token: '' };
@@ -1220,7 +1220,6 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 <button aria-controls="subtitleSettings">字幕来源</button>
 <button aria-controls="mediaSettings">影视识别</button>
 <button aria-controls="mediaAISettings">AI 设置</button>
-<button aria-controls="cacheSettings">缓存管理</button>
 <button id="backToTools" type="button">返回工作区</button><small>v${VERSION}</small></nav>
 <div class="settings-main"><section id="appearanceSettings"><h3>常规</h3>
                             <label>窗口尺寸<select id="workspaceSize"><option value="960x600">960 × 600</option><option value="1280x800" selected>1280 × 800（默认）</option><option value="1440x900">1440 × 900</option><option value="1600x1000">1600 × 1000</option></select></label>
@@ -1580,7 +1579,6 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 					heading.prepend(
 						workspaceIcon(
 							{
-								cacheSettings: 'storage',
 								mediaSettings: 'key-round',
 								mediaAISettings: 'cpu',
 								subtitleSettings: 'languages',
@@ -2972,11 +2970,6 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 		return { videos, linked, namesByParent, unmatched, refreshSubtitleLinks, readSubtitleLinks };
 	}
 	const tmdbClients = /* @__PURE__ */ new Map();
-	function clearMediaRequestCaches() {
-		let cleared = 0;
-		for (const client of tmdbClients.values()) cleared += client.clearCache();
-		return cleared;
-	}
 	async function mediaSeasonEpisodes(client, seriesId, seasonNumber) {
 		const path = '/tv/' + seriesId + '/season/' + seasonNumber;
 		const [season, english] = await Promise.all([client.get(path), client.get(path, { language: 'en-US' }).catch(() => null)]);
@@ -14028,10 +14021,6 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             <button id="englishDirectory" type="button">选择文件夹</button><span id="englishDirectoryName" role="status">仅当前页面有效</span></div>
             <div class="panel-actions"><button id="saveSubtitleSettings">保存设置</button><button id="forgetSubtitleKey">清除凭证</button></div>
             </section>
-            <section id="cacheSettings">
-            <p>清理字幕搜索、压缩包、TMDB 查询缓存和当前账号的字幕正文核验缓存。不会清除密钥、整理记录或上传恢复记录。</p>
-            <div class="panel-actions"><button id="clearAppCache" type="button">清理缓存</button><span id="cacheClearState" role="status" aria-live="polite"></span></div>
-            </section>
             <section id="subtitleDiagnostics" class="workspace-card workspace-utility" aria-labelledby="subtitleDiagnosticsTitle" tabindex="-1" hidden>
                 <div class="workspace-log-header"><h3 id="subtitleDiagnosticsTitle" class="workspace-card-title">日志</h3><div class="panel-actions"><button id="copySubtitleLog">复制完整日志</button><button id="clearSubtitleLog">清空日志</button></div></div>
                 <textarea placeholder="运行任务后，日志会显示在这里。" id="subtitleLog" readonly spellcheck="false" aria-label="字幕运行日志"></textarea>
@@ -14040,7 +14029,6 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			'subtitle'
 		);
 		ui.moveSettings('subtitleSettings', '字幕来源');
-		ui.moveSettings('cacheSettings', '缓存管理');
 		let inventory = [],
 			drive = null,
 			subtitleContext = null,
@@ -16370,25 +16358,6 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			ui.get('subtitleLoginState').textContent = '未登录';
 			GM_setValue('cross-drive-subtitle-settings', settings());
 			status('已清除凭证和当前账号的字幕核验记录。');
-		};
-		ui.get('clearAppCache').onclick = () => {
-			preparedCandidates.clear();
-			const subtitleCount = service.clearCache();
-			const mediaCount = clearMediaRequestCaches();
-			const embeddedCount = embeddedSubtitleResults.size;
-			embeddedSubtitleResults.clear();
-			let verificationStatus = '未找到当前账号的字幕核验记录';
-			try {
-				const session = { provider: '光鸭', token: capture.token };
-				if (session?.token) {
-					const verifiedCount = subtitleDrive({ session, source: {} }).verified.clear();
-					verificationStatus = `已清理当前账号字幕正文核验记录 ${verifiedCount} 条`;
-				}
-			} catch (error) {
-				verificationStatus = '当前账号核验记录未清理：' + error.message;
-			}
-			ui.get('cacheClearState').textContent =
-				`已清理运行期缓存 ${subtitleCount + mediaCount + embeddedCount} 项（字幕 ${subtitleCount}，字幕轨 ${embeddedCount}，TMDB ${mediaCount}）；${verificationStatus}。`;
 		};
 		ui.get('loginSubtitles').onclick = () =>
 			flow.run(async () => {
