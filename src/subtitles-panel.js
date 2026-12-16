@@ -641,10 +641,11 @@ function initSubtitles(flow) {
             <label><input id="useThunder" type="checkbox" checked>迅雷</label>
             <label><span class="credential-head"><span>射手网 Token</span><a href="https://assrt.net/usercp.php" target="_blank" rel="noopener noreferrer">assrt.net ↗</a></span><input id="assrtKey" placeholder="选填，填写后启用整季搜索" type="password" autocomplete="off"></label>
 
+            <label><span class="credential-head"><span>SubDL API Key</span><a href="https://subdl.com/api-doc" target="_blank" rel="noopener noreferrer">获取密钥 ↗</a></span><input id="subdlKey" type="password" autocomplete="off" placeholder="选填，启用整季与电影搜索"></label>
             <label><input id="useOpenSubtitles" type="checkbox">OpenSubtitles</label>
             <label><span class="credential-head"><span>API Key</span><a href="https://www.opensubtitles.com/en/consumers" target="_blank" rel="noopener noreferrer">获取 API ↗</a></span><input id="openSubtitlesKey" placeholder="API Key" type="password" autocomplete="off"></label>
             <details id="subtitleAccountSettings"><summary title="提高下载配额">账号登录</summary><div><label>用户名<input id="subtitleUsername" autocomplete="off"></label><label>密码<input id="subtitlePassword" type="password" autocomplete="off"></label></div><button id="loginSubtitles">登录</button><p id="subtitleLoginState">密码不保存；令牌仅当前页面有效。</p></details>
-            <div class="panel-actions"><label title="仅保存到本地，优先 SRT。刷新页面后需重选目录。"><input id="saveEnglish" type="checkbox">缺中文时保存英文字幕到本地</label>
+            <div class="panel-actions"><label title="仅保存到本地，优先 SRT。刷新页面后需重选目录。"><input id="saveEnglish" type="checkbox">缺中文时保存英文，缺英文再存韩文</label>
             <button id="englishDirectory" type="button">选择文件夹</button><span id="englishDirectoryName" role="status">仅当前页面有效</span></div>
             <div class="panel-actions"><button id="saveSubtitleSettings">保存设置</button><button id="forgetSubtitleKey">清除凭证</button></div>
             </section>
@@ -688,6 +689,7 @@ function initSubtitles(flow) {
     ui.get('openSubtitlesKey').value = prefs.key || '';
     ui.get('useOpenSubtitles').checked = prefs.open === true;
     ui.get('useThunder').checked = prefs.thunder !== false;
+    ui.get('subdlKey').value = prefs.subdlKey || '';
     ui.get('assrtKey').value = prefs.assrtKey || '';
     let englishFolder = null;
     const rememberEnglish = (enabled) => GM_setValue('cmo-local-english-enabled', enabled);
@@ -721,6 +723,7 @@ function initSubtitles(flow) {
     };
     const searchSettings = () => ({ ...settings(), englishFolder, englishEnabled: enableEnglish.checked });
     const settings = () => ({
+        subdlKey: ui.get('subdlKey').value.trim(),
         assrtKey: ui.get('assrtKey').value.trim(),
         key: ui.get('openSubtitlesKey').value.trim(),
         language: CHINESE_SUBTITLES,
@@ -1908,6 +1911,7 @@ function initSubtitles(flow) {
             'englishDirectory',
             'useThunder',
             'assrtKey',
+            'subdlKey',
         ])
             ui.get(id).disabled = value;
         const stop = ui.get('stopSubtitles');
@@ -2238,14 +2242,14 @@ function initSubtitles(flow) {
         config.preparedCandidates = preparedCandidates;
         config.videoCid = drive?.videoCid;
         diag(
-            '本地英文字幕',
+            '本地外语字幕',
             config.englishFolder
                 ? '已选择目录 · ' + config.englishFolder.name
                 : config.englishEnabled
                   ? '未授权，请到字幕来源重新选择文件夹'
                   : '未开启，可在字幕来源选择本地目录'
         );
-        if (!config.assrtKey && !config.thunder && !(config.open && config.key)) {
+        if (!config.subdlKey && !config.assrtKey && !config.thunder && !(config.open && config.key)) {
             ui.openSettings('subtitleSettings');
             status('请启用迅雷免 Key 搜索，或配置其他字幕来源。');
             return;
@@ -2253,7 +2257,7 @@ function initSubtitles(flow) {
         meter(0, rows.length);
         diag(
             '查找开始',
-            `v${VERSION} · 视频 ${rows.length}，中文字幕，启用来源：${[config.assrtKey && '射手网整季包', config.thunder && '迅雷', config.open && config.key && 'OpenSubtitles'].filter(Boolean).join('、') || '无'}`
+            `v${VERSION} · 视频 ${rows.length}，中文字幕，启用来源：${[config.subdlKey && 'SubDL', config.assrtKey && '射手网整季包', config.thunder && '迅雷', config.open && config.key && 'OpenSubtitles'].filter(Boolean).join('、') || '无'}`
         );
         const searchedGroups = new Set(rows.map((row) => row.groupKey));
         const unconfirmed = inventory.filter(
@@ -3205,6 +3209,7 @@ function initSubtitles(flow) {
             });
         currentDrive.verified?.clear();
         ui.get('openSubtitlesKey').value = '';
+        ui.get('subdlKey').value = '';
         ui.get('assrtKey').value = '';
         ui.get('subtitlePassword').value = '';
         service.logout();

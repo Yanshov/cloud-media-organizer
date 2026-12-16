@@ -1,7 +1,11 @@
 function subtitleRemoteJson(url, options = {}) {
     const timeout = options.timeout || 30000;
     const hostname = new URL(url).hostname;
-    if (!['api.opensubtitles.com', 'api-shoulei-ssl.xunlei.com', 'api.assrt.net'].includes(hostname))
+    if (
+        !['api.opensubtitles.com', 'api-shoulei-ssl.xunlei.com', 'api.assrt.net', 'api.subdl.com'].includes(
+            hostname
+        )
+    )
         throw new Error('不支持的字幕接口地址');
     if (typeof GM_xmlhttpRequest !== 'function')
         throw new Error('需要 Tampermonkey 的跨域请求权限，请更新并保存完整脚本');
@@ -134,6 +138,83 @@ function subtitlePackSeason(fields, metadata) {
             seasons.add(Number(match[1] || match[2]));
     return seasons.size === 1 ? [...seasons][0] : null;
 }
+
+// SubDL returns per-file metadata for packs with unpack=1. Keep archive fallback for older uploads.
+function subdlCandidates(parsed, entries, language) {
+    const candidates = new Map();
+    for (const pack of entries) {
+        if (
+            !pack ||
+            (pack.tmdb_id && String(pack.tmdb_id) !== String(parsed.tmdbId)) ||
+            (parsed.tv && pack.season != null && Number(pack.season) !== parsed.season)
+        )
+            continue;
+        const unpacked = Array.isArray(pack.unpack_files) && pack.unpack_files.length;
+        for (const file of unpacked ? pack.unpack_files : [pack]) {
+            if (!file || typeof file.url !== 'string') continue;
+            const code = String(file.language || file.lang || pack.language || pack.lang || '').toUpperCase();
+            const lang = { ZH: 'zh', ZH_BG: 'zh-tw', ZH_CN: 'zh-cn', ZH_TW: 'zh-tw', EN: 'en', KO: 'ko' }[
+                code
+            ];
+            if (!lang || !language.split(',').includes(lang)) continue;
+            const path = file.url.replace(/^https:\/\/dl\.subdl\.com\//, '/');
+            if (!/^\/subtitle\/[a-z0-9_-]+(?:\.zip|\/[a-z0-9_-]+(?:\.(?:srt|ass|ssa|vtt))?)$/i.test(path))
+                continue;
+            const zip = path.endsWith('.zip');
+            const ext = zip
+                ? 'zip'
+                : String(file.format || file.name?.split?.('.').pop() || '').toLowerCase();
+            if (!['srt', 'ass', 'ssa', 'vtt', 'zip'].includes(ext)) continue;
+            const name = String(file.name || file.release_name || '')
+                .split(/[\\/]/)
+                .pop();
+            const release = String(pack.release_name || name);
+            if (
+                !name ||
+                subtitleFormatIssue(name, release) ||
+                /(?:^|\W)forced(?:\W|$)/i.test(name + ' ' + release)
+            )
+                continue;
+            const info = subtitleFileInfo(
+                name.replace(/\bKOREAN(?=[._ -](?:NF|WEB|720p|1080p|2160p))/gi, ''),
+                lang
+            );
+            if (info.language !== lang && !(lang.startsWith('zh') && info.language.startsWith('zh')))
+                continue;
+            if (parsed.tv) {
+                if (Number(file.season ?? pack.season) !== parsed.season) continue;
+                if (!zip && Number(file.episode) !== parsed.episode) continue;
+                if (zip && !pack.full_season) {
+                    const from = Number(pack.episode_from || pack.episode),
+                        to = Number(pack.episode_end || from);
+                    if (!(from > 0 && from <= parsed.episode && parsed.episode <= to)) continue;
+                }
+                if (!zip && subtitleEpisodeIdentity(name, parsed).conflict) continue;
+            }
+            const url = 'https://dl.subdl.com' + path;
+            candidates.set(url, {
+                source: 'SubDL',
+                url,
+                name,
+                ext,
+                release,
+                ...info,
+                parsed: { ...parsed },
+                titleMatched: true,
+                identityMatched: true,
+                archiveFields: [parsed.query, release],
+                archiveSeason: parsed.season,
+                workIdentity: {
+                    tmdbId: parsed.tmdbId,
+                    tv: parsed.tv,
+                    season: parsed.season,
+                    episode: parsed.episode,
+                },
+            });
+        }
+    }
+    return [...candidates.values()];
+}
 function createSubtitleService({ wait = (ms) => sleep(ms), check = () => {}, log = () => {} } = {}) {
     let token = '',
         tokenKey = '';
@@ -152,6 +233,7 @@ function createSubtitleService({ wait = (ms) => sleep(ms), check = () => {}, log
         for (const cache of [
             unavailableSources,
             searchCache,
+            subdlCache,
             seasonPreparations,
             archiveCache,
             downloadPauses,
@@ -162,6 +244,58 @@ function createSubtitleService({ wait = (ms) => sleep(ms), check = () => {}, log
         }
         assrtEpisodes = new WeakMap();
         return count;
+    };
+
+    const subdlCache = new Map();
+    const readSubdl = subtitleRequestPool(250, 2, async (params) => {
+        check();
+        if (unavailableSources.has('SubDL')) return [];
+        let data;
+        try {
+            data = await subtitleRemoteJson('https://api.subdl.com/api/v1/subtitles?' + params, {
+                timeout: 10000,
+            });
+        } catch (error) {
+            if ([401, 403, 429].includes(error.status))
+                unavailableSources.set('SubDL', '请检查密钥或请求额度');
+            throw subtitleSourceError(
+                'SubDL 查询失败' + (error.status ? ' HTTP ' + error.status : '，请检查网络'),
+                { status: error.status }
+            );
+        }
+        if (data?.status !== true || !Array.isArray(data.subtitles))
+            throw subtitleSourceError('SubDL 未返回字幕列表，请检查密钥或额度');
+        if (data.results?.some?.((work) => work.tmdb_id && String(work.tmdb_id) !== params.get('tmdb_id')))
+            return [];
+        return data.subtitles;
+    });
+    const subdlSearch = async ({ parsed }, config, language = CHINESE_SUBTITLES) => {
+        if (
+            !config.subdlKey ||
+            !/^[1-9]\d*$/.test(parsed.tmdbId) ||
+            (parsed.tv &&
+                (!Number.isInteger(parsed.season) ||
+                    !Number.isInteger(parsed.episode) ||
+                    (parsed.endEpisode && parsed.endEpisode !== parsed.episode)))
+        )
+            return [];
+        const params = new URLSearchParams({
+            api_key: config.subdlKey,
+            tmdb_id: parsed.tmdbId,
+            type: parsed.tv ? 'tv' : 'movie',
+            ...(parsed.tv ? { season_number: parsed.season } : {}),
+            languages: language === CHINESE_SUBTITLES ? 'ZH,ZH_BG' : language.toUpperCase(),
+            unpack: 1,
+            subs_per_page: 30,
+        });
+        const key = params.toString();
+        if (!subdlCache.has(key)) {
+            subdlCache.set(key, readSubdl(params));
+            evict(subdlCache, 100);
+        }
+        const entries = await subdlCache.get(key);
+        check();
+        return subdlCandidates(parsed, entries, language);
     };
     const assrtRequest = paced(1500, async (endpoint, params, config, verify) => {
         verify();
@@ -177,7 +311,7 @@ function createSubtitleService({ wait = (ms) => sleep(ms), check = () => {}, log
             });
         return Array.isArray(result.sub?.subs) ? result.sub.subs : [];
     });
-    const prepareAssrt = async (rows, config, verify) => {
+    const prepareAssrt = async (rows, config, verify, covered) => {
         const visited = new Set(),
             partial = new Map(),
             maxDetails = 8;
@@ -190,8 +324,19 @@ function createSubtitleService({ wait = (ms) => sleep(ms), check = () => {}, log
             ...names.map((query) => ({ query, limit: maxDetails })),
         ];
         for (const { query, limit } of searches) {
+            if (covered()) {
+                log('射手网', 'SubDL 已覆盖本季，跳过后续别名');
+                break;
+            }
             if (visited.size >= maxDetails) break;
+            verify();
+            const key = JSON.stringify(['assrt-miss', config.assrtKey, query]);
+            if (searchCache.get(key) > Date.now()) continue;
             const hits = await assrtRequest('search', { q: query, cnt: 8 }, config, verify);
+            if (!hits.length) {
+                searchCache.set(key, Date.now() + 120000);
+                evict(searchCache, 200);
+            }
             log('射手网查询', query + ' · 返回 ' + hits.length + ' 条资源');
             let checked = 0;
             for (const hit of hits) {
@@ -485,6 +630,7 @@ function createSubtitleService({ wait = (ms) => sleep(ms), check = () => {}, log
         check();
     };
     return {
+        subdlSearch,
         async prepareSeason(rows, config, verify = () => {}) {
             const row = rows.find(
                     (row) =>
@@ -503,6 +649,7 @@ function createSubtitleService({ wait = (ms) => sleep(ms), check = () => {}, log
                 config.language,
                 config.thunder,
                 config.assrtKey,
+                config.subdlKey,
                 rows.map((target) => target.node.id || target.parsed.episode),
             ]);
             if (!seasonPreparations.has(key)) {
@@ -511,7 +658,28 @@ function createSubtitleService({ wait = (ms) => sleep(ms), check = () => {}, log
                         '整季搜索',
                         `${parsed.query} · S${String(parsed.season).padStart(2, '0')} · 优先取得整季文件列表，逐集复核，缺集再补查`
                     );
+                    let covered = false;
                     const sources = [
+                        [
+                            'SubDL',
+                            config.subdlKey,
+                            async () => {
+                                const lists = await Promise.all(
+                                    rows.map((target) => subdlSearch(target, config))
+                                );
+                                verify();
+                                covered = lists.every((list) => list.some((c) => !isSubtitleArchive(c.ext)));
+                                log(
+                                    'SubDL',
+                                    parsed.query +
+                                        ' · 整季匹配 ' +
+                                        lists.filter((list) => list.length).length +
+                                        '/' +
+                                        rows.length +
+                                        ' 集'
+                                );
+                            },
+                        ],
                         [
                             '迅雷',
                             config.thunder,
@@ -534,7 +702,11 @@ function createSubtitleService({ wait = (ms) => sleep(ms), check = () => {}, log
                         ],
                     ];
                     if (config.assrtKey)
-                        sources.push(['射手网', true, () => prepareAssrt(rows, config, verify)]);
+                        sources.push([
+                            '射手网',
+                            true,
+                            () => prepareAssrt(rows, config, verify, () => covered),
+                        ]);
                     await Promise.all(
                         sources.map(async ([name, enabled, run]) => {
                             if (!enabled || unavailableSources.has(name)) return;
@@ -567,6 +739,7 @@ function createSubtitleService({ wait = (ms) => sleep(ms), check = () => {}, log
             return assrtEpisodes.get(row) || [];
         },
         resetSearchBatch() {
+            subdlCache.clear();
             unavailableSources.clear();
             downloadPauses.clear();
             seasonPreparations.clear();
@@ -801,6 +974,7 @@ function createSubtitleService({ wait = (ms) => sleep(ms), check = () => {}, log
                         !(config.language || 'zh-cn,zh-tw,zh').split(',').includes(info.language) &&
                         !info.bilingual &&
                         !info.language.startsWith('zh') &&
+                        !(info.language === 'ko' && config.englishFolder) &&
                         (info.language !== 'en' ||
                             (config.language === CHINESE_SUBTITLES &&
                                 !config.englishFolder &&
@@ -1227,7 +1401,7 @@ function createSubtitleService({ wait = (ms) => sleep(ms), check = () => {}, log
                     fileName: candidate.name,
                     allowHttp: true,
                 };
-            if (candidate.source === '射手网')
+            if (candidate.source === '射手网' || candidate.source === 'SubDL')
                 return {
                     url: subtitleDownloadUrl(candidate.url),
                     ext: candidate.ext,
@@ -1275,7 +1449,7 @@ function subtitleSearchState(row) {
         return 'failed';
     return sources.some((source) => source.count != null) ? 'notFound' : 'unsearched';
 }
-function subtitleDiagnosticText(value, { key, assrtKey, password } = {}) {
+function subtitleDiagnosticText(value, { key, assrtKey, subdlKey, password } = {}) {
     let message = String(value ?? '').replace(/https?:\/\/[^\s"'<>]+/gi, (value) => {
         try {
             return new URL(value).origin + '/[地址已隐藏]';
@@ -1283,7 +1457,7 @@ function subtitleDiagnosticText(value, { key, assrtKey, password } = {}) {
             return '[地址已隐藏]';
         }
     });
-    for (const secret of [key, assrtKey, password])
+    for (const secret of [key, assrtKey, subdlKey, password])
         if (secret) {
             message = message.split(secret).join('[凭证已隐藏]');
             message = message.split(encodeURIComponent(secret)).join('[凭证已隐藏]');
@@ -1382,6 +1556,10 @@ async function searchSubtitleSources(row, config, service, log = () => {}, check
         : service;
     const rejectedLanguage = new Set();
     const keepLanguage = (candidate) => {
+        if (candidate.language === 'ko' && config.language === CHINESE_SUBTITLES) {
+            if (config.englishFolder) row.englishCandidates.push(candidate);
+            return false;
+        }
         if (
             config.language !== CHINESE_SUBTITLES ||
             isSubtitleArchive(candidate.ext) ||
@@ -1468,21 +1646,27 @@ async function searchSubtitleSources(row, config, service, log = () => {}, check
     };
     if (!resume && row.parsed.tv) {
         for (const [name, enabled, method] of [
+            ['SubDL', config.subdlKey, 'subdlSearch'],
             ['迅雷', config.thunder, 'thunderCachedEpisode'],
             ['射手网', config.assrtKey, 'assrtCachedEpisode'],
         ]) {
+            if (row.selectedCandidate?.source === 'SubDL' && !isSubtitleArchive(row.selectedCandidate.ext))
+                break;
             if (!enabled || !service[method] || service.searchUnavailable?.(name)) continue;
             check();
             const source = { name };
             let cached;
             try {
-                cached = await service[method](
-                    row,
-                    config,
-                    (message) => log(name + ' 缓存文件列表', message),
-                    check,
-                    (report) => saveSubtitleSourceReport(source, config, report)
-                );
+                cached =
+                    name === 'SubDL'
+                        ? await service.subdlSearch(row, config)
+                        : await service[method](
+                              row,
+                              config,
+                              (message) => log(name + ' 缓存文件列表', message),
+                              check,
+                              (report) => saveSubtitleSourceReport(source, config, report)
+                          );
                 check();
             } catch (error) {
                 check();
@@ -1692,6 +1876,8 @@ async function searchSubtitleSources(row, config, service, log = () => {}, check
             );
         }
     };
+    if (config.subdlKey && !row.parsed.tv)
+        await run('SubDL', true, true, () => service.subdlSearch(row, config));
     if (!row.selectedCandidate) log('查找阶段', `${row.node.name} · 迅雷片名搜索`);
     await run('迅雷', config.thunder, true, (report, source) =>
         service.thunderSearch(

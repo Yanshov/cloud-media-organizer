@@ -101,12 +101,14 @@ async function prepareSeasonSubtitleWrites(entries, source, read, check, log, on
 const englishExports = new Map();
 const englishLabels = {
     saved: '英文已下载',
+    koreanSaved: '韩文已下载',
+    koreanExists: '本地已有韩文',
     exists: '本地已有英文',
-    failed: '英文保存失败',
-    missing: '未找到英文',
+    failed: '外语保存失败',
+    missing: '未找到英韩字幕',
     permission: '目录未授权',
-    download: '英文下载失败',
-    invalid: '英文核验未过',
+    download: '外语下载失败',
+    invalid: '英韩核验未过',
 };
 function englishSummary(rows) {
     const counts = new Map();
@@ -158,7 +160,7 @@ async function exportEnglishSubtitle(row, config, service, log, check, samples =
     const report = (state, message) => {
         row.englishResult = state;
         row.englishDetail = message;
-        log('本地英文字幕', row.node.name + ' · ' + message);
+        log('本地外语字幕', row.node.name + ' · ' + message);
     };
     if (!root) return report('permission', '请到设置 → 字幕来源选择本地文件夹');
     try {
@@ -190,11 +192,11 @@ async function exportEnglishSubtitle(row, config, service, log, check, samples =
             const score = (c) => (c.ext === 'srt' ? 100 : 0) + subtitleScore(row, c, 'en');
             const tried = new Set();
             let best, downloadError, invalid;
-            const choose = async (candidates) => {
+            const choose = async (candidates, language = 'en') => {
                 for (const c of candidates
                     .filter(
                         (c) =>
-                            (!c.language || c.language === 'en') &&
+                            (!c.language || c.language === language) &&
                             !c.bilingual &&
                             !c.hardMismatch &&
                             !c.opaque &&
@@ -209,7 +211,8 @@ async function exportEnglishSubtitle(row, config, service, log, check, samples =
                                         c.name.replace(/^[A-Z]{2,5}-\d+ \d+ /i, '')
                                     ).titleMatched)) &&
                             !subtitleCandidateFormatIssue(c) &&
-                            ['srt', 'ass', 'ssa', 'vtt'].includes(c.ext) &&
+                            (['srt', 'ass', 'ssa', 'vtt'].includes(c.ext) ||
+                                (c.source === 'SubDL' && c.ext === 'zip')) &&
                             (!row.parsed.tv ||
                                 c.fingerprint ||
                                 exactSubtitleEpisode(c.embeddedVideoName || c.name, row.parsed) ||
@@ -217,7 +220,7 @@ async function exportEnglishSubtitle(row, config, service, log, check, samples =
                                     c.workIdentity?.episode === row.parsed.episode))
                     )
                     .sort((a, b) => score(b) - score(a))) {
-                    const key = c.source + ':' + (c.url || c.fileId || c.name);
+                    const key = language + ':' + c.source + ':' + (c.url || c.fileId || c.name);
                     if (tried.has(key)) continue;
                     if (!samples.has(c) && service.searchUnavailable?.(c.source)) {
                         downloadError = service.searchUnavailable(c.source);
@@ -228,12 +231,22 @@ async function exportEnglishSubtitle(row, config, service, log, check, samples =
                     check();
                     try {
                         const { bytes, result } =
-                            samples.get(c) || (await service.fetchFile(c, english, () => {}, check));
+                            samples.get(c) ||
+                            (await service.fetchFile(c, { ...config, language }, () => {}, check));
                         check();
                         const ext = result.ext;
+                        if (
+                            !c.language &&
+                            language === 'en' &&
+                            !samples.has(c) &&
+                            bytes.length <= 512 * 1024
+                        ) {
+                            samples.set(c, { bytes, result });
+                            evict(samples, 6);
+                        }
                         let verified;
                         try {
-                            verified = subtitleValidateContent(row, bytes, ext, 'en', () => {}, true);
+                            verified = subtitleValidateContent(row, bytes, ext, language, () => {}, true);
                         } catch (error) {
                             invalid = error.message;
                             continue;
@@ -244,23 +257,26 @@ async function exportEnglishSubtitle(row, config, service, log, check, samples =
                             Math.abs(verified.end - verified.duration) >
                                 Math.max(120, verified.duration * 0.25)
                         ) {
-                            invalid = '英文字幕与本集时长差距过大';
+                            invalid = '字幕与本集时长差距过大';
                             continue;
                         }
-                        const dialogue = subtitleDialogue(verified.text, ext);
-                        const words =
-                            dialogue
-                                .toLowerCase()
-                                .match(
-                                    /\b(?:the|you|and|that|this|what|are|is|it|to|of|in|my|your|for|have|we|not|was|with|they|can|do|me|it's|i'm)\b/g
-                                ) || [];
-                        if (new Set(words).size < 3 || /[\u3400-\u9fff]/.test(dialogue)) {
-                            invalid = '未确认纯英文对白';
-                            continue;
+                        if (language === 'en') {
+                            const dialogue = subtitleDialogue(verified.text, ext);
+                            const words =
+                                dialogue
+                                    .toLowerCase()
+                                    .match(
+                                        /\b(?:the|you|and|that|this|what|are|is|it|to|of|in|my|your|for|have|we|not|was|with|they|can|do|me|it's|i'm)\b/g
+                                    ) || [];
+                            if (new Set(words).size < 3 || /[\u3400-\u9fff가-힣]/.test(dialogue)) {
+                                invalid = '未确认纯英文对白';
+                                continue;
+                            }
                         }
-                        const value = (ext === 'srt' ? 100 : 0) + subtitleScore(row, c, 'en', verified);
+                        const value = (ext === 'srt' ? 100 : 0) + subtitleScore(row, c, language, verified);
                         const compared = !!best;
-                        if (!best || value > best.score) best = { text: verified.text, ext, score: value };
+                        if (!best || value > best.score)
+                            best = { text: verified.text, ext, score: value, language };
                         if (compared || !verified.duration) break;
                     } catch (error) {
                         check();
@@ -284,11 +300,45 @@ async function exportEnglishSubtitle(row, config, service, log, check, samples =
                     downloadError = error.message;
                 }
             }
+
+            for (const lang of ['en', 'ko']) {
+                if (best) break;
+                if (lang === 'ko') {
+                    if (dir)
+                        for (const ext of ['srt', 'ass', 'ssa', 'vtt']) {
+                            try {
+                                const file = await dir.getFileHandle(stem.slice(0, -2) + 'ko.' + ext);
+                                if ((await file.getFile()).size)
+                                    return report('koreanExists', '已有韩文 ' + file.name + '，跳过');
+                            } catch (error) {
+                                if (error.name !== 'NotFoundError') throw error;
+                            }
+                        }
+                    await choose(
+                        [
+                            ...(row.englishCandidates || []).filter((c) => c.language === 'ko'),
+                            ...samples.keys(),
+                        ],
+                        lang
+                    );
+                    if (best) break;
+                }
+                if (!config.subdlKey || !service.subdlSearch || service.searchUnavailable?.('SubDL'))
+                    continue;
+                check();
+                try {
+                    await choose(await service.subdlSearch(row, config, lang), lang);
+                } catch (error) {
+                    check();
+                    if (error.stop) throw error;
+                    downloadError = error.message;
+                }
+            }
             if (!best && downloadError)
-                return report('download', '英文下载失败 · ' + subtitleDiagnosticText(downloadError, config));
+                return report('download', '外语下载失败 · ' + subtitleDiagnosticText(downloadError, config));
             if (!best && invalid)
-                return report('invalid', '英文核验未通过 · ' + subtitleDiagnosticText(invalid, config));
-            if (!best) return report('missing', '未找到通过核验的英文字幕');
+                return report('invalid', '英韩核验未通过 · ' + subtitleDiagnosticText(invalid, config));
+            if (!best) return report('missing', '未找到通过核验的英文或韩文字幕');
             check();
             if (!dir) {
                 dir = root;
@@ -298,9 +348,10 @@ async function exportEnglishSubtitle(row, config, service, log, check, samples =
                 }
             }
             check();
-            const name = stem + '.' + best.ext;
+            const name = stem.slice(0, -2) + best.language + '.' + best.ext;
             const handle = await dir.getFileHandle(name, { create: true });
-            if ((await handle.getFile()).size) return report('exists', '已有 ' + name + '，跳过');
+            if ((await handle.getFile()).size)
+                return report(best.language === 'ko' ? 'koreanExists' : 'exists', '已有 ' + name + '，跳过');
             check();
             const writer = await handle.createWritable();
             try {
@@ -312,7 +363,10 @@ async function exportEnglishSubtitle(row, config, service, log, check, samples =
                 await writer.abort().catch(() => {});
                 throw error;
             }
-            report('saved', '已保存 ' + [...folders, name].join('/'));
+            report(
+                best.language === 'ko' ? 'koreanSaved' : 'saved',
+                '已保存 ' + [...folders, name].join('/')
+            );
         });
     } catch (error) {
         check();

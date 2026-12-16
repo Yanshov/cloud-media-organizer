@@ -5076,3 +5076,149 @@ test('same folder supports copied language suffix, repeated extensions and uniqu
         0
     );
 });
+
+test('SubDL shares one query across a season and rejects mismatched files and hosts', async () => {
+    const calls = [];
+    const m = loadMatcher(new Map(), fetch, ({ url, onload }) => {
+        const q = new URL(url).searchParams;
+        calls.push([q.get('tmdb_id'), q.get('languages'), q.get('unpack'), q.get('season_number')]);
+        const files = Array.from({ length: 12 }, (_, i) => ({
+            name: 'The.Devils.Plan.S01E' + String(i + 1).padStart(2, '0') + '.chs.srt',
+            episode: i + 1,
+            season: 1,
+            language: 'ZH',
+            format: 'srt',
+            url: '/subtitle/pack/' + i,
+        }));
+        files.push(
+            { ...files[1], episode: 1, url: '/subtitle/pack/wrong' },
+            { ...files[0], url: 'https://example.org/subtitle/pack/file' },
+            { ...files[0], season: 2, url: '/subtitle/pack/s2' }
+        );
+        onload({
+            status: 200,
+            responseText: JSON.stringify({
+                status: true,
+                results: [{ tmdb_id: 214582 }],
+                subtitles: [{ season: 1, unpack_files: files }],
+            }),
+        });
+    });
+    const service = m.createSubtitleService();
+    const rows = Array.from({ length: 12 }, (_, i) => ({
+        node: { name: '魔鬼的计谋.S01E' + (i + 1) + '.mkv' },
+        parsed: { query: '魔鬼的计谋', tv: true, tmdbId: 214582, season: 1, episode: i + 1 },
+    }));
+    const config = { subdlKey: 'example', language: 'zh-cn,zh-tw,zh' };
+    await service.prepareSeason(rows, config);
+    await Promise.all(rows.map((row) => m.searchSubtitleSources(row, config, service)));
+    assert.deepEqual(calls, [['214582', 'ZH,ZH_BG', '1', '1']]);
+    rows.forEach((row, i) => {
+        assert.equal(row.candidates.length, 1);
+        assert.equal(row.selectedCandidate?.url, 'https://dl.subdl.com/subtitle/pack/' + i);
+    });
+});
+
+test('SubDL fallback prefers English, then saves verified Korean locally only', async () => {
+    const m = loadMatcher();
+    const saved = new Map();
+    const folder = {
+        queryPermission: async () => 'granted',
+        getDirectoryHandle: async () => folder,
+        async getFileHandle(name, options) {
+            if (!options?.create && !saved.has(name)) throw Object.assign(Error(), { name: 'NotFoundError' });
+            return {
+                name,
+                getFile: async () => ({ size: saved.get(name)?.length || 0 }),
+                createWritable: async () => ({
+                    write: async (text) => saved.set(name, text),
+                    close: async () => {},
+                }),
+            };
+        },
+    };
+    const settings = { englishFolder: folder, subdlKey: 'example', language: 'zh-cn,zh-tw,zh' };
+    const languages = [];
+    const service = {
+        subdlSearch: async (row, config, language) => {
+            if (!language) return [];
+            languages.push(language);
+            return [
+                {
+                    name: 'The.Devils.Plan.S01E01.' + language + '.srt',
+                    titleMatched: true,
+                    language,
+                    source: 'SubDL',
+                    ext: 'srt',
+                },
+            ];
+        },
+        fetchFile: async (c) => ({
+            result: { ext: 'srt' },
+            bytes: new TextEncoder().encode(
+                '1\n00:24:01,000 --> 00:24:05,000\n' +
+                    (c.language === 'ko' ? '지금부터 게임을 시작하겠습니다.' : 'To jest bardzo dobry film.')
+            ),
+        }),
+    };
+    const row = {
+        node: { name: '魔鬼的计谋.S01E01.mkv' },
+        parsed: { tv: true, query: '魔鬼的计谋', season: 1, episode: 1 },
+    };
+    await m.searchSubtitleSources(row, settings, service);
+    assert.deepEqual(languages, ['en', 'ko']);
+    assert.equal(row.selectedCandidate, null);
+    assert.equal(row.englishResult, 'koreanSaved', row.englishDetail);
+    assert.equal(saved.size, 1);
+    assert.ok(saved.has('魔鬼的计谋.S01E01.ko.srt'));
+    await m.searchSubtitleSources(row, settings, service);
+    assert.equal(row.englishResult, 'koreanExists');
+});
+
+test('SubDL failure leaves Thunder usable and never prints the key', async () => {
+    const logs = [];
+    const m = loadMatcher(new Map(), fetch, ({ onload }) =>
+        onload({ status: 403, responseText: JSON.stringify({ message: 'invalid super-secret' }) })
+    );
+    const service = m.createSubtitleService();
+    service.thunderSearch = async () => [
+        {
+            source: '迅雷',
+            name: '复仇者联盟.2012.chs.srt',
+            language: 'zh-cn',
+            ext: 'srt',
+            titleMatched: true,
+        },
+    ];
+    const row = {
+        node: { name: '复仇者联盟.2012.mkv' },
+        parsed: { query: '复仇者联盟', year: 2012, tv: false, tmdbId: 24428 },
+    };
+    await m.searchSubtitleSources(
+        row,
+        { thunder: true, subdlKey: 'super-secret', language: 'zh-cn,zh-tw,zh' },
+        service,
+        (...line) => logs.push(line.join(' '))
+    );
+    assert.equal(row.selectedCandidate?.source, '迅雷');
+    assert.ok(!logs.join(' ').includes('super-secret'));
+    assert.match(logs.join(' '), /403/);
+});
+test('SubDL normalizes movie zip and skips a contradictory TMDB result', async () => {
+    const m = loadMatcher(new Map(), fetch, ({ onload }) =>
+        onload({
+            status: 200,
+            responseText: JSON.stringify({
+                status: true,
+                results: [{ tmdb_id: 24428 }],
+                subtitles: [{ name: 'Avengers.2012.zip', lang: 'ZH', url: '/subtitle/123-456.zip' }],
+            }),
+        })
+    );
+    const service = m.createSubtitleService();
+    const search = (tmdbId) =>
+        service.subdlSearch({ parsed: { tv: false, query: '复仇者联盟', tmdbId } }, { subdlKey: 'example' });
+    const [file] = await search(24428);
+    assert.equal((await service.download(file, {})).url, 'https://dl.subdl.com/subtitle/123-456.zip');
+    assert.equal((await search(24429)).length, 0);
+});

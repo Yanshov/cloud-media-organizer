@@ -1,12 +1,14 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      2.0.61
+// @version      2.0.62
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
 // @grant        unsafeWindow
 // @grant        GM_xmlhttpRequest
+// @connect      api.subdl.com
+// @connect      dl.subdl.com
 // @connect      api.opensubtitles.com
 // @connect      api-shoulei-ssl.xunlei.com
 // @connect      subtitle.v.geilijiasu.com
@@ -180,7 +182,7 @@ SOFTWARE.
 */
 (() => {
 	'use strict';
-	const VERSION = '2.0.61';
+	const VERSION = '2.0.62';
 	const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
 	const nativeFetch = /* @__PURE__ */ page.fetch.bind(page);
 	const capture = { token: '' };
@@ -9902,7 +9904,10 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 		if (replacements >= 3 && replacements * 100 >= dialogue.length)
 			throw Object.assign(new Error('字幕正文包含大量乱码替换字符，未上传'), { subtitleCorrupt: true });
 		const timing = subtitleCheckDuration(row, timeline, log);
-		if (language !== 'en' && !/[\u3400-\u9fff]/.test(dialogue))
+		if (language === 'ko') {
+			const hangul = dialogue.match(/[가-힣]/g)?.length || 0;
+			if (hangul < 10 || hangul * 2 < (dialogue.match(/\p{L}/gu)?.length || 0)) throw new Error('未确认韩文对白');
+		} else if (language !== 'en' && !/[\u3400-\u9fff]/.test(dialogue))
 			throw Object.assign(new Error('字幕正文未检测到中文，未上传'), { subtitleLanguageMismatch: true });
 		if (language === 'en' && !/[a-z]{2}/i.test(dialogue))
 			throw Object.assign(new Error('字幕正文未检测到英文，未上传'), { subtitleLanguageMismatch: true });
@@ -10125,7 +10130,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 	function subtitleRemoteJson(url, options = {}) {
 		const timeout = options.timeout || 3e4;
 		const hostname = new URL(url).hostname;
-		if (!['api.opensubtitles.com', 'api-shoulei-ssl.xunlei.com', 'api.assrt.net'].includes(hostname))
+		if (!['api.opensubtitles.com', 'api-shoulei-ssl.xunlei.com', 'api.assrt.net', 'api.subdl.com'].includes(hostname))
 			throw new Error('不支持的字幕接口地址');
 		if (typeof GM_xmlhttpRequest !== 'function') throw new Error('需要 Tampermonkey 的跨域请求权限，请更新并保存完整脚本');
 		return new Promise((resolve, reject) =>
@@ -10241,6 +10246,67 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				seasons.add(Number(match[1] || match[2]));
 		return seasons.size === 1 ? [...seasons][0] : null;
 	}
+	function subdlCandidates(parsed, entries, language) {
+		const candidates = /* @__PURE__ */ new Map();
+		for (const pack of entries) {
+			if (
+				!pack ||
+				(pack.tmdb_id && String(pack.tmdb_id) !== String(parsed.tmdbId)) ||
+				(parsed.tv && pack.season != null && Number(pack.season) !== parsed.season)
+			)
+				continue;
+			const unpacked = Array.isArray(pack.unpack_files) && pack.unpack_files.length;
+			for (const file of unpacked ? pack.unpack_files : [pack]) {
+				if (!file || typeof file.url !== 'string') continue;
+				const code = String(file.language || file.lang || pack.language || pack.lang || '').toUpperCase();
+				const lang = { ZH: 'zh', ZH_BG: 'zh-tw', ZH_CN: 'zh-cn', ZH_TW: 'zh-tw', EN: 'en', KO: 'ko' }[code];
+				if (!lang || !language.split(',').includes(lang)) continue;
+				const path = file.url.replace(/^https:\/\/dl\.subdl\.com\//, '/');
+				if (!/^\/subtitle\/[a-z0-9_-]+(?:\.zip|\/[a-z0-9_-]+(?:\.(?:srt|ass|ssa|vtt))?)$/i.test(path)) continue;
+				const zip = path.endsWith('.zip');
+				const ext = zip ? 'zip' : String(file.format || file.name?.split?.('.').pop() || '').toLowerCase();
+				if (!['srt', 'ass', 'ssa', 'vtt', 'zip'].includes(ext)) continue;
+				const name = String(file.name || file.release_name || '')
+					.split(/[\\/]/)
+					.pop();
+				const release = String(pack.release_name || name);
+				if (!name || subtitleFormatIssue(name, release) || /(?:^|\W)forced(?:\W|$)/i.test(name + ' ' + release)) continue;
+				const info = subtitleFileInfo(name.replace(/\bKOREAN(?=[._ -](?:NF|WEB|720p|1080p|2160p))/gi, ''), lang);
+				if (info.language !== lang && !(lang.startsWith('zh') && info.language.startsWith('zh'))) continue;
+				if (parsed.tv) {
+					if (Number(file.season ?? pack.season) !== parsed.season) continue;
+					if (!zip && Number(file.episode) !== parsed.episode) continue;
+					if (zip && !pack.full_season) {
+						const from = Number(pack.episode_from || pack.episode),
+							to = Number(pack.episode_end || from);
+						if (!(from > 0 && from <= parsed.episode && parsed.episode <= to)) continue;
+					}
+					if (!zip && subtitleEpisodeIdentity(name, parsed).conflict) continue;
+				}
+				const url = 'https://dl.subdl.com' + path;
+				candidates.set(url, {
+					source: 'SubDL',
+					url,
+					name,
+					ext,
+					release,
+					...info,
+					parsed: { ...parsed },
+					titleMatched: true,
+					identityMatched: true,
+					archiveFields: [parsed.query, release],
+					archiveSeason: parsed.season,
+					workIdentity: {
+						tmdbId: parsed.tmdbId,
+						tv: parsed.tv,
+						season: parsed.season,
+						episode: parsed.episode,
+					},
+				});
+			}
+		}
+		return [...candidates.values()];
+	}
 	function createSubtitleService({ wait = (ms) => sleep(ms), check = () => {}, log = () => {} } = {}) {
 		let token = '',
 			tokenKey = '';
@@ -10256,12 +10322,68 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 		let assrtEpisodes = /* @__PURE__ */ new WeakMap();
 		const clearCache = () => {
 			let count = 0;
-			for (const cache of [unavailableSources, searchCache, seasonPreparations, archiveCache, downloadPauses, thunderDetails]) {
+			for (const cache of [
+				unavailableSources,
+				searchCache,
+				subdlCache,
+				seasonPreparations,
+				archiveCache,
+				downloadPauses,
+				thunderDetails,
+			]) {
 				count += cache.size;
 				cache.clear();
 			}
 			assrtEpisodes = /* @__PURE__ */ new WeakMap();
 			return count;
+		};
+		const subdlCache = /* @__PURE__ */ new Map();
+		const readSubdl = subtitleRequestPool(250, 2, async (params) => {
+			check();
+			if (unavailableSources.has('SubDL')) return [];
+			let data;
+			try {
+				data = await subtitleRemoteJson('https://api.subdl.com/api/v1/subtitles?' + params, {
+					timeout: 1e4,
+				});
+			} catch (error) {
+				if ([401, 403, 429].includes(error.status)) unavailableSources.set('SubDL', '请检查密钥或请求额度');
+				throw subtitleSourceError('SubDL 查询失败' + (error.status ? ' HTTP ' + error.status : '，请检查网络'), {
+					status: error.status,
+				});
+			}
+			if (data?.status !== true || !Array.isArray(data.subtitles))
+				throw subtitleSourceError('SubDL 未返回字幕列表，请检查密钥或额度');
+			if (data.results?.some?.((work) => work.tmdb_id && String(work.tmdb_id) !== params.get('tmdb_id'))) return [];
+			return data.subtitles;
+		});
+		const subdlSearch = async ({ parsed }, config, language = CHINESE_SUBTITLES) => {
+			if (
+				!config.subdlKey ||
+				!/^[1-9]\d*$/.test(parsed.tmdbId) ||
+				(parsed.tv &&
+					(!Number.isInteger(parsed.season) ||
+						!Number.isInteger(parsed.episode) ||
+						(parsed.endEpisode && parsed.endEpisode !== parsed.episode)))
+			)
+				return [];
+			const params = new URLSearchParams({
+				api_key: config.subdlKey,
+				tmdb_id: parsed.tmdbId,
+				type: parsed.tv ? 'tv' : 'movie',
+				...(parsed.tv ? { season_number: parsed.season } : {}),
+				languages: language === CHINESE_SUBTITLES ? 'ZH,ZH_BG' : language.toUpperCase(),
+				unpack: 1,
+				subs_per_page: 30,
+			});
+			const key = params.toString();
+			if (!subdlCache.has(key)) {
+				subdlCache.set(key, readSubdl(params));
+				evict(subdlCache, 100);
+			}
+			const entries = await subdlCache.get(key);
+			check();
+			return subdlCandidates(parsed, entries, language);
 		};
 		const assrtRequest = paced(1500, async (endpoint, params, config, verify) => {
 			verify();
@@ -10277,7 +10399,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				});
 			return Array.isArray(result.sub?.subs) ? result.sub.subs : [];
 		});
-		const prepareAssrt = async (rows, config, verify) => {
+		const prepareAssrt = async (rows, config, verify, covered) => {
 			const visited = /* @__PURE__ */ new Set(),
 				partial = /* @__PURE__ */ new Map(),
 				maxDetails = 8;
@@ -10290,8 +10412,19 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				...names.map((query) => ({ query, limit: maxDetails })),
 			];
 			for (const { query, limit } of searches) {
+				if (covered()) {
+					log('射手网', 'SubDL 已覆盖本季，跳过后续别名');
+					break;
+				}
 				if (visited.size >= maxDetails) break;
+				verify();
+				const key = JSON.stringify(['assrt-miss', config.assrtKey, query]);
+				if (searchCache.get(key) > Date.now()) continue;
 				const hits = await assrtRequest('search', { q: query, cnt: 8 }, config, verify);
+				if (!hits.length) {
+					searchCache.set(key, Date.now() + 12e4);
+					evict(searchCache, 200);
+				}
 				log('射手网查询', query + ' · 返回 ' + hits.length + ' 条资源');
 				let checked = 0;
 				for (const hit of hits) {
@@ -10570,6 +10703,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			check();
 		};
 		return {
+			subdlSearch,
 			async prepareSeason(rows, config, verify = () => {}) {
 				const row = rows.find(
 						(row2) => row2.parsed.episode != null && (!row2.parsed.endEpisode || row2.parsed.endEpisode === row2.parsed.episode)
@@ -10586,6 +10720,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 					config.language,
 					config.thunder,
 					config.assrtKey,
+					config.subdlKey,
 					rows.map((target) => target.node.id || target.parsed.episode),
 				]);
 				if (!seasonPreparations.has(key)) {
@@ -10594,7 +10729,21 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 							'整季搜索',
 							`${parsed.query} · S${String(parsed.season).padStart(2, '0')} · 优先取得整季文件列表，逐集复核，缺集再补查`
 						);
+						let covered = false;
 						const sources = [
+							[
+								'SubDL',
+								config.subdlKey,
+								async () => {
+									const lists = await Promise.all(rows.map((target) => subdlSearch(target, config)));
+									verify();
+									covered = lists.every((list) => list.some((c) => !isSubtitleArchive(c.ext)));
+									log(
+										'SubDL',
+										parsed.query + ' · 整季匹配 ' + lists.filter((list) => list.length).length + '/' + rows.length + ' 集'
+									);
+								},
+							],
 							[
 								'迅雷',
 								config.thunder,
@@ -10615,7 +10764,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 									),
 							],
 						];
-						if (config.assrtKey) sources.push(['射手网', true, () => prepareAssrt(rows, config, verify)]);
+						if (config.assrtKey) sources.push(['射手网', true, () => prepareAssrt(rows, config, verify, () => covered)]);
 						await Promise.all(
 							sources.map(async ([name, enabled, run]) => {
 								if (!enabled || unavailableSources.has(name)) return;
@@ -10645,6 +10794,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				return assrtEpisodes.get(row) || [];
 			},
 			resetSearchBatch() {
+				subdlCache.clear();
 				unavailableSources.clear();
 				downloadPauses.clear();
 				seasonPreparations.clear();
@@ -10850,6 +11000,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 							!(config.language || 'zh-cn,zh-tw,zh').split(',').includes(info.language) &&
 							!info.bilingual &&
 							!info.language.startsWith('zh') &&
+							!(info.language === 'ko' && config.englishFolder) &&
 							(info.language !== 'en' ||
 								(config.language === CHINESE_SUBTITLES && !config.englishFolder && !isSubtitleArchive(ext)))
 						) {
@@ -11218,7 +11369,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 						fileName: candidate.name,
 						allowHttp: true,
 					};
-				if (candidate.source === '射手网')
+				if (candidate.source === '射手网' || candidate.source === 'SubDL')
 					return {
 						url: subtitleDownloadUrl(candidate.url),
 						ext: candidate.ext,
@@ -11263,7 +11414,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			return 'failed';
 		return sources.some((source) => source.count != null) ? 'notFound' : 'unsearched';
 	}
-	function subtitleDiagnosticText(value, { key, assrtKey, password } = {}) {
+	function subtitleDiagnosticText(value, { key, assrtKey, subdlKey, password } = {}) {
 		let message = String(value ?? '').replace(/https?:\/\/[^\s"'<>]+/gi, (value2) => {
 			try {
 				return new URL(value2).origin + '/[地址已隐藏]';
@@ -11271,7 +11422,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				return '[地址已隐藏]';
 			}
 		});
-		for (const secret of [key, assrtKey, password])
+		for (const secret of [key, assrtKey, subdlKey, password])
 			if (secret) {
 				message = message.split(secret).join('[凭证已隐藏]');
 				message = message.split(encodeURIComponent(secret)).join('[凭证已隐藏]');
@@ -11366,6 +11517,10 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			: service;
 		const rejectedLanguage = /* @__PURE__ */ new Set();
 		const keepLanguage = (candidate) => {
+			if (candidate.language === 'ko' && config.language === CHINESE_SUBTITLES) {
+				if (config.englishFolder) row.englishCandidates.push(candidate);
+				return false;
+			}
 			if (
 				config.language !== CHINESE_SUBTITLES ||
 				isSubtitleArchive(candidate.ext) ||
@@ -11438,21 +11593,26 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 		};
 		if (!resume && row.parsed.tv) {
 			for (const [name, enabled, method] of [
+				['SubDL', config.subdlKey, 'subdlSearch'],
 				['迅雷', config.thunder, 'thunderCachedEpisode'],
 				['射手网', config.assrtKey, 'assrtCachedEpisode'],
 			]) {
+				if (row.selectedCandidate?.source === 'SubDL' && !isSubtitleArchive(row.selectedCandidate.ext)) break;
 				if (!enabled || !service[method] || service.searchUnavailable?.(name)) continue;
 				check();
 				const source = { name };
 				let cached;
 				try {
-					cached = await service[method](
-						row,
-						config,
-						(message) => log(name + ' 缓存文件列表', message),
-						check,
-						(report) => saveSubtitleSourceReport(source, config, report)
-					);
+					cached =
+						name === 'SubDL'
+							? await service.subdlSearch(row, config)
+							: await service[method](
+									row,
+									config,
+									(message) => log(name + ' 缓存文件列表', message),
+									check,
+									(report) => saveSubtitleSourceReport(source, config, report)
+								);
 					check();
 				} catch (error) {
 					check();
@@ -11647,6 +11807,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				);
 			}
 		};
+		if (config.subdlKey && !row.parsed.tv) await run('SubDL', true, true, () => service.subdlSearch(row, config));
 		if (!row.selectedCandidate) log('查找阶段', `${row.node.name} · 迅雷片名搜索`);
 		await run('迅雷', config.thunder, true, (report, source) =>
 			service.thunderSearch(
@@ -12604,12 +12765,14 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 	const englishExports = /* @__PURE__ */ new Map();
 	const englishLabels = {
 		saved: '英文已下载',
+		koreanSaved: '韩文已下载',
+		koreanExists: '本地已有韩文',
 		exists: '本地已有英文',
-		failed: '英文保存失败',
-		missing: '未找到英文',
+		failed: '外语保存失败',
+		missing: '未找到英韩字幕',
 		permission: '目录未授权',
-		download: '英文下载失败',
-		invalid: '英文核验未过',
+		download: '外语下载失败',
+		invalid: '英韩核验未过',
 	};
 	function englishSummary(rows) {
 		const counts = /* @__PURE__ */ new Map();
@@ -12660,7 +12823,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 		const report = (state, message) => {
 			row.englishResult = state;
 			row.englishDetail = message;
-			log('本地英文字幕', row.node.name + ' · ' + message);
+			log('本地外语字幕', row.node.name + ' · ' + message);
 		};
 		if (!root) return report('permission', '请到设置 → 字幕来源选择本地文件夹');
 		try {
@@ -12690,11 +12853,11 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				const score = (c) => (c.ext === 'srt' ? 100 : 0) + subtitleScore(row, c, 'en');
 				const tried = /* @__PURE__ */ new Set();
 				let best, downloadError, invalid;
-				const choose = async (candidates) => {
+				const choose = async (candidates, language = 'en') => {
 					for (const c of candidates
 						.filter(
 							(c2) =>
-								(!c2.language || c2.language === 'en') &&
+								(!c2.language || c2.language === language) &&
 								!c2.bilingual &&
 								!c2.hardMismatch &&
 								!c2.opaque &&
@@ -12705,14 +12868,14 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 										/^[A-Z]{2,5}-\d+ \d+ /i.test(c2.name) &&
 										subtitleCandidateFilter(row.parsed, [], c2.name.replace(/^[A-Z]{2,5}-\d+ \d+ /i, '')).titleMatched)) &&
 								!subtitleCandidateFormatIssue(c2) &&
-								['srt', 'ass', 'ssa', 'vtt'].includes(c2.ext) &&
+								(['srt', 'ass', 'ssa', 'vtt'].includes(c2.ext) || (c2.source === 'SubDL' && c2.ext === 'zip')) &&
 								(!row.parsed.tv ||
 									c2.fingerprint ||
 									exactSubtitleEpisode(c2.embeddedVideoName || c2.name, row.parsed) ||
 									(c2.workIdentity?.season === row.parsed.season && c2.workIdentity?.episode === row.parsed.episode))
 						)
 						.sort((a, b) => score(b) - score(a))) {
-						const key = c.source + ':' + (c.url || c.fileId || c.name);
+						const key = language + ':' + c.source + ':' + (c.url || c.fileId || c.name);
 						if (tried.has(key)) continue;
 						if (!samples.has(c) && service.searchUnavailable?.(c.source)) {
 							downloadError = service.searchUnavailable(c.source);
@@ -12722,12 +12885,17 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 						tried.add(key);
 						check();
 						try {
-							const { bytes, result } = samples.get(c) || (await service.fetchFile(c, english, () => {}, check));
+							const { bytes, result } =
+								samples.get(c) || (await service.fetchFile(c, { ...config, language }, () => {}, check));
 							check();
 							const ext = result.ext;
+							if (!c.language && language === 'en' && !samples.has(c) && bytes.length <= 512 * 1024) {
+								samples.set(c, { bytes, result });
+								evict(samples, 6);
+							}
 							let verified;
 							try {
-								verified = subtitleValidateContent(row, bytes, ext, 'en', () => {}, true);
+								verified = subtitleValidateContent(row, bytes, ext, language, () => {}, true);
 							} catch (error) {
 								invalid = error.message;
 								continue;
@@ -12737,23 +12905,25 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 								verified.duration &&
 								Math.abs(verified.end - verified.duration) > Math.max(120, verified.duration * 0.25)
 							) {
-								invalid = '英文字幕与本集时长差距过大';
+								invalid = '字幕与本集时长差距过大';
 								continue;
 							}
-							const dialogue = subtitleDialogue(verified.text, ext);
-							const words =
-								dialogue
-									.toLowerCase()
-									.match(
-										/\b(?:the|you|and|that|this|what|are|is|it|to|of|in|my|your|for|have|we|not|was|with|they|can|do|me|it's|i'm)\b/g
-									) || [];
-							if (new Set(words).size < 3 || /[\u3400-\u9fff]/.test(dialogue)) {
-								invalid = '未确认纯英文对白';
-								continue;
+							if (language === 'en') {
+								const dialogue = subtitleDialogue(verified.text, ext);
+								const words =
+									dialogue
+										.toLowerCase()
+										.match(
+											/\b(?:the|you|and|that|this|what|are|is|it|to|of|in|my|your|for|have|we|not|was|with|they|can|do|me|it's|i'm)\b/g
+										) || [];
+								if (new Set(words).size < 3 || /[\u3400-\u9fff가-힣]/.test(dialogue)) {
+									invalid = '未确认纯英文对白';
+									continue;
+								}
 							}
-							const value = (ext === 'srt' ? 100 : 0) + subtitleScore(row, c, 'en', verified);
+							const value = (ext === 'srt' ? 100 : 0) + subtitleScore(row, c, language, verified);
 							const compared = !!best;
-							if (!best || value > best.score) best = { text: verified.text, ext, score: value };
+							if (!best || value > best.score) best = { text: verified.text, ext, score: value, language };
 							if (compared || !verified.duration) break;
 						} catch (error) {
 							check();
@@ -12774,10 +12944,35 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 						downloadError = error.message;
 					}
 				}
+				for (const lang of ['en', 'ko']) {
+					if (best) break;
+					if (lang === 'ko') {
+						if (dir)
+							for (const ext of ['srt', 'ass', 'ssa', 'vtt']) {
+								try {
+									const file = await dir.getFileHandle(stem.slice(0, -2) + 'ko.' + ext);
+									if ((await file.getFile()).size) return report('koreanExists', '已有韩文 ' + file.name + '，跳过');
+								} catch (error) {
+									if (error.name !== 'NotFoundError') throw error;
+								}
+							}
+						await choose([...(row.englishCandidates || []).filter((c) => c.language === 'ko'), ...samples.keys()], lang);
+						if (best) break;
+					}
+					if (!config.subdlKey || !service.subdlSearch || service.searchUnavailable?.('SubDL')) continue;
+					check();
+					try {
+						await choose(await service.subdlSearch(row, config, lang), lang);
+					} catch (error) {
+						check();
+						if (error.stop) throw error;
+						downloadError = error.message;
+					}
+				}
 				if (!best && downloadError)
-					return report('download', '英文下载失败 · ' + subtitleDiagnosticText(downloadError, config));
-				if (!best && invalid) return report('invalid', '英文核验未通过 · ' + subtitleDiagnosticText(invalid, config));
-				if (!best) return report('missing', '未找到通过核验的英文字幕');
+					return report('download', '外语下载失败 · ' + subtitleDiagnosticText(downloadError, config));
+				if (!best && invalid) return report('invalid', '英韩核验未通过 · ' + subtitleDiagnosticText(invalid, config));
+				if (!best) return report('missing', '未找到通过核验的英文或韩文字幕');
 				check();
 				if (!dir) {
 					dir = root;
@@ -12787,9 +12982,10 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 					}
 				}
 				check();
-				const name = stem + '.' + best.ext;
+				const name = stem.slice(0, -2) + best.language + '.' + best.ext;
 				const handle = await dir.getFileHandle(name, { create: true });
-				if ((await handle.getFile()).size) return report('exists', '已有 ' + name + '，跳过');
+				if ((await handle.getFile()).size)
+					return report(best.language === 'ko' ? 'koreanExists' : 'exists', '已有 ' + name + '，跳过');
 				check();
 				const writer = await handle.createWritable();
 				try {
@@ -12801,7 +12997,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 					await writer.abort().catch(() => {});
 					throw error;
 				}
-				report('saved', '已保存 ' + [...folders, name].join('/'));
+				report(best.language === 'ko' ? 'koreanSaved' : 'saved', '已保存 ' + [...folders, name].join('/'));
 			});
 		} catch (error) {
 			check();
@@ -13928,10 +14124,11 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             <label><input id="useThunder" type="checkbox" checked>迅雷</label>
             <label><span class="credential-head"><span>射手网 Token</span><a href="https://assrt.net/usercp.php" target="_blank" rel="noopener noreferrer">assrt.net ↗</a></span><input id="assrtKey" placeholder="选填，填写后启用整季搜索" type="password" autocomplete="off"></label>
 
+            <label><span class="credential-head"><span>SubDL API Key</span><a href="https://subdl.com/api-doc" target="_blank" rel="noopener noreferrer">获取密钥 ↗</a></span><input id="subdlKey" type="password" autocomplete="off" placeholder="选填，启用整季与电影搜索"></label>
             <label><input id="useOpenSubtitles" type="checkbox">OpenSubtitles</label>
             <label><span class="credential-head"><span>API Key</span><a href="https://www.opensubtitles.com/en/consumers" target="_blank" rel="noopener noreferrer">获取 API ↗</a></span><input id="openSubtitlesKey" placeholder="API Key" type="password" autocomplete="off"></label>
             <details id="subtitleAccountSettings"><summary title="提高下载配额">账号登录</summary><div><label>用户名<input id="subtitleUsername" autocomplete="off"></label><label>密码<input id="subtitlePassword" type="password" autocomplete="off"></label></div><button id="loginSubtitles">登录</button><p id="subtitleLoginState">密码不保存；令牌仅当前页面有效。</p></details>
-            <div class="panel-actions"><label title="仅保存到本地，优先 SRT。刷新页面后需重选目录。"><input id="saveEnglish" type="checkbox">缺中文时保存英文字幕到本地</label>
+            <div class="panel-actions"><label title="仅保存到本地，优先 SRT。刷新页面后需重选目录。"><input id="saveEnglish" type="checkbox">缺中文时保存英文，缺英文再存韩文</label>
             <button id="englishDirectory" type="button">选择文件夹</button><span id="englishDirectoryName" role="status">仅当前页面有效</span></div>
             <div class="panel-actions"><button id="saveSubtitleSettings">保存设置</button><button id="forgetSubtitleKey">清除凭证</button></div>
             </section>
@@ -13975,6 +14172,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 		ui.get('openSubtitlesKey').value = prefs.key || '';
 		ui.get('useOpenSubtitles').checked = prefs.open === true;
 		ui.get('useThunder').checked = prefs.thunder !== false;
+		ui.get('subdlKey').value = prefs.subdlKey || '';
 		ui.get('assrtKey').value = prefs.assrtKey || '';
 		let englishFolder = null;
 		const rememberEnglish = (enabled) => GM_setValue('cmo-local-english-enabled', enabled);
@@ -14007,6 +14205,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 		};
 		const searchSettings = () => ({ ...settings(), englishFolder, englishEnabled: enableEnglish.checked });
 		const settings = () => ({
+			subdlKey: ui.get('subdlKey').value.trim(),
 			assrtKey: ui.get('assrtKey').value.trim(),
 			key: ui.get('openSubtitlesKey').value.trim(),
 			language: CHINESE_SUBTITLES,
@@ -15090,6 +15289,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				'englishDirectory',
 				'useThunder',
 				'assrtKey',
+				'subdlKey',
 			])
 				ui.get(id).disabled = value;
 			const stop = ui.get('stopSubtitles');
@@ -15403,14 +15603,14 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			config.preparedCandidates = preparedCandidates;
 			config.videoCid = drive?.videoCid;
 			diag(
-				'本地英文字幕',
+				'本地外语字幕',
 				config.englishFolder
 					? '已选择目录 · ' + config.englishFolder.name
 					: config.englishEnabled
 						? '未授权，请到字幕来源重新选择文件夹'
 						: '未开启，可在字幕来源选择本地目录'
 			);
-			if (!config.assrtKey && !config.thunder && !(config.open && config.key)) {
+			if (!config.subdlKey && !config.assrtKey && !config.thunder && !(config.open && config.key)) {
 				ui.openSettings('subtitleSettings');
 				status('请启用迅雷免 Key 搜索，或配置其他字幕来源。');
 				return;
@@ -15418,7 +15618,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			meter(0, rows.length);
 			diag(
 				'查找开始',
-				`v${VERSION} · 视频 ${rows.length}，中文字幕，启用来源：${[config.assrtKey && '射手网整季包', config.thunder && '迅雷', config.open && config.key && 'OpenSubtitles'].filter(Boolean).join('、') || '无'}`
+				`v${VERSION} · 视频 ${rows.length}，中文字幕，启用来源：${[config.subdlKey && 'SubDL', config.assrtKey && '射手网整季包', config.thunder && '迅雷', config.open && config.key && 'OpenSubtitles'].filter(Boolean).join('、') || '无'}`
 			);
 			const searchedGroups = new Set(rows.map((row) => row.groupKey));
 			const unconfirmed = inventory.filter(
@@ -16284,6 +16484,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				});
 			currentDrive.verified?.clear();
 			ui.get('openSubtitlesKey').value = '';
+			ui.get('subdlKey').value = '';
 			ui.get('assrtKey').value = '';
 			ui.get('subtitlePassword').value = '';
 			service.logout();
