@@ -328,7 +328,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 :is(#subtitlePane,#mediaPane) .tool-layout{display:flex;flex:1;min-height:0}
 :is(#subtitlePane,#mediaPane) .tool-main{display:flex;flex:1;flex-direction:column;min-height:0}:is(#subtitlePane,#mediaPane) .tool-list-heading{flex:none}
 .results-frame{flex:1;min-height:0;display:flex;flex-direction:column}
-.results-frame:has(#subtitleRows:not(:empty),#mediaRows:not([hidden]):not(:empty),#mediaPreview:not(:empty),#subtitleDeletePreview:not([hidden])){margin-bottom:12px;border:1px solid var(--border);border-radius:10px;background:var(--field)}
+.results-frame:has(#subtitleRows:not(:empty),#mediaRows:not([hidden]):not(:empty),#mediaPreview:not(:empty),#subtitleDeletePreview:not([hidden])){margin-bottom:var(--pad);border:1px solid var(--border);border-radius:10px;background:var(--field)}
 #subtitleResults{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scroll-padding-top:36px;overflow-anchor:none;container-type:inline-size;padding-inline:clamp(10px,1.25cqw,18px)}
 @supports selector(::-webkit-scrollbar){
 #subtitlePane #subtitleResults{scrollbar-width:auto;scrollbar-color:auto;scrollbar-gutter:stable;margin-right:calc(-0.5 * var(--pad) - 6px);padding-right:calc(clamp(10px,1.25cqw,18px) + var(--pad)/2 - 5px)}
@@ -826,7 +826,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         header.onpointercancel = finishDrag;
         header.onlostpointercapture = finishDrag;
         page.addEventListener('resize', () => {
-            if (!overlay.hidden) position = place(position && !pinned ? { left: position.left } : position);
+            if (!overlay.hidden) place(position);
         });
         renderPin();
         let openUtility = null;
@@ -859,7 +859,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             }
             returnFocus = document.activeElement;
             overlay.hidden = false;
-            position = place(position && !pinned ? { left: position.left } : position);
+            place(position);
             showTools();
             toggle.setAttribute('aria-expanded', 'true');
             dialog.focus();
