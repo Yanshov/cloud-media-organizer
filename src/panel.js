@@ -826,7 +826,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         header.onpointercancel = finishDrag;
         header.onlostpointercapture = finishDrag;
         page.addEventListener('resize', () => {
-            if (!overlay.hidden) place(position);
+            if (!overlay.hidden) position = place(position && !pinned ? { left: position.left } : position);
         });
         renderPin();
         let openUtility = null;
@@ -859,7 +859,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             }
             returnFocus = document.activeElement;
             overlay.hidden = false;
-            place(position);
+            position = place(position && !pinned ? { left: position.left } : position);
             showTools();
             toggle.setAttribute('aria-expanded', 'true');
             dialog.focus();

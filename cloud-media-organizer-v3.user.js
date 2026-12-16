@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v3.0
 // @namespace    local.cloud-media-organizer
-// @version      3.0.0
+// @version      3.0.1
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -182,7 +182,7 @@ SOFTWARE.
 */
 (() => {
 	'use strict';
-	const VERSION = '3.0.0';
+	const VERSION = '3.0.1';
 	const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
 	const nativeFetch = /* @__PURE__ */ page.fetch.bind(page);
 	const capture = { token: '' };
@@ -1356,7 +1356,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 			header.onpointercancel = finishDrag;
 			header.onlostpointercapture = finishDrag;
 			page.addEventListener('resize', () => {
-				if (!overlay.hidden) place(position);
+				if (!overlay.hidden) position = place(position && !pinned ? { left: position.left } : position);
 			});
 			renderPin();
 			let openUtility = null;
@@ -1389,7 +1389,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 				}
 				returnFocus = document.activeElement;
 				overlay.hidden = false;
-				place(position);
+				position = place(position && !pinned ? { left: position.left } : position);
 				showTools();
 				toggle.setAttribute('aria-expanded', 'true');
 				dialog.focus();
