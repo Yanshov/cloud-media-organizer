@@ -50,7 +50,15 @@ function searchCometMovie(manifest, imdbId, episode) {
             responseType: 'json',
             onload: (response) => {
                 if (response.status < 200 || response.status >= 300)
-                    return reject(new Error('Comet HTTP ' + response.status));
+                    return reject(
+                        new Error(
+                            'Comet HTTP ' +
+                                response.status +
+                                (response.status === 403
+                                    ? '，实例拒绝请求，请检查 Manifest 配置与访问权限'
+                                    : '')
+                        )
+                    );
                 if (!Array.isArray(response.response?.streams))
                     return reject(new Error('Comet 返回的候选格式异常'));
                 resolve(response.response.streams);
@@ -735,7 +743,17 @@ function initMovieSearch(ui, log, processImport) {
         for (const [index, outcome] of outcomes.entries())
             if (outcome.status === 'rejected')
                 log('资源源查询失败 · ' + requests[index].source + ' · ' + outcome.reason.message);
-        if (!fulfilled.length) throw outcomes.find((outcome) => outcome.status === 'rejected').reason;
+        if (!fulfilled.length)
+            throw new Error(
+                outcomes
+                    .map((outcome, index) =>
+                        outcome.status === 'rejected'
+                            ? requests[index].source + '：' + outcome.reason.message
+                            : ''
+                    )
+                    .filter(Boolean)
+                    .join('；') || '所有资源来源均未返回结果'
+            );
         const seenHashes = new Set();
         const streams = fulfilled
             .flatMap(({ streams }) => streams)

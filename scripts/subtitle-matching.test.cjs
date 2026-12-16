@@ -4336,7 +4336,7 @@ test('Subtitle ranking respects language and release preferences before format',
     };
     const srt = {
         name: '刀剑神域.S02E14.cht.SRT',
-        source: '射手网',
+        source: '迅雷',
         ext: 'srt',
         language: 'zh-tw',
         titleMatched: true,
@@ -4344,8 +4344,8 @@ test('Subtitle ranking respects language and release preferences before format',
     const language = 'zh-cn,zh-tw,zh';
     await m.searchSubtitleSources(
         row,
-        { language, thunder: true, assrtKey: 'fixture' },
-        { thunderCachedEpisode: () => [ass], assrtCachedEpisode: () => [srt] }
+        { language, thunder: true },
+        { thunderCachedEpisode: () => [ass, srt] }
     );
     assert.equal(row.selectedCandidate, ass);
     assert.ok(

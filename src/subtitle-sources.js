@@ -1,11 +1,7 @@
 function subtitleRemoteJson(url, options = {}) {
     const timeout = options.timeout || 30000;
     const hostname = new URL(url).hostname;
-    if (
-        !['api.opensubtitles.com', 'api-shoulei-ssl.xunlei.com', 'api.assrt.net', 'api.subdl.com'].includes(
-            hostname
-        )
-    )
+    if (!['api.opensubtitles.com', 'api-shoulei-ssl.xunlei.com', 'api.subdl.com'].includes(hostname))
         throw new Error('不支持的字幕接口地址');
     if (typeof GM_xmlhttpRequest !== 'function')
         throw new Error('需要 Tampermonkey 的跨域请求权限，请更新并保存完整脚本');
@@ -226,9 +222,6 @@ function createSubtitleService({ wait = (ms) => sleep(ms), check = () => {}, log
         transfers = new Map(),
         downloadPauses = new Map(),
         thunderDetails = new Map();
-    const downloadQueues = new Map(),
-        downloadStarted = new Map();
-    let assrtEpisodes = new WeakMap();
     const clearCache = () => {
         let count = 0;
         for (const cache of [
@@ -244,7 +237,6 @@ function createSubtitleService({ wait = (ms) => sleep(ms), check = () => {}, log
             count += cache.size;
             cache.clear();
         }
-        assrtEpisodes = new WeakMap();
         return count;
     };
 
@@ -299,167 +291,6 @@ function createSubtitleService({ wait = (ms) => sleep(ms), check = () => {}, log
         check();
         return subdlCandidates(parsed, entries, language);
     };
-    const assrtRequest = paced(1500, async (endpoint, params, config, verify) => {
-        verify();
-        const result = await subtitleRemoteJson('https://api.assrt.net/v1/sub/' + endpoint, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: new URLSearchParams({ ...params, token: config.assrtKey }).toString(),
-        });
-        verify();
-        if (result?.status !== 0)
-            throw subtitleSourceError('射手网查询失败，状态码 ' + result?.status, {
-                status: result?.status === 30900 ? 429 : 0,
-            });
-        return Array.isArray(result.sub?.subs) ? result.sub.subs : [];
-    });
-    const prepareAssrt = async (rows, config, verify, covered) => {
-        const visited = new Set(),
-            partial = new Map(),
-            maxDetails = 8;
-        const parsed = rows[0].parsed,
-            names = subtitleSearchNames(parsed);
-        const season = ' S' + String(parsed.season).padStart(2, '0');
-        const searches = [
-            ...subtitleSeasonSearchNames(parsed).map((query) => ({ query, limit: 2 })),
-            ...names.slice(0, 2).map((name) => ({ query: name + season, limit: 2 })),
-            ...names.map((query) => ({ query, limit: maxDetails })),
-        ];
-        for (const { query, limit } of searches) {
-            if (covered()) {
-                log('射手网', 'SubDL 已覆盖本季，跳过后续别名');
-                break;
-            }
-            if (visited.size >= maxDetails) break;
-            verify();
-            const key = JSON.stringify(['assrt-miss', config.assrtKey, query]);
-            if (searchCache.get(key) > Date.now()) continue;
-            const hits = await assrtRequest('search', { q: query, cnt: 8 }, config, verify);
-            if (!hits.length) {
-                searchCache.set(key, Date.now() + 120000);
-                evict(searchCache, 200);
-            }
-            log('射手网查询', query + ' · 返回 ' + hits.length + ' 条资源');
-            let checked = 0;
-            for (const hit of hits) {
-                if (checked >= limit || visited.size >= maxDetails) break;
-                if (!Number.isSafeInteger(hit?.id) || visited.has(hit.id)) continue;
-                checked++;
-                visited.add(hit.id);
-                const [pack] = await assrtRequest('detail', { id: hit.id }, config, verify);
-                if (String(pack?.id) !== String(hit.id) || !Array.isArray(pack.filelist)) continue;
-                const found = new Map();
-                for (const file of pack.filelist.slice(0, 200)) {
-                    const name = file.f;
-                    if (
-                        typeof name !== 'string' ||
-                        !/\.(?:srt|ass|ssa|vtt|zip|rar)$/i.test(name) ||
-                        /[/\\]/.test(name)
-                    )
-                        continue;
-                    let url;
-                    try {
-                        url = new URL(file.url);
-                    } catch {
-                        continue;
-                    }
-                    if (
-                        !['http:', 'https:'].includes(url.protocol) ||
-                        !/(^|\.)assrt\.net$/i.test(url.hostname) ||
-                        url.username ||
-                        url.password
-                    )
-                        continue;
-                    url.protocol = 'https:';
-                    const fallback = /简/.test(pack.lang?.desc)
-                        ? 'zh-cn'
-                        : /繁/.test(pack.lang?.desc)
-                          ? 'zh-tw'
-                          : /中文|双语/.test(pack.lang?.desc)
-                            ? 'zh'
-                            : '';
-                    const info = subtitleFileInfo(name, fallback);
-                    if (!config.language.split(',').includes(info.language)) continue;
-                    const ext = name.split('.').pop().toLowerCase();
-                    if (isSubtitleArchive(ext)) {
-                        const fields = [pack.filename, mediaStem(name)],
-                            identity = subtitleCandidateFilter(parsed, fields, mediaStem(name));
-                        if (identity.excluded || !identity.titleMatched) continue;
-                        const candidate = {
-                            source: '射手网',
-                            name,
-                            ...info,
-                            ...identity,
-                            url: url.href,
-                            ext,
-                            release: pack.filename,
-                            archiveFields: fields,
-                            archiveSeason: subtitlePackSeason(fields),
-                        };
-                        try {
-                            const archive = await archiveData(url.href, verify, ext, candidate.source);
-                            for (const target of rows) {
-                                const episode = { ...candidate, parsed: { ...target.parsed } };
-                                if (!subtitleArchiveChoices(archive.index, episode, config.language).length)
-                                    continue;
-                                if (found.has(target)) found.set(target, null);
-                                else found.set(target, episode);
-                            }
-                        } catch (error) {
-                            check();
-                            verify();
-                            if (error.stop) throw error;
-                            log('射手网压缩包', name + ' · ' + error.message);
-                            if (error.phase === 'transfer' && [429, 509].includes(error.status))
-                                throw subtitleSourceError(error.message, { status: error.status });
-                        }
-                        continue;
-                    }
-                    const match = matchSubtitleImport(name, rows, pack.filename);
-                    if (!match.row || match.reason || match.needsIdentity) continue;
-                    if (found.has(match.row)) {
-                        found.set(match.row, null);
-                        continue;
-                    }
-                    found.set(match.row, {
-                        source: '射手网',
-                        name,
-                        ...info,
-                        url: url.href,
-                        ext,
-                        titleMatched: true,
-                        release: pack.filename,
-                    });
-                }
-                const matched = [...found].filter(([, candidate]) => candidate);
-                if (!matched.length) continue;
-                if (new Set(matched.map(([row]) => row.parsed.episode)).size >= 2)
-                    for (const [, candidate] of matched) candidate.seasonPackVerified = true;
-                log(
-                    '射手网包内匹配',
-                    pack.filename + ' · 匹配 ' + matched.length + '/' + rows.length + ' 集'
-                );
-                if (matched.length === rows.length) {
-                    for (const [target, candidate] of matched) assrtEpisodes.set(target, [candidate]);
-                    log('射手网整季包', pack.filename + ' · 已对应 ' + rows.length + ' 集');
-                    return;
-                }
-                for (const [target, candidate] of matched)
-                    if (!partial.has(target)) partial.set(target, candidate);
-            }
-        }
-        for (const [target, candidate] of partial) assrtEpisodes.set(target, [candidate]);
-        log(
-            '射手网整季包',
-            parsed.query +
-                ' · 保留 ' +
-                partial.size +
-                '/' +
-                rows.length +
-                ' 集已匹配字幕' +
-                (partial.size < rows.length ? '，缺集由其他来源补查' : '，来自多个字幕包')
-        );
-    };
     const archiveWork = paced(0, async (work, verify) => {
         check();
         verify();
@@ -478,7 +309,6 @@ function createSubtitleService({ wait = (ms) => sleep(ms), check = () => {}, log
             return Promise.resolve(cached.slice());
         }
         if (!transfers.has(key)) {
-            const queued = source === '射手网';
             const run = async () => {
                 check();
                 verify();
@@ -488,11 +318,6 @@ function createSubtitleService({ wait = (ms) => sleep(ms), check = () => {}, log
                         phase: 'transfer',
                         downloadPaused: true,
                     });
-                if (queued) {
-                    await pause(Math.max(0, 1100 - (Date.now() - (downloadStarted.get(source) || 0))));
-                    verify();
-                    downloadStarted.set(source, Date.now());
-                }
                 try {
                     const bytes = await subtitleBinary(result.url, {
                         allowHttp: result.allowHttp === true,
@@ -516,7 +341,7 @@ function createSubtitleService({ wait = (ms) => sleep(ms), check = () => {}, log
                     throw error;
                 }
             };
-            const pending = queued ? enqueueByKey(downloadQueues, source, run) : run();
+            const pending = run();
             transfers.set(key, pending);
             const clear = () => {
                 if (transfers.get(key) === pending) transfers.delete(key);
@@ -675,7 +500,6 @@ function createSubtitleService({ wait = (ms) => sleep(ms), check = () => {}, log
                 [...subtitleSeasonSearchNames(parsed), ...subtitleSearchNames(parsed)],
                 config.language,
                 config.thunder,
-                config.assrtKey,
                 config.subdlKey,
                 rows.map((target) => target.node.id || target.parsed.episode),
             ]);
@@ -685,7 +509,6 @@ function createSubtitleService({ wait = (ms) => sleep(ms), check = () => {}, log
                         '整季搜索',
                         `${parsed.query} · S${String(parsed.season).padStart(2, '0')} · 优先取得整季文件列表，逐集复核，缺集再补查`
                     );
-                    let covered = false;
                     const sources = [
                         [
                             'SubDL',
@@ -695,7 +518,6 @@ function createSubtitleService({ wait = (ms) => sleep(ms), check = () => {}, log
                                     rows.map((target) => subdlSearch(target, config))
                                 );
                                 verify();
-                                covered = lists.every((list) => list.some((c) => !isSubtitleArchive(c.ext)));
                                 log(
                                     'SubDL',
                                     parsed.query +
@@ -728,12 +550,6 @@ function createSubtitleService({ wait = (ms) => sleep(ms), check = () => {}, log
                                 ),
                         ],
                     ];
-                    if (config.assrtKey)
-                        sources.push([
-                            '射手网',
-                            true,
-                            () => prepareAssrt(rows, config, verify, () => covered),
-                        ]);
                     await Promise.all(
                         sources.map(async ([name, enabled, run]) => {
                             if (!enabled || unavailableSources.has(name)) return;
@@ -762,15 +578,11 @@ function createSubtitleService({ wait = (ms) => sleep(ms), check = () => {}, log
             check();
             verify();
         },
-        assrtCachedEpisode(row) {
-            return assrtEpisodes.get(row) || [];
-        },
         resetSearchBatch() {
             subdlCache.clear();
             unavailableSources.clear();
             downloadPauses.clear();
             seasonPreparations.clear();
-            assrtEpisodes = new WeakMap();
         },
         resetDownloadBatch() {
             downloadPauses.clear();
@@ -1429,7 +1241,7 @@ function createSubtitleService({ wait = (ms) => sleep(ms), check = () => {}, log
                     fileName: candidate.name,
                     allowHttp: true,
                 };
-            if (candidate.source === '射手网' || candidate.source === 'SubDL')
+            if (candidate.source === 'SubDL')
                 return {
                     url: subtitleDownloadUrl(candidate.url),
                     ext: candidate.ext,
@@ -1477,7 +1289,7 @@ function subtitleSearchState(row) {
         return 'failed';
     return sources.some((source) => source.count != null) ? 'notFound' : 'unsearched';
 }
-function subtitleDiagnosticText(value, { key, assrtKey, subdlKey, password } = {}) {
+function subtitleDiagnosticText(value, { key, subdlKey, password } = {}) {
     let message = String(value ?? '').replace(/https?:\/\/[^\s"'<>]+/gi, (value) => {
         try {
             return new URL(value).origin + '/[地址已隐藏]';
@@ -1485,7 +1297,7 @@ function subtitleDiagnosticText(value, { key, assrtKey, subdlKey, password } = {
             return '[地址已隐藏]';
         }
     });
-    for (const secret of [key, assrtKey, subdlKey, password])
+    for (const secret of [key, subdlKey, password])
         if (secret) {
             message = message.split(secret).join('[凭证已隐藏]');
             message = message.split(encodeURIComponent(secret)).join('[凭证已隐藏]');
@@ -1676,7 +1488,6 @@ async function searchSubtitleSources(row, config, service, log = () => {}, check
         for (const [name, enabled, method] of [
             ['SubDL', config.subdlKey, 'subdlSearch'],
             ['迅雷', config.thunder, 'thunderCachedEpisode'],
-            ['射手网', config.assrtKey, 'assrtCachedEpisode'],
         ]) {
             if (row.selectedCandidate?.source === 'SubDL' && !isSubtitleArchive(row.selectedCandidate.ext))
                 break;

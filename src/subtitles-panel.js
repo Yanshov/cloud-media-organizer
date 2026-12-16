@@ -639,7 +639,6 @@ function initSubtitles(flow) {
             <details id="subtitleDeletePreview" name="subtitleFooter" hidden><summary id="subtitleDeleteHeading">确认删除清单</summary><div id="subtitleDeleteList" style="white-space:pre-wrap"></div><div class="panel-actions"><button id="confirmSubtitleDeletes">确认并移入回收站</button><button id="cancelSubtitleDeletes">取消</button></div></details>
             <section id="subtitleSettings" title="ZIP、RAR 只提取通过核验的文本字幕。">
             <label><input id="useThunder" type="checkbox" checked>迅雷</label>
-            <label><span class="credential-head"><span>射手网 Token</span><a href="https://assrt.net/usercp.php" target="_blank" rel="noopener noreferrer">assrt.net ↗</a></span><input id="assrtKey" placeholder="选填，填写后启用整季搜索" type="password" autocomplete="off"></label>
 
             <label><span class="credential-head"><span>SubDL API Key</span><a href="https://subdl.com/api-doc" target="_blank" rel="noopener noreferrer">获取密钥 ↗</a></span><input id="subdlKey" type="password" autocomplete="off" placeholder="选填，启用整季与电影搜索"></label>
             <label><input id="useOpenSubtitles" type="checkbox">OpenSubtitles</label>
@@ -690,7 +689,6 @@ function initSubtitles(flow) {
     ui.get('useOpenSubtitles').checked = prefs.open === true;
     ui.get('useThunder').checked = prefs.thunder !== false;
     ui.get('subdlKey').value = prefs.subdlKey || '';
-    ui.get('assrtKey').value = prefs.assrtKey || '';
     let englishFolder = null;
     const rememberEnglish = (enabled) => GM_setValue('cmo-local-english-enabled', enabled);
     const enableEnglish = ui.get('saveEnglish');
@@ -724,7 +722,6 @@ function initSubtitles(flow) {
     const searchSettings = () => ({ ...settings(), englishFolder, englishEnabled: enableEnglish.checked });
     const settings = () => ({
         subdlKey: ui.get('subdlKey').value.trim(),
-        assrtKey: ui.get('assrtKey').value.trim(),
         key: ui.get('openSubtitlesKey').value.trim(),
         language: CHINESE_SUBTITLES,
         open: ui.get('useOpenSubtitles').checked,
@@ -741,12 +738,7 @@ function initSubtitles(flow) {
             ...settings(),
             password: ui.get('subtitlePassword').value,
         });
-        for (const secret of [
-            ui.get('assrtKey')?.value,
-            capture.token,
-            ui.get('tmdbKey')?.value,
-            ui.get('mediaAIKey')?.value,
-        ]) {
+        for (const secret of [capture.token, ui.get('tmdbKey')?.value, ui.get('mediaAIKey')?.value]) {
             if (secret?.trim()) clean = clean.split(secret.trim()).join('[已隐藏]');
         }
         return clean;
@@ -1791,21 +1783,6 @@ function initSubtitles(flow) {
                             actionRows.every((row) => row.parsed.episode != null));
                     const fill = eligibleFill(rows);
                     const foundCount = actionRows.filter((row) => row.autoCandidates?.length).length;
-                    if (
-                        season &&
-                        actionRows.length &&
-                        (!knownSeason ||
-                            (actionRows.some((row) => row.cardSearched) && foundCount < actionRows.length))
-                    ) {
-                        const link = document.createElement('a');
-                        link.textContent = '按片名找整季字幕包 ↗';
-                        link.href =
-                            'https://assrt.net/sub/?searchword=' +
-                            encodeURIComponent(first.media?.detail?.name || first.parsed.query);
-                        link.target = '_blank';
-                        link.rel = 'noopener noreferrer';
-                        box.append(link);
-                    }
                     if (actionRows.length && knownSeason) {
                         if (season && !fill.length && actionRows.some((row) => row.cardSearched)) {
                             const note = document.createElement('p');
@@ -1910,7 +1887,6 @@ function initSubtitles(flow) {
             'saveEnglish',
             'englishDirectory',
             'useThunder',
-            'assrtKey',
             'subdlKey',
         ])
             ui.get(id).disabled = value;
@@ -2249,7 +2225,7 @@ function initSubtitles(flow) {
                   ? '未授权，请到字幕来源重新选择文件夹'
                   : '未开启，可在字幕来源选择本地目录'
         );
-        if (!config.subdlKey && !config.assrtKey && !config.thunder && !(config.open && config.key)) {
+        if (!config.subdlKey && !config.thunder && !(config.open && config.key)) {
             ui.openSettings('subtitleSettings');
             status('请启用迅雷免 Key 搜索，或配置其他字幕来源。');
             return;
@@ -2257,7 +2233,7 @@ function initSubtitles(flow) {
         meter(0, rows.length);
         diag(
             '查找开始',
-            `v${VERSION} · 视频 ${rows.length}，中文字幕，启用来源：${[config.subdlKey && 'SubDL', config.assrtKey && '射手网整季包', config.thunder && '迅雷', config.open && config.key && 'OpenSubtitles'].filter(Boolean).join('、') || '无'}`
+            `v${VERSION} · 视频 ${rows.length}，中文字幕，启用来源：${[config.subdlKey && 'SubDL', config.thunder && '迅雷', config.open && config.key && 'OpenSubtitles'].filter(Boolean).join('、') || '无'}`
         );
         const searchedGroups = new Set(rows.map((row) => row.groupKey));
         const unconfirmed = inventory.filter(
@@ -3210,7 +3186,6 @@ function initSubtitles(flow) {
         currentDrive.verified?.clear();
         ui.get('openSubtitlesKey').value = '';
         ui.get('subdlKey').value = '';
-        ui.get('assrtKey').value = '';
         ui.get('subtitlePassword').value = '';
         service.logout();
         ui.get('subtitleLoginState').textContent = '未登录';

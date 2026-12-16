@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v3.0
 // @namespace    local.cloud-media-organizer
-// @version      3.0.3
+// @version      3.0.4
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -182,7 +182,7 @@ SOFTWARE.
 */
 (() => {
 	'use strict';
-	const VERSION = '3.0.3';
+	const VERSION = '3.0.4';
 	const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
 	const nativeFetch = /* @__PURE__ */ page.fetch.bind(page);
 	const capture = { token: '' };
@@ -4968,7 +4968,14 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 				timeout: 2e4,
 				responseType: 'json',
 				onload: (response) => {
-					if (response.status < 200 || response.status >= 300) return reject(new Error('Comet HTTP ' + response.status));
+					if (response.status < 200 || response.status >= 300)
+						return reject(
+							new Error(
+								'Comet HTTP ' +
+									response.status +
+									(response.status === 403 ? '，实例拒绝请求，请检查 Manifest 配置与访问权限' : '')
+							)
+						);
 					if (!Array.isArray(response.response?.streams)) return reject(new Error('Comet 返回的候选格式异常'));
 					resolve(response.response.streams);
 				},
@@ -5574,7 +5581,15 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 			);
 			for (const [index, outcome] of outcomes.entries())
 				if (outcome.status === 'rejected') log('资源源查询失败 · ' + requests[index].source + ' · ' + outcome.reason.message);
-			if (!fulfilled.length) throw outcomes.find((outcome) => outcome.status === 'rejected').reason;
+			if (!fulfilled.length)
+				throw new Error(
+					outcomes
+						.map((outcome, index) =>
+							outcome.status === 'rejected' ? requests[index].source + '：' + outcome.reason.message : ''
+						)
+						.filter(Boolean)
+						.join('；') || '所有资源来源均未返回结果'
+				);
 			const seenHashes = /* @__PURE__ */ new Set();
 			const streams = fulfilled
 				.flatMap(({ streams: streams2 }) => streams2)
@@ -10194,7 +10209,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 	function subtitleRemoteJson(url, options = {}) {
 		const timeout = options.timeout || 3e4;
 		const hostname = new URL(url).hostname;
-		if (!['api.opensubtitles.com', 'api-shoulei-ssl.xunlei.com', 'api.assrt.net', 'api.subdl.com'].includes(hostname))
+		if (!['api.opensubtitles.com', 'api-shoulei-ssl.xunlei.com', 'api.subdl.com'].includes(hostname))
 			throw new Error('不支持的字幕接口地址');
 		if (typeof GM_xmlhttpRequest !== 'function') throw new Error('需要 Tampermonkey 的跨域请求权限，请更新并保存完整脚本');
 		return new Promise((resolve, reject) =>
@@ -10382,9 +10397,6 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			transfers = /* @__PURE__ */ new Map(),
 			downloadPauses = /* @__PURE__ */ new Map(),
 			thunderDetails = /* @__PURE__ */ new Map();
-		const downloadQueues = /* @__PURE__ */ new Map(),
-			downloadStarted = /* @__PURE__ */ new Map();
-		let assrtEpisodes = /* @__PURE__ */ new WeakMap();
 		const clearCache = () => {
 			let count = 0;
 			for (const cache of [
@@ -10400,7 +10412,6 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				count += cache.size;
 				cache.clear();
 			}
-			assrtEpisodes = /* @__PURE__ */ new WeakMap();
 			return count;
 		};
 		const subdlCache = /* @__PURE__ */ new Map();
@@ -10451,157 +10462,6 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			check();
 			return subdlCandidates(parsed, entries, language);
 		};
-		const assrtRequest = paced(1500, async (endpoint, params, config, verify) => {
-			verify();
-			const result = await subtitleRemoteJson('https://api.assrt.net/v1/sub/' + endpoint, {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-				body: new URLSearchParams({ ...params, token: config.assrtKey }).toString(),
-			});
-			verify();
-			if (result?.status !== 0)
-				throw subtitleSourceError('射手网查询失败，状态码 ' + result?.status, {
-					status: result?.status === 30900 ? 429 : 0,
-				});
-			return Array.isArray(result.sub?.subs) ? result.sub.subs : [];
-		});
-		const prepareAssrt = async (rows, config, verify, covered) => {
-			const visited = /* @__PURE__ */ new Set(),
-				partial = /* @__PURE__ */ new Map(),
-				maxDetails = 8;
-			const parsed = rows[0].parsed,
-				names = subtitleSearchNames(parsed);
-			const season = ' S' + String(parsed.season).padStart(2, '0');
-			const searches = [
-				...subtitleSeasonSearchNames(parsed).map((query) => ({ query, limit: 2 })),
-				...names.slice(0, 2).map((name) => ({ query: name + season, limit: 2 })),
-				...names.map((query) => ({ query, limit: maxDetails })),
-			];
-			for (const { query, limit } of searches) {
-				if (covered()) {
-					log('射手网', 'SubDL 已覆盖本季，跳过后续别名');
-					break;
-				}
-				if (visited.size >= maxDetails) break;
-				verify();
-				const key = JSON.stringify(['assrt-miss', config.assrtKey, query]);
-				if (searchCache.get(key) > Date.now()) continue;
-				const hits = await assrtRequest('search', { q: query, cnt: 8 }, config, verify);
-				if (!hits.length) {
-					searchCache.set(key, Date.now() + 12e4);
-					evict(searchCache, 200);
-				}
-				log('射手网查询', query + ' · 返回 ' + hits.length + ' 条资源');
-				let checked = 0;
-				for (const hit of hits) {
-					if (checked >= limit || visited.size >= maxDetails) break;
-					if (!Number.isSafeInteger(hit?.id) || visited.has(hit.id)) continue;
-					checked++;
-					visited.add(hit.id);
-					const [pack] = await assrtRequest('detail', { id: hit.id }, config, verify);
-					if (String(pack?.id) !== String(hit.id) || !Array.isArray(pack.filelist)) continue;
-					const found = /* @__PURE__ */ new Map();
-					for (const file of pack.filelist.slice(0, 200)) {
-						const name = file.f;
-						if (typeof name !== 'string' || !/\.(?:srt|ass|ssa|vtt|zip|rar)$/i.test(name) || /[/\\]/.test(name)) continue;
-						let url;
-						try {
-							url = new URL(file.url);
-						} catch {
-							continue;
-						}
-						if (
-							!['http:', 'https:'].includes(url.protocol) ||
-							!/(^|\.)assrt\.net$/i.test(url.hostname) ||
-							url.username ||
-							url.password
-						)
-							continue;
-						url.protocol = 'https:';
-						const fallback = /简/.test(pack.lang?.desc)
-							? 'zh-cn'
-							: /繁/.test(pack.lang?.desc)
-								? 'zh-tw'
-								: /中文|双语/.test(pack.lang?.desc)
-									? 'zh'
-									: '';
-						const info = subtitleFileInfo(name, fallback);
-						if (!config.language.split(',').includes(info.language)) continue;
-						const ext = name.split('.').pop().toLowerCase();
-						if (isSubtitleArchive(ext)) {
-							const fields = [pack.filename, mediaStem(name)],
-								identity = subtitleCandidateFilter(parsed, fields, mediaStem(name));
-							if (identity.excluded || !identity.titleMatched) continue;
-							const candidate = {
-								source: '射手网',
-								name,
-								...info,
-								...identity,
-								url: url.href,
-								ext,
-								release: pack.filename,
-								archiveFields: fields,
-								archiveSeason: subtitlePackSeason(fields),
-							};
-							try {
-								const archive = await archiveData(url.href, verify, ext, candidate.source);
-								for (const target of rows) {
-									const episode = { ...candidate, parsed: { ...target.parsed } };
-									if (!subtitleArchiveChoices(archive.index, episode, config.language).length) continue;
-									if (found.has(target)) found.set(target, null);
-									else found.set(target, episode);
-								}
-							} catch (error) {
-								check();
-								verify();
-								if (error.stop) throw error;
-								log('射手网压缩包', name + ' · ' + error.message);
-								if (error.phase === 'transfer' && [429, 509].includes(error.status))
-									throw subtitleSourceError(error.message, { status: error.status });
-							}
-							continue;
-						}
-						const match = matchSubtitleImport(name, rows, pack.filename);
-						if (!match.row || match.reason || match.needsIdentity) continue;
-						if (found.has(match.row)) {
-							found.set(match.row, null);
-							continue;
-						}
-						found.set(match.row, {
-							source: '射手网',
-							name,
-							...info,
-							url: url.href,
-							ext,
-							titleMatched: true,
-							release: pack.filename,
-						});
-					}
-					const matched = [...found].filter(([, candidate]) => candidate);
-					if (!matched.length) continue;
-					if (new Set(matched.map(([row]) => row.parsed.episode)).size >= 2)
-						for (const [, candidate] of matched) candidate.seasonPackVerified = true;
-					log('射手网包内匹配', pack.filename + ' · 匹配 ' + matched.length + '/' + rows.length + ' 集');
-					if (matched.length === rows.length) {
-						for (const [target, candidate] of matched) assrtEpisodes.set(target, [candidate]);
-						log('射手网整季包', pack.filename + ' · 已对应 ' + rows.length + ' 集');
-						return;
-					}
-					for (const [target, candidate] of matched) if (!partial.has(target)) partial.set(target, candidate);
-				}
-			}
-			for (const [target, candidate] of partial) assrtEpisodes.set(target, [candidate]);
-			log(
-				'射手网整季包',
-				parsed.query +
-					' · 保留 ' +
-					partial.size +
-					'/' +
-					rows.length +
-					' 集已匹配字幕' +
-					(partial.size < rows.length ? '，缺集由其他来源补查' : '，来自多个字幕包')
-			);
-		};
 		const archiveWork = paced(0, async (work, verify) => {
 			check();
 			verify();
@@ -10620,7 +10480,6 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				return Promise.resolve(cached.slice());
 			}
 			if (!transfers.has(key)) {
-				const queued = source === '射手网';
 				const run = async () => {
 					check();
 					verify();
@@ -10630,11 +10489,6 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 							phase: 'transfer',
 							downloadPaused: true,
 						});
-					if (queued) {
-						await pause(Math.max(0, 1100 - (Date.now() - (downloadStarted.get(source) || 0))));
-						verify();
-						downloadStarted.set(source, Date.now());
-					}
 					try {
 						const bytes = await subtitleBinary(result.url, {
 							allowHttp: result.allowHttp === true,
@@ -10658,7 +10512,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 						throw error;
 					}
 				};
-				const pending = queued ? enqueueByKey(downloadQueues, source, run) : run();
+				const pending = run();
 				transfers.set(key, pending);
 				const clear = () => {
 					if (transfers.get(key) === pending) transfers.delete(key);
@@ -10810,7 +10664,6 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 					[...subtitleSeasonSearchNames(parsed), ...subtitleSearchNames(parsed)],
 					config.language,
 					config.thunder,
-					config.assrtKey,
 					config.subdlKey,
 					rows.map((target) => target.node.id || target.parsed.episode),
 				]);
@@ -10820,7 +10673,6 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 							'整季搜索',
 							`${parsed.query} · S${String(parsed.season).padStart(2, '0')} · 优先取得整季文件列表，逐集复核，缺集再补查`
 						);
-						let covered = false;
 						const sources = [
 							[
 								'SubDL',
@@ -10828,7 +10680,6 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 								async () => {
 									const lists = await Promise.all(rows.map((target) => subdlSearch(target, config)));
 									verify();
-									covered = lists.every((list) => list.some((c) => !isSubtitleArchive(c.ext)));
 									log(
 										'SubDL',
 										parsed.query + ' · 整季匹配 ' + lists.filter((list) => list.length).length + '/' + rows.length + ' 集'
@@ -10855,7 +10706,6 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 									),
 							],
 						];
-						if (config.assrtKey) sources.push(['射手网', true, () => prepareAssrt(rows, config, verify, () => covered)]);
 						await Promise.all(
 							sources.map(async ([name, enabled, run]) => {
 								if (!enabled || unavailableSources.has(name)) return;
@@ -10881,15 +10731,11 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				check();
 				verify();
 			},
-			assrtCachedEpisode(row) {
-				return assrtEpisodes.get(row) || [];
-			},
 			resetSearchBatch() {
 				subdlCache.clear();
 				unavailableSources.clear();
 				downloadPauses.clear();
 				seasonPreparations.clear();
-				assrtEpisodes = /* @__PURE__ */ new WeakMap();
 			},
 			resetDownloadBatch() {
 				downloadPauses.clear();
@@ -11461,7 +11307,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 						fileName: candidate.name,
 						allowHttp: true,
 					};
-				if (candidate.source === '射手网' || candidate.source === 'SubDL')
+				if (candidate.source === 'SubDL')
 					return {
 						url: subtitleDownloadUrl(candidate.url),
 						ext: candidate.ext,
@@ -11506,7 +11352,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			return 'failed';
 		return sources.some((source) => source.count != null) ? 'notFound' : 'unsearched';
 	}
-	function subtitleDiagnosticText(value, { key, assrtKey, subdlKey, password } = {}) {
+	function subtitleDiagnosticText(value, { key, subdlKey, password } = {}) {
 		let message = String(value ?? '').replace(/https?:\/\/[^\s"'<>]+/gi, (value2) => {
 			try {
 				return new URL(value2).origin + '/[地址已隐藏]';
@@ -11514,7 +11360,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				return '[地址已隐藏]';
 			}
 		});
-		for (const secret of [key, assrtKey, subdlKey, password])
+		for (const secret of [key, subdlKey, password])
 			if (secret) {
 				message = message.split(secret).join('[凭证已隐藏]');
 				message = message.split(encodeURIComponent(secret)).join('[凭证已隐藏]');
@@ -11687,7 +11533,6 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			for (const [name, enabled, method] of [
 				['SubDL', config.subdlKey, 'subdlSearch'],
 				['迅雷', config.thunder, 'thunderCachedEpisode'],
-				['射手网', config.assrtKey, 'assrtCachedEpisode'],
 			]) {
 				if (row.selectedCandidate?.source === 'SubDL' && !isSubtitleArchive(row.selectedCandidate.ext)) break;
 				if (!enabled || !service[method] || service.searchUnavailable?.(name)) continue;
@@ -14235,7 +14080,6 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             <details id="subtitleDeletePreview" name="subtitleFooter" hidden><summary id="subtitleDeleteHeading">确认删除清单</summary><div id="subtitleDeleteList" style="white-space:pre-wrap"></div><div class="panel-actions"><button id="confirmSubtitleDeletes">确认并移入回收站</button><button id="cancelSubtitleDeletes">取消</button></div></details>
             <section id="subtitleSettings" title="ZIP、RAR 只提取通过核验的文本字幕。">
             <label><input id="useThunder" type="checkbox" checked>迅雷</label>
-            <label><span class="credential-head"><span>射手网 Token</span><a href="https://assrt.net/usercp.php" target="_blank" rel="noopener noreferrer">assrt.net ↗</a></span><input id="assrtKey" placeholder="选填，填写后启用整季搜索" type="password" autocomplete="off"></label>
 
             <label><span class="credential-head"><span>SubDL API Key</span><a href="https://subdl.com/api-doc" target="_blank" rel="noopener noreferrer">获取密钥 ↗</a></span><input id="subdlKey" type="password" autocomplete="off" placeholder="选填，启用整季与电影搜索"></label>
             <label><input id="useOpenSubtitles" type="checkbox">OpenSubtitles</label>
@@ -14286,7 +14130,6 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 		ui.get('useOpenSubtitles').checked = prefs.open === true;
 		ui.get('useThunder').checked = prefs.thunder !== false;
 		ui.get('subdlKey').value = prefs.subdlKey || '';
-		ui.get('assrtKey').value = prefs.assrtKey || '';
 		let englishFolder = null;
 		const rememberEnglish = (enabled) => GM_setValue('cmo-local-english-enabled', enabled);
 		const enableEnglish = ui.get('saveEnglish');
@@ -14319,7 +14162,6 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 		const searchSettings = () => ({ ...settings(), englishFolder, englishEnabled: enableEnglish.checked });
 		const settings = () => ({
 			subdlKey: ui.get('subdlKey').value.trim(),
-			assrtKey: ui.get('assrtKey').value.trim(),
 			key: ui.get('openSubtitlesKey').value.trim(),
 			language: CHINESE_SUBTITLES,
 			open: ui.get('useOpenSubtitles').checked,
@@ -14333,7 +14175,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				...settings(),
 				password: ui.get('subtitlePassword').value,
 			});
-			for (const secret of [ui.get('assrtKey')?.value, capture.token, ui.get('tmdbKey')?.value, ui.get('mediaAIKey')?.value]) {
+			for (const secret of [capture.token, ui.get('tmdbKey')?.value, ui.get('mediaAIKey')?.value]) {
 				if (secret?.trim()) clean = clean.split(secret.trim()).join('[已隐藏]');
 			}
 			return clean;
@@ -15302,19 +15144,6 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 							!season || (first.parsed.season != null && actionRows.every((row) => row.parsed.episode != null));
 						const fill = eligibleFill(rows);
 						const foundCount = actionRows.filter((row) => row.autoCandidates?.length).length;
-						if (
-							season &&
-							actionRows.length &&
-							(!knownSeason || (actionRows.some((row) => row.cardSearched) && foundCount < actionRows.length))
-						) {
-							const link2 = document.createElement('a');
-							link2.textContent = '按片名找整季字幕包 ↗';
-							link2.href =
-								'https://assrt.net/sub/?searchword=' + encodeURIComponent(first.media?.detail?.name || first.parsed.query);
-							link2.target = '_blank';
-							link2.rel = 'noopener noreferrer';
-							box.append(link2);
-						}
 						if (actionRows.length && knownSeason) {
 							if (season && !fill.length && actionRows.some((row) => row.cardSearched)) {
 								const note = document.createElement('p');
@@ -15401,7 +15230,6 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				'saveEnglish',
 				'englishDirectory',
 				'useThunder',
-				'assrtKey',
 				'subdlKey',
 			])
 				ui.get(id).disabled = value;
@@ -15723,7 +15551,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 						? '未授权，请到字幕来源重新选择文件夹'
 						: '未开启，可在字幕来源选择本地目录'
 			);
-			if (!config.subdlKey && !config.assrtKey && !config.thunder && !(config.open && config.key)) {
+			if (!config.subdlKey && !config.thunder && !(config.open && config.key)) {
 				ui.openSettings('subtitleSettings');
 				status('请启用迅雷免 Key 搜索，或配置其他字幕来源。');
 				return;
@@ -15731,7 +15559,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			meter(0, rows.length);
 			diag(
 				'查找开始',
-				`v${VERSION} · 视频 ${rows.length}，中文字幕，启用来源：${[config.subdlKey && 'SubDL', config.assrtKey && '射手网整季包', config.thunder && '迅雷', config.open && config.key && 'OpenSubtitles'].filter(Boolean).join('、') || '无'}`
+				`v${VERSION} · 视频 ${rows.length}，中文字幕，启用来源：${[config.subdlKey && 'SubDL', config.thunder && '迅雷', config.open && config.key && 'OpenSubtitles'].filter(Boolean).join('、') || '无'}`
 			);
 			const searchedGroups = new Set(rows.map((row) => row.groupKey));
 			const unconfirmed = inventory.filter(
@@ -16598,7 +16426,6 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			currentDrive.verified?.clear();
 			ui.get('openSubtitlesKey').value = '';
 			ui.get('subdlKey').value = '';
-			ui.get('assrtKey').value = '';
 			ui.get('subtitlePassword').value = '';
 			service.logout();
 			ui.get('subtitleLoginState').textContent = '未登录';
