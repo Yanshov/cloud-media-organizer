@@ -22,54 +22,6 @@ function searchTorrentioMovie(imdbId, episode) {
     );
 }
 
-/** Reads Comet's Stremio stream endpoint from its configured HTTPS manifest URL. */
-function searchCometMovie(manifest, imdbId, episode) {
-    let endpoint;
-    try {
-        const url = new URL(String(manifest || '').trim());
-        if (
-            url.protocol !== 'https:' ||
-            url.username ||
-            url.password ||
-            !/\/manifest\.json\/?$/i.test(url.pathname)
-        )
-            throw new Error();
-        url.search = '';
-        url.hash = '';
-        url.pathname = url.pathname.replace(/\/manifest\.json\/?$/i, '');
-        endpoint = url.href.replace(/\/$/, '') + '/stream/' + torrentioPath(imdbId, episode) + '.json';
-    } catch {
-        return Promise.reject(new Error('Comet 地址无效，请填写 HTTPS manifest.json 地址'));
-    }
-    return new Promise((resolve, reject) =>
-        GM_xmlhttpRequest({
-            method: 'GET',
-            url: endpoint,
-            anonymous: true,
-            timeout: 20000,
-            responseType: 'json',
-            onload: (response) => {
-                if (response.status < 200 || response.status >= 300)
-                    return reject(
-                        new Error(
-                            'Comet HTTP ' +
-                                response.status +
-                                (response.status === 403
-                                    ? '，实例拒绝请求，请检查 Manifest 配置与访问权限'
-                                    : '')
-                        )
-                    );
-                if (!Array.isArray(response.response?.streams))
-                    return reject(new Error('Comet 返回的候选格式异常'));
-                resolve(response.response.streams);
-            },
-            onerror: () => reject(new Error('无法连接 Comet')),
-            ontimeout: () => reject(new Error('Comet 搜索超时，请重试')),
-            onabort: () => reject(new Error('Comet 搜索已中断')),
-        })
-    );
-}
-
 /** Finds the selected video in the cloud service's resolved torrent file list. */
 function resolveMovieFile(data, { filename, fileIndex: expectedIndex }, log) {
     const info = data?.btResInfo;
@@ -728,50 +680,30 @@ function initMovieSearch(ui, log, processImport) {
     const fetchReleases = subtitleRequestPool(0, 3, async (work, check, releaseEpisode = work.episode) => {
         check();
         const started = Date.now();
-        const cometManifest = GM_getValue('cross-drive-comet-manifest', '').trim();
-        const requests = [{ source: 'Torrentio', run: searchTorrentioMovie(work.imdbId, releaseEpisode) }];
-        if (cometManifest)
-            requests.push({
-                source: 'Comet',
-                run: searchCometMovie(cometManifest, work.imdbId, releaseEpisode),
-            });
-        const outcomes = await Promise.allSettled(requests.map(({ run }) => run));
-        check();
-        const fulfilled = outcomes.flatMap((outcome, index) =>
-            outcome.status === 'fulfilled' ? [{ source: requests[index].source, streams: outcome.value }] : []
-        );
-        for (const [index, outcome] of outcomes.entries())
-            if (outcome.status === 'rejected')
-                log('资源源查询失败 · ' + requests[index].source + ' · ' + outcome.reason.message);
-        if (!fulfilled.length)
-            throw new Error(
-                outcomes
-                    .map((outcome, index) =>
-                        outcome.status === 'rejected'
-                            ? requests[index].source + '：' + outcome.reason.message
-                            : ''
-                    )
-                    .filter(Boolean)
-                    .join('；') || '所有资源来源均未返回结果'
-            );
+        let results;
+        try {
+            results = await searchTorrentioMovie(work.imdbId, releaseEpisode);
+            check();
+        } catch (error) {
+            check();
+            log('资源源查询失败 · Torrentio · ' + error.message);
+            throw error;
+        }
         const seenHashes = new Set();
-        const streams = fulfilled
-            .flatMap(({ streams }) => streams)
-            .filter((stream) => {
-                const hash = String(stream?.infoHash || '').toLowerCase();
-                if (!hash) return false;
-                const releaseKey = JSON.stringify([
-                    hash,
-                    nonNegativeInteger(stream.fileIdx),
-                    stream.behaviorHints?.filename || '',
-                ]);
-                if (seenHashes.has(releaseKey)) return false;
-                seenHashes.add(releaseKey);
-                return true;
-            });
-        const sourceLabel = fulfilled.map(({ source }) => source).join(' + ');
+        const streams = results.filter((stream) => {
+            const hash = String(stream?.infoHash || '').toLowerCase();
+            if (!hash) return false;
+            const releaseKey = JSON.stringify([
+                hash,
+                nonNegativeInteger(stream.fileIdx),
+                stream.behaviorHints?.filename || '',
+            ]);
+            if (seenHashes.has(releaseKey)) return false;
+            seenHashes.add(releaseKey);
+            return true;
+        });
         log(
-            sourceLabel +
+            'Torrentio' +
                 ' 查询 · ' +
                 work.title +
                 (releaseEpisode ? ' · S' + releaseEpisode.season + 'E' + releaseEpisode.episode : '') +

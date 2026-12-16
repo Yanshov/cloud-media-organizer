@@ -16,7 +16,7 @@ function loadMatcher(storage = new Map(), fetchRequest = fetch, binaryRequest, e
     const matcher = vm.runInNewContext(
         '(() => {\n' +
             body +
-            '\nreturn { englishSummary,subtitleSearchState,subtitleVideoCid,createSubtitleService,readableLog, selectableSubtitleIds, subtitleValidateContent,createSearchClient,subtitleRequestPool,subtitleCandidateArchive,subtitleScore,seasonSubtitleTeam,downloadPanelSubtitle,searchSubtitleSources,subtitleImportPreference, createMovieImportQueue, createMovieImportProcessor,  subtitle3dIssue, subtitleCandidateFilter, subtitleAICandidate, subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaCoversSelectedSeason, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, cachedDriveChildren, sharePendingDirectoryReads, mediaClassificationRoot, mediaDestinationConflict, prepareSeasonSubtitleWrites, mediaOrganizerWriter, executeMediaRenameWave, mediaSubtitleLinks, mediaFileHistory, mediaRecords, inspectExistingSubtitles, subtitleCoverageState, subtitleCoveredForLanguage, subtitleCanSupplement, subtitleOrganizeHints, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, inferMediaTrailingEpisodes, mediaShorterTitles, searchImportWorks, initMovieSearch, selectMovieRelease, searchCometMovie, importMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
+            '\nreturn { englishSummary,subtitleSearchState,subtitleVideoCid,createSubtitleService,readableLog, selectableSubtitleIds, subtitleValidateContent,createSearchClient,subtitleRequestPool,subtitleCandidateArchive,subtitleScore,seasonSubtitleTeam,downloadPanelSubtitle,searchSubtitleSources,subtitleImportPreference, createMovieImportQueue, createMovieImportProcessor,  subtitle3dIssue, subtitleCandidateFilter, subtitleAICandidate, subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaCoversSelectedSeason, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, cachedDriveChildren, sharePendingDirectoryReads, mediaClassificationRoot, mediaDestinationConflict, prepareSeasonSubtitleWrites, mediaOrganizerWriter, executeMediaRenameWave, mediaSubtitleLinks, mediaFileHistory, mediaRecords, inspectExistingSubtitles, subtitleCoverageState, subtitleCoveredForLanguage, subtitleCanSupplement, subtitleOrganizeHints, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, inferMediaTrailingEpisodes, mediaShorterTitles, searchImportWorks, initMovieSearch, selectMovieRelease, importMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
         {
             window: { fetch: fetchRequest },
             AbortController,
@@ -457,44 +457,6 @@ test('movie releases select the largest eligible MKV above the low-resolution cu
     assert.equal(selectMovieRelease([smallerMp4, mp4]).label, '110 GB');
     assert.equal(selectMovieRelease([mp4]).format, 'mp4');
     assert.equal(selectMovieRelease([{ ...mp4, description: 'DV HDR10' }]), undefined);
-});
-
-test('Comet uses its configured Stremio manifest route and returns importable torrent streams', async () => {
-    let request;
-    const { searchCometMovie, selectMovieRelease } = loadMatcher(new Map(), fetch, (options) => {
-        request = options;
-        options.onload({
-            status: 200,
-            response: {
-                streams: [
-                    {
-                        name: 'Comet 🧲 1080p',
-                        behaviorHints: {
-                            filename: 'Example.S01E02.1080p.mkv',
-                            videoSize: 3 * 1024 ** 3,
-                        },
-                        infoHash: 'a'.repeat(40),
-                        fileIdx: 4,
-                        sources: ['dht:' + 'a'.repeat(40), 'tracker:udp://tracker.example:80'],
-                    },
-                ],
-            },
-        });
-    });
-    const streams = await searchCometMovie('https://comet.example/configuration/manifest.json', 'tt1234567', {
-        season: 1,
-        episode: 2,
-    });
-    assert.equal(request.url, 'https://comet.example/configuration/stream/series/tt1234567:1:2.json');
-    assert.equal(streams.length, 1);
-    const release = selectMovieRelease(streams, new Set(), { tv: true, season: 1, episode: 2 });
-    assert.equal(release?.fileIndex, 4);
-    assert.equal(release?.bytes, 3 * 1024 ** 3);
-    assert.match(release.magnet, /tr=udp%3A%2F%2Ftracker\.example%3A80/);
-    await assert.rejects(
-        searchCometMovie('http://comet.example/manifest.json', 'tt1234567'),
-        /HTTPS manifest\.json/
-    );
 });
 
 test('movie selection filters Dolby Vision tags while allowing HDR and Dolby audio', () => {
