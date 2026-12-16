@@ -114,6 +114,36 @@ test('import search keeps the closest titles after filtering by year', async () 
     );
 });
 
+test('TMDB search reads result pages in parallel pairs and preserves page order', async () => {
+    const { createSearchClient } = loadMatcher();
+    let active = 0;
+    let peak = 0;
+    const client = createSearchClient(async (_path, params) => {
+        active++;
+        peak = Math.max(peak, active);
+        await new Promise((resolve) => setTimeout(resolve, params.page === 2 ? 15 : 5));
+        active--;
+        const page = params.page || 1;
+        return {
+            total_pages: 5,
+            results: [
+                {
+                    id: page,
+                    media_type: 'tv',
+                    name: page === 1 ? 'Parallel Example' : 'Parallel Example ' + page,
+                    first_air_date: '2020-01-01',
+                },
+            ],
+        };
+    });
+    const results = await client.search('Parallel Example');
+    assert.equal(peak, 2);
+    assert.deepEqual(
+        Array.from(results, ({ id }) => id),
+        [1, 2, 3, 4, 5]
+    );
+});
+
 test('work recognition groups plain episode numbers while keeping digits inside the work title', () => {
     const { inferMediaTrailingEpisodes, mediaRecognitionGroup, parseMediaName } = loadMatcher();
     const title = '龙门镖局之为2归来';

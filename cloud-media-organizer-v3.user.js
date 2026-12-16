@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      2.0.60
+// @version      2.0.61
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -180,7 +180,7 @@ SOFTWARE.
 */
 (() => {
 	'use strict';
-	const VERSION = '2.0.60';
+	const VERSION = '2.0.61';
 	const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
 	const nativeFetch = /* @__PURE__ */ page.fetch.bind(page);
 	const capture = { token: '' };
@@ -4451,15 +4451,20 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 						const started = Date.now();
 						const result = await get('/search/multi', page2 === 1 ? params : { ...params, page: page2 });
 						check();
+						return { result, timing: { language, page: page2, elapsed: Date.now() - started } };
+					};
+					const appendPage = ({ result, timing }) => {
 						append(result.results || []);
-						onPage?.(candidates.values(), { language, page: page2, elapsed: Date.now() - started });
-						return result;
+						onPage?.(candidates.values(), timing);
 					};
 					const first = await loadPage(1);
-					const maxPage = Math.min(first.total_pages || 1, maxPages);
-					for (let page2 = 2; page2 <= maxPage; page2++) {
+					appendPage(first);
+					const maxPage = Math.min(first.result.total_pages || 1, maxPages);
+					for (let page2 = 2; page2 <= maxPage; page2 += 2) {
 						if (earlyStop && (await earlyStop([...candidates.values()]))) break;
-						await loadPage(page2);
+						const pages = Array.from({ length: Math.min(2, maxPage - page2 + 1) }, (_, index) => page2 + index);
+						const results = await Promise.all(pages.map(loadPage));
+						results.forEach(appendPage);
 					}
 				};
 				await searchLanguage('zh-CN');

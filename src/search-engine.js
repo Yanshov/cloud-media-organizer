@@ -56,15 +56,23 @@ function createSearchClient(request) {
                     const started = Date.now();
                     const result = await get('/search/multi', page === 1 ? params : { ...params, page });
                     check();
+                    return { result, timing: { language, page, elapsed: Date.now() - started } };
+                };
+                const appendPage = ({ result, timing }) => {
                     append(result.results || []);
-                    onPage?.(candidates.values(), { language, page, elapsed: Date.now() - started });
-                    return result;
+                    onPage?.(candidates.values(), timing);
                 };
                 const first = await loadPage(1);
-                const maxPage = Math.min(first.total_pages || 1, maxPages);
-                for (let page = 2; page <= maxPage; page++) {
+                appendPage(first);
+                const maxPage = Math.min(first.result.total_pages || 1, maxPages);
+                for (let page = 2; page <= maxPage; page += 2) {
                     if (earlyStop && (await earlyStop([...candidates.values()]))) break;
-                    await loadPage(page);
+                    const pages = Array.from(
+                        { length: Math.min(2, maxPage - page + 1) },
+                        (_, index) => page + index
+                    );
+                    const results = await Promise.all(pages.map(loadPage));
+                    results.forEach(appendPage);
                 }
             };
             await searchLanguage('zh-CN');
