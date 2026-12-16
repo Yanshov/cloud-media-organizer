@@ -3330,7 +3330,9 @@ test('MKV checks reuse confirmed tracks for the same account and fingerprint and
             'ae9d83811122b59d83756e64536e90486f6e6f726966696373205b73616d5d',
         'hex'
     );
-    let reads = 0;
+    let reads = 0,
+        concurrentReads = 0,
+        release;
     const matcher = loadMatcher(
         new Map(),
         async () => Response.json({ code: 0, data: { signedURL: 'https://example.test/sample.mkv' } }),
@@ -3346,6 +3348,27 @@ test('MKV checks reuse confirmed tracks for the same account and fingerprint and
     const createDrive = (token) => matcher.subtitleDrive({ session: { token }, source: {} });
     const node = { id: '42', name: 'Episode.mkv', size: mkv.length, md5: 'a'.repeat(32) };
     const drive = createDrive('account-a');
+    const slowMatcher = loadMatcher(
+        new Map(),
+        async () => Response.json({ code: 0, data: { signedURL: 'https://example.test/sample.mkv' } }),
+        ({ onload }) => {
+            concurrentReads++;
+            release = () =>
+                onload({
+                    status: 206,
+                    response: Uint8Array.from(mkv).buffer,
+                    responseHeaders: `Content-Range: bytes 0-${mkv.length - 1}/${mkv.length}`,
+                });
+        }
+    );
+    const concurrentDrive = slowMatcher.subtitleDrive({ session: { token: 'same' }, source: {} });
+    const concurrentNode = { ...node };
+    const firstRead = concurrentDrive.inspectEmbedded(concurrentNode);
+    const secondRead = concurrentDrive.inspectEmbedded(concurrentNode);
+    await new Promise((resolve) => setImmediate(resolve));
+    release();
+    await Promise.all([firstRead, secondRead]);
+    assert.equal(concurrentReads, 1);
     const first = await drive.inspectEmbedded(node);
     assert.equal(first.unconfirmed, undefined, first.message);
     assert.equal(first.chinese, false);
@@ -4734,6 +4757,33 @@ test('CID uses only the fingerprint, checks season and format, then resumes titl
     );
     assert.equal(titles, 1);
     assert.equal(chosen.candidate.name, 'Example.S01E02.chs.ass');
+});
+
+test('subtitle body cache avoids repeat downloads and clearCache releases retained bytes', async () => {
+    let downloads = 0;
+    const matcher = loadMatcher(new Map(), fetch, ({ onload }) => {
+        downloads++;
+        onload({
+            status: 200,
+            response: new TextEncoder().encode('1\\n00:00:00,000 --> 00:00:01,000\\nHello').buffer,
+        });
+    });
+    const service = matcher.createSubtitleService();
+    const candidate = {
+        name: 'Example.srt',
+        ext: 'srt',
+        source: '迅雷',
+        url: 'https://example.test/Example.srt',
+        titleMatched: true,
+        language: 'zh-cn',
+    };
+    const config = { language: 'zh-cn', thunder: false };
+    await service.fetchFile(candidate, config);
+    await service.fetchFile(candidate, config);
+    assert.equal(downloads, 1);
+    service.clearCache();
+    await service.fetchFile(candidate, config);
+    assert.equal(downloads, 2);
 });
 test('CID skips disabled sources and reliable season hits, falls back on sample failure or miss', async () => {
     const m = loadMatcher();

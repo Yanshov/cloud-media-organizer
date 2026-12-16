@@ -222,6 +222,7 @@ function createSubtitleService({ wait = (ms) => sleep(ms), check = () => {}, log
     const searchCache = new Map();
     const seasonPreparations = new Map(),
         archiveCache = new Map(),
+        subtitleTextCache = new Map(),
         transfers = new Map(),
         downloadPauses = new Map(),
         thunderDetails = new Map();
@@ -236,6 +237,7 @@ function createSubtitleService({ wait = (ms) => sleep(ms), check = () => {}, log
             subdlCache,
             seasonPreparations,
             archiveCache,
+            subtitleTextCache,
             downloadPauses,
             thunderDetails,
         ]) {
@@ -467,6 +469,14 @@ function createSubtitleService({ wait = (ms) => sleep(ms), check = () => {}, log
         check();
         verify();
         const key = JSON.stringify([source, result.url]);
+        const extension = String(result.ext || '').toLowerCase();
+        const cacheText = /^(?:srt|ass|ssa|vtt|sub)$/.test(extension);
+        const cached = cacheText ? subtitleTextCache.get(key) : null;
+        if (cached) {
+            subtitleTextCache.delete(key);
+            subtitleTextCache.set(key, cached);
+            return Promise.resolve(cached.slice());
+        }
         if (!transfers.has(key)) {
             const queued = source === '射手网';
             const run = async () => {
@@ -484,7 +494,19 @@ function createSubtitleService({ wait = (ms) => sleep(ms), check = () => {}, log
                     downloadStarted.set(source, Date.now());
                 }
                 try {
-                    return await subtitleBinary(result.url, { allowHttp: result.allowHttp === true });
+                    const bytes = await subtitleBinary(result.url, {
+                        allowHttp: result.allowHttp === true,
+                    });
+                    if (cacheText && bytes.byteLength <= 1024 * 1024) {
+                        subtitleTextCache.set(key, bytes.slice());
+                        let retained = 0;
+                        for (const item of subtitleTextCache.values()) retained += item.byteLength;
+                        while (subtitleTextCache.size > 16 || retained > 4 * 1024 * 1024) {
+                            retained -= subtitleTextCache.values().next().value.byteLength;
+                            subtitleTextCache.delete(subtitleTextCache.keys().next().value);
+                        }
+                    }
+                    return bytes;
                 } catch (error) {
                     if (error.phase === 'transfer' && [429, 509].includes(error.status)) {
                         downloadPauses.set(source, error);
@@ -525,22 +547,27 @@ function createSubtitleService({ wait = (ms) => sleep(ms), check = () => {}, log
         verify();
         return data;
     };
-    const thunderRequest = subtitleRequestPool(1100, 2, (title, verify, cid = false) => {
-        check();
-        verify();
-        if (unavailableSources.has('迅雷')) throw subtitleSourceError('迅雷本批已暂停');
-        return subtitleRemoteJson(
-            'https://api-shoulei-ssl.xunlei.com/oracle/subtitle?' +
-                new URLSearchParams(cid ? { cid: title } : { name: title }),
-            {
-                timeout: cid ? 8000 : 30000,
-                headers: {
-                    'User-Agent':
-                        'XLPlayer/3.1.1 (com.xunlei.XLPlayer; build:65742; macOS 15.0.0) Alamofire/5.4.3',
-                },
-            }
-        );
-    });
+    const thunderRequest = subtitleRequestPool(
+        1100,
+        2,
+        (title, verify, cid = false) => {
+            check();
+            verify();
+            if (unavailableSources.has('迅雷')) throw subtitleSourceError('迅雷本批已暂停');
+            return subtitleRemoteJson(
+                'https://api-shoulei-ssl.xunlei.com/oracle/subtitle?' +
+                    new URLSearchParams(cid ? { cid: title } : { name: title }),
+                {
+                    timeout: cid ? 8000 : 30000,
+                    headers: {
+                        'User-Agent':
+                            'XLPlayer/3.1.1 (com.xunlei.XLPlayer; build:65742; macOS 15.0.0) Alamofire/5.4.3',
+                    },
+                }
+            );
+        },
+        true
+    );
     const readThunderDetails = subtitleRequestPool(0, 2, async (item, url, verify) => {
         const bytes = await transfer({ url, allowHttp: true }, verify, '迅雷');
         check();
@@ -1372,6 +1399,7 @@ function createSubtitleService({ wait = (ms) => sleep(ms), check = () => {}, log
                             progress(candidate.source + ' 压缩包选择', file.name);
                             return { result, bytes: file.bytes };
                         }, verify);
+                    result.ext ||= candidate.ext;
                     const bytes = await transfer(result, verify, candidate.source);
                     verify();
                     return { result, bytes };
@@ -1388,7 +1416,7 @@ function createSubtitleService({ wait = (ms) => sleep(ms), check = () => {}, log
                         '下载重试',
                         `${candidate.source} · ${new URL(result.url).hostname} · ${error.message}；稍后重试一次`
                     );
-                    if (isSubtitleArchive(candidate.ext)) archiveCache.delete(candidate.url);
+                    if (isSubtitleArchive(candidate.ext)) archiveCache.delete(result.url);
                     await pause(1500);
                 }
             }

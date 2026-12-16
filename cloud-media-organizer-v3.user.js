@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v1.0
 // @namespace    local.cloud-media-organizer
-// @version      2.0.62
+// @version      2.0.63
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -182,7 +182,7 @@ SOFTWARE.
 */
 (() => {
 	'use strict';
-	const VERSION = '2.0.62';
+	const VERSION = '2.0.63';
 	const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
 	const nativeFetch = /* @__PURE__ */ page.fetch.bind(page);
 	const capture = { token: '' };
@@ -10314,6 +10314,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 		const searchCache = /* @__PURE__ */ new Map();
 		const seasonPreparations = /* @__PURE__ */ new Map(),
 			archiveCache = /* @__PURE__ */ new Map(),
+			subtitleTextCache = /* @__PURE__ */ new Map(),
 			transfers = /* @__PURE__ */ new Map(),
 			downloadPauses = /* @__PURE__ */ new Map(),
 			thunderDetails = /* @__PURE__ */ new Map();
@@ -10328,6 +10329,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				subdlCache,
 				seasonPreparations,
 				archiveCache,
+				subtitleTextCache,
 				downloadPauses,
 				thunderDetails,
 			]) {
@@ -10545,6 +10547,14 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			check();
 			verify();
 			const key = JSON.stringify([source, result.url]);
+			const extension = String(result.ext || '').toLowerCase();
+			const cacheText = /^(?:srt|ass|ssa|vtt|sub)$/.test(extension);
+			const cached = cacheText ? subtitleTextCache.get(key) : null;
+			if (cached) {
+				subtitleTextCache.delete(key);
+				subtitleTextCache.set(key, cached);
+				return Promise.resolve(cached.slice());
+			}
 			if (!transfers.has(key)) {
 				const queued = source === '射手网';
 				const run = async () => {
@@ -10562,7 +10572,19 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 						downloadStarted.set(source, Date.now());
 					}
 					try {
-						return await subtitleBinary(result.url, { allowHttp: result.allowHttp === true });
+						const bytes = await subtitleBinary(result.url, {
+							allowHttp: result.allowHttp === true,
+						});
+						if (cacheText && bytes.byteLength <= 1024 * 1024) {
+							subtitleTextCache.set(key, bytes.slice());
+							let retained = 0;
+							for (const item of subtitleTextCache.values()) retained += item.byteLength;
+							while (subtitleTextCache.size > 16 || retained > 4 * 1024 * 1024) {
+								retained -= subtitleTextCache.values().next().value.byteLength;
+								subtitleTextCache.delete(subtitleTextCache.keys().next().value);
+							}
+						}
+						return bytes;
 					} catch (error) {
 						if (error.phase === 'transfer' && [429, 509].includes(error.status)) {
 							downloadPauses.set(source, error);
@@ -10603,20 +10625,25 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			verify();
 			return data;
 		};
-		const thunderRequest = subtitleRequestPool(1100, 2, (title, verify, cid = false) => {
-			check();
-			verify();
-			if (unavailableSources.has('迅雷')) throw subtitleSourceError('迅雷本批已暂停');
-			return subtitleRemoteJson(
-				'https://api-shoulei-ssl.xunlei.com/oracle/subtitle?' + new URLSearchParams(cid ? { cid: title } : { name: title }),
-				{
-					timeout: cid ? 8e3 : 3e4,
-					headers: {
-						'User-Agent': 'XLPlayer/3.1.1 (com.xunlei.XLPlayer; build:65742; macOS 15.0.0) Alamofire/5.4.3',
-					},
-				}
-			);
-		});
+		const thunderRequest = subtitleRequestPool(
+			1100,
+			2,
+			(title, verify, cid = false) => {
+				check();
+				verify();
+				if (unavailableSources.has('迅雷')) throw subtitleSourceError('迅雷本批已暂停');
+				return subtitleRemoteJson(
+					'https://api-shoulei-ssl.xunlei.com/oracle/subtitle?' + new URLSearchParams(cid ? { cid: title } : { name: title }),
+					{
+						timeout: cid ? 8e3 : 3e4,
+						headers: {
+							'User-Agent': 'XLPlayer/3.1.1 (com.xunlei.XLPlayer; build:65742; macOS 15.0.0) Alamofire/5.4.3',
+						},
+					}
+				);
+			},
+			true
+		);
 		const readThunderDetails = subtitleRequestPool(0, 2, async (item, url, verify) => {
 			const bytes = await transfer({ url, allowHttp: true }, verify, '迅雷');
 			check();
@@ -11343,6 +11370,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 								progress(candidate.source + ' 压缩包选择', file.name);
 								return { result, bytes: file.bytes };
 							}, verify);
+						result.ext || (result.ext = candidate.ext);
 						const bytes = await transfer(result, verify, candidate.source);
 						verify();
 						return { result, bytes };
@@ -11356,7 +11384,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 						)
 							throw error;
 						progress('下载重试', `${candidate.source} · ${new URL(result.url).hostname} · ${error.message}；稍后重试一次`);
-						if (isSubtitleArchive(candidate.ext)) archiveCache.delete(candidate.url);
+						if (isSubtitleArchive(candidate.ext)) archiveCache.delete(result.url);
 						await pause(1500);
 					}
 				}
@@ -12170,6 +12198,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 		row.searchMessage = rejected.length ? '已有字幕未通过检查：' + rejected.join('；') : '未发现可用外置字幕';
 	}
 	const embeddedSubtitleResults = /* @__PURE__ */ new Map();
+	const embeddedSubtitleReads = /* @__PURE__ */ new Map();
 	async function subtitleVideoCid(size, read, check) {
 		const length = 20480;
 		if (!Number.isSafeInteger(size) || size < 3 * length || !globalThis.crypto?.subtle) return '';
@@ -12533,11 +12562,31 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 						check();
 						return { ...cached, message: '复用字幕轨检查 · ' + cached.message };
 					}
-					const result = await inspectEmbeddedTracks(node, check);
-					if (key) {
-						embeddedSubtitleResults.set(key, result);
-						evict(embeddedSubtitleResults, 2e3);
+					let pending = key && !force ? embeddedSubtitleReads.get(key) : null;
+					if (!pending) {
+						if (force && key) embeddedSubtitleReads.delete(key);
+						pending = inspectEmbeddedTracks(node, check).then((result2) => {
+							if (key && embeddedSubtitleReads.get(key) === pending) {
+								embeddedSubtitleResults.set(key, result2);
+								evict(embeddedSubtitleResults, 2e3);
+							}
+							return result2;
+						});
+						if (key) {
+							embeddedSubtitleReads.set(key, pending);
+							pending.then(
+								() => {
+									if (embeddedSubtitleReads.get(key) === pending) embeddedSubtitleReads.delete(key);
+								},
+								() => {
+									if (embeddedSubtitleReads.get(key) === pending) embeddedSubtitleReads.delete(key);
+								}
+							);
+						}
 					}
+					const result = await pending;
+					await assertReady();
+					check();
 					return result;
 				} catch (error) {
 					check();

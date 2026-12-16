@@ -136,6 +136,7 @@ async function inspectExistingSubtitles(
 }
 
 const embeddedSubtitleResults = new Map();
+const embeddedSubtitleReads = new Map();
 
 // Xunlei CID: SHA-1 of three ordered 20 KiB samples, not the whole-file hash.
 async function subtitleVideoCid(size, read, check) {
@@ -545,11 +546,33 @@ function subtitleDrive(context, wait = sleep) {
                     check();
                     return { ...cached, message: '复用字幕轨检查 · ' + cached.message };
                 }
-                const result = await inspectEmbeddedTracks(node, check);
-                if (key) {
-                    embeddedSubtitleResults.set(key, result);
-                    evict(embeddedSubtitleResults, 2000);
+                let pending = key && !force ? embeddedSubtitleReads.get(key) : null;
+                if (!pending) {
+                    if (force && key) embeddedSubtitleReads.delete(key);
+                    pending = inspectEmbeddedTracks(node, check).then((result) => {
+                        if (key && embeddedSubtitleReads.get(key) === pending) {
+                            embeddedSubtitleResults.set(key, result);
+                            evict(embeddedSubtitleResults, 2000);
+                        }
+                        return result;
+                    });
+                    if (key) {
+                        embeddedSubtitleReads.set(key, pending);
+                        pending.then(
+                            () => {
+                                if (embeddedSubtitleReads.get(key) === pending)
+                                    embeddedSubtitleReads.delete(key);
+                            },
+                            () => {
+                                if (embeddedSubtitleReads.get(key) === pending)
+                                    embeddedSubtitleReads.delete(key);
+                            }
+                        );
+                    }
                 }
+                const result = await pending;
+                await assertReady();
+                check();
                 return result;
             } catch (error) {
                 check();
