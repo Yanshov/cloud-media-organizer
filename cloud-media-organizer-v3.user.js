@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v3.0
 // @namespace    local.cloud-media-organizer
-// @version      3.0.2
+// @version      3.0.3
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -182,7 +182,7 @@ SOFTWARE.
 */
 (() => {
 	'use strict';
-	const VERSION = '3.0.2';
+	const VERSION = '3.0.3';
 	const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
 	const nativeFetch = /* @__PURE__ */ page.fetch.bind(page);
 	const capture = { token: '' };
@@ -4773,12 +4773,13 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 			}
 			const details = [entry.title, entry.description].filter((value) => typeof value === 'string').join('\n');
 			const size = details.match(/💾\s*(\d+(?:\.\d+)?)\s*(GB|MB|TB)\b/i);
-			if (!size) continue;
 			const label = [entry.name, details, filename].join(' ').replace(/_/g, ' ');
 			if (/杜比视界|\b(?:dv\d*|dovi|dolby[ .-]*vision|dvhe|dvh1)\b/i.test(label)) continue;
 			if (lowResolutionRelease(label)) continue;
-			const unit = size[2].toUpperCase();
-			const bytes = Number(size[1]) * { MB: 1024 ** 2, GB: 1024 ** 3, TB: 1024 ** 4 }[unit];
+			const unit = size?.[2].toUpperCase();
+			const bytes = size
+				? Number(size[1]) * { MB: 1024 ** 2, GB: 1024 ** 3, TB: 1024 ** 4 }[unit]
+				: Number(entry.behaviorHints?.videoSize);
 			if (!Number.isFinite(bytes) || bytes <= 0) continue;
 			if (best && (format === best.format ? bytes <= best.bytes : format === 'mp4')) continue;
 			const resolution = /\b(?:2160p|4k|uhd)\b/i.test(label) ? 2160 : /\b1080p\b/i.test(label) ? 1080 : 0;
@@ -4797,7 +4798,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 				fileIndex: nonNegativeInteger(entry.fileIdx),
 				episode,
 				bytes,
-				label: size[1] + ' ' + unit,
+				label: size ? size[1] + ' ' + unit : (bytes / 1024 ** 3).toFixed(1) + ' GB',
 				resolution,
 				remux,
 				disc,
@@ -4943,6 +4944,37 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 				onerror: () => reject(new Error('无法连接 Torrentio')),
 				ontimeout: () => reject(new Error('Torrentio 搜索超时，请重试')),
 				onabort: () => reject(new Error('Torrentio 搜索已中断')),
+			})
+		);
+	}
+	function searchCometMovie(manifest, imdbId, episode) {
+		let endpoint;
+		try {
+			const url = new URL(String(manifest || '').trim());
+			if (url.protocol !== 'https:' || url.username || url.password || !/\/manifest\.json\/?$/i.test(url.pathname))
+				throw new Error();
+			url.search = '';
+			url.hash = '';
+			url.pathname = url.pathname.replace(/\/manifest\.json\/?$/i, '');
+			endpoint = url.href.replace(/\/$/, '') + '/stream/' + torrentioPath(imdbId, episode) + '.json';
+		} catch {
+			return Promise.reject(new Error('Comet 地址无效，请填写 HTTPS manifest.json 地址'));
+		}
+		return new Promise((resolve, reject) =>
+			GM_xmlhttpRequest({
+				method: 'GET',
+				url: endpoint,
+				anonymous: true,
+				timeout: 2e4,
+				responseType: 'json',
+				onload: (response) => {
+					if (response.status < 200 || response.status >= 300) return reject(new Error('Comet HTTP ' + response.status));
+					if (!Array.isArray(response.response?.streams)) return reject(new Error('Comet 返回的候选格式异常'));
+					resolve(response.response.streams);
+				},
+				onerror: () => reject(new Error('无法连接 Comet')),
+				ontimeout: () => reject(new Error('Comet 搜索超时，请重试')),
+				onabort: () => reject(new Error('Comet 搜索已中断')),
 			})
 		);
 	}
@@ -5528,10 +5560,36 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 		const fetchReleases = subtitleRequestPool(0, 3, async (work, check, releaseEpisode = work.episode) => {
 			check();
 			const started = Date.now();
-			const streams = await searchTorrentioMovie(work.imdbId, releaseEpisode);
+			const cometManifest = GM_getValue('cross-drive-comet-manifest', '').trim();
+			const requests = [{ source: 'Torrentio', run: searchTorrentioMovie(work.imdbId, releaseEpisode) }];
+			if (cometManifest)
+				requests.push({
+					source: 'Comet',
+					run: searchCometMovie(cometManifest, work.imdbId, releaseEpisode),
+				});
+			const outcomes = await Promise.allSettled(requests.map(({ run }) => run));
 			check();
+			const fulfilled = outcomes.flatMap((outcome, index) =>
+				outcome.status === 'fulfilled' ? [{ source: requests[index].source, streams: outcome.value }] : []
+			);
+			for (const [index, outcome] of outcomes.entries())
+				if (outcome.status === 'rejected') log('资源源查询失败 · ' + requests[index].source + ' · ' + outcome.reason.message);
+			if (!fulfilled.length) throw outcomes.find((outcome) => outcome.status === 'rejected').reason;
+			const seenHashes = /* @__PURE__ */ new Set();
+			const streams = fulfilled
+				.flatMap(({ streams: streams2 }) => streams2)
+				.filter((stream) => {
+					const hash = String(stream?.infoHash || '').toLowerCase();
+					if (!hash) return false;
+					const releaseKey = JSON.stringify([hash, nonNegativeInteger(stream.fileIdx), stream.behaviorHints?.filename || '']);
+					if (seenHashes.has(releaseKey)) return false;
+					seenHashes.add(releaseKey);
+					return true;
+				});
+			const sourceLabel = fulfilled.map(({ source }) => source).join(' + ');
 			log(
-				'Torrentio 查询 · ' +
+				sourceLabel +
+					' 查询 · ' +
 					work.title +
 					(releaseEpisode ? ' · S' + releaseEpisode.season + 'E' + releaseEpisode.episode : '') +
 					' · ' +
@@ -6176,7 +6234,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 	function mediaOrganizerMarkup() {
 		return `
             <section id="mediaSettings"><label><span class="credential-head"><span>TMDB 密钥</span><a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener noreferrer">获取 API ↗</a></span><input id="tmdbKey" type="password" autocomplete="off" placeholder="API Key 或 API Read Access Token"></label>
-            <div class="panel-actions"><button id="saveMediaKey">保存密钥</button><button id="forgetMediaKey">清除密钥</button></div></section>
+            <label>Comet Manifest 地址<input id="cometManifestUrl" type="url" autocomplete="off" placeholder="https://你的Comet实例/配置路径/manifest.json"></label><p>可选备用资源源。Comet 必须启用直连种子。部分公共节点仅返回解缓存链接，不能用于光鸭磁力入库。配置链接可能包含服务密钥，请只使用可信实例。</p>
+            <div class="panel-actions"><button id="saveMediaKey">保存设置</button><button id="forgetMediaKey">清除设置</button></div></section>
             <section id="mediaAISettings">
             <label><input id="enableMediaAI" type="checkbox">启用大模型识别</label>
             <p>仅发送文件名、目录名或字幕候选，不上传视频。调用可能计费。</p>
@@ -6199,6 +6258,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 		ui.moveSettings('mediaSettings', '影视识别');
 		ui.moveSettings('mediaAISettings', 'AI 设置');
 		ui.get('tmdbKey').value = GM_getValue('cross-drive-tmdb-key', '');
+		ui.get('cometManifestUrl').value = GM_getValue('cross-drive-comet-manifest', '');
 		initMovieSearch(ui, (message) => flow.log('影视入库', message), flow.finishMovieImport);
 		const storedAI = GM_getValue('cross-drive-media-ai', {});
 		const aiSaved = migrateMediaAISettings(storedAI);
@@ -6309,6 +6369,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 				'saveMediaKey',
 				'forgetMediaKey',
 				'tmdbKey',
+				'cometManifestUrl',
 				'enableMediaAI',
 				'mediaAIProvider',
 				'mediaAIBase',
@@ -6396,12 +6457,15 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 			});
 		ui.get('saveMediaKey').onclick = () => {
 			GM_setValue('cross-drive-tmdb-key', ui.get('tmdbKey').value.trim());
-			progress('TMDB 密钥已保存在脚本设置中');
+			GM_setValue('cross-drive-comet-manifest', ui.get('cometManifestUrl').value.trim());
+			progress('影视搜索设置已保存');
 		};
 		ui.get('forgetMediaKey').onclick = () => {
 			GM_setValue('cross-drive-tmdb-key', '');
 			ui.get('tmdbKey').value = '';
-			progress('已清除密钥');
+			GM_setValue('cross-drive-comet-manifest', '');
+			ui.get('cometManifestUrl').value = '';
+			progress('已清除 TMDB 密钥和 Comet 地址');
 		};
 		const refreshWorks = () => {
 			mediaWorkCounts(rows);

@@ -417,12 +417,13 @@ function selectMovieRelease(streams, excludedHashes = new Set(), episode, releas
             .filter((value) => typeof value === 'string')
             .join('\n');
         const size = details.match(/💾\s*(\d+(?:\.\d+)?)\s*(GB|MB|TB)\b/i);
-        if (!size) continue;
         const label = [entry.name, details, filename].join(' ').replace(/_/g, ' ');
         if (/杜比视界|\b(?:dv\d*|dovi|dolby[ .-]*vision|dvhe|dvh1)\b/i.test(label)) continue;
         if (lowResolutionRelease(label)) continue;
-        const unit = size[2].toUpperCase();
-        const bytes = Number(size[1]) * { MB: 1024 ** 2, GB: 1024 ** 3, TB: 1024 ** 4 }[unit];
+        const unit = size?.[2].toUpperCase();
+        const bytes = size
+            ? Number(size[1]) * { MB: 1024 ** 2, GB: 1024 ** 3, TB: 1024 ** 4 }[unit]
+            : Number(entry.behaviorHints?.videoSize);
         if (!Number.isFinite(bytes) || bytes <= 0) continue;
         if (best && (format === best.format ? bytes <= best.bytes : format === 'mp4')) continue;
         const resolution = /\b(?:2160p|4k|uhd)\b/i.test(label) ? 2160 : /\b1080p\b/i.test(label) ? 1080 : 0;
@@ -444,7 +445,7 @@ function selectMovieRelease(streams, excludedHashes = new Set(), episode, releas
             fileIndex: nonNegativeInteger(entry.fileIdx),
             episode,
             bytes,
-            label: size[1] + ' ' + unit,
+            label: size ? size[1] + ' ' + unit : (bytes / 1024 ** 3).toFixed(1) + ' GB',
             resolution,
             remux,
             disc,

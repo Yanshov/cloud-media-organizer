@@ -2,7 +2,7 @@
 
 在光鸭网盘的桌面网页中搜索影视、整理网盘文件和管理字幕。
 
-**当前版本 v3.0.2** · [安装完整脚本](https://raw.githubusercontent.com/Yanshov/cloud-media-organizer/main/cloud-media-organizer-v3.user.js) · [版本记录](https://github.com/Yanshov/cloud-media-organizer/releases)
+**当前版本 v3.0.3** · [安装完整脚本](https://raw.githubusercontent.com/Yanshov/cloud-media-organizer/main/cloud-media-organizer-v3.user.js) · [版本记录](https://github.com/Yanshov/cloud-media-organizer/releases)
 
 ## 安装
 
@@ -17,6 +17,7 @@
 ## 影视搜索和入库
 
 - 在「资源搜索」里输入片名或剧名，可附加年份。电影可直接入库，剧集可按季查找并一键入库，也可逐集换候选。
+- 可在「设置 → 影视识别」填写 Comet 的 HTTPS `manifest.json` 地址作为备用搜索源。Comet 需开启直连种子；只返回解缓存播放链接的实例不适用于光鸭磁力入库。配置链接可能含实例凭证，请仅填写可信实例。
 - 候选排除杜比视界和标明 720p 及以下的资源，保留清晰度未知的资源，优先使用体积最大的合格 MKV，其次是合格 MP4。「入库任务」可查看进度、任务号和失败原因。
 - 保持提交任务的网页打开。剧集入库后，脚本会检查落盘文件和字幕。需要人工确认的视频，可在网盘勾选后用「识别并检查」继续处理。
 - 同批有云添加任务长时间未落盘时，已落盘的集在等待约 30 秒后先进入自动处理。剩余任务继续跟踪，落盘后再处理。

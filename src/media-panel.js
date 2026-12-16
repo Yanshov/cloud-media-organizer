@@ -1,7 +1,8 @@
 function mediaOrganizerMarkup() {
     return `
             <section id="mediaSettings"><label><span class="credential-head"><span>TMDB 密钥</span><a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener noreferrer">获取 API ↗</a></span><input id="tmdbKey" type="password" autocomplete="off" placeholder="API Key 或 API Read Access Token"></label>
-            <div class="panel-actions"><button id="saveMediaKey">保存密钥</button><button id="forgetMediaKey">清除密钥</button></div></section>
+            <label>Comet Manifest 地址<input id="cometManifestUrl" type="url" autocomplete="off" placeholder="https://你的Comet实例/配置路径/manifest.json"></label><p>可选备用资源源。Comet 必须启用直连种子。部分公共节点仅返回解缓存链接，不能用于光鸭磁力入库。配置链接可能包含服务密钥，请只使用可信实例。</p>
+            <div class="panel-actions"><button id="saveMediaKey">保存设置</button><button id="forgetMediaKey">清除设置</button></div></section>
             <section id="mediaAISettings">
             <label><input id="enableMediaAI" type="checkbox">启用大模型识别</label>
             <p>仅发送文件名、目录名或字幕候选，不上传视频。调用可能计费。</p>
@@ -24,6 +25,7 @@ function initMediaOrganizer(flow) {
     ui.moveSettings('mediaSettings', '影视识别');
     ui.moveSettings('mediaAISettings', 'AI 设置');
     ui.get('tmdbKey').value = GM_getValue('cross-drive-tmdb-key', '');
+    ui.get('cometManifestUrl').value = GM_getValue('cross-drive-comet-manifest', '');
     initMovieSearch(ui, (message) => flow.log('影视入库', message), flow.finishMovieImport);
     const storedAI = GM_getValue('cross-drive-media-ai', {});
     const aiSaved = migrateMediaAISettings(storedAI);
@@ -136,6 +138,7 @@ function initMediaOrganizer(flow) {
             'saveMediaKey',
             'forgetMediaKey',
             'tmdbKey',
+            'cometManifestUrl',
             'enableMediaAI',
             'mediaAIProvider',
             'mediaAIBase',
@@ -224,12 +227,15 @@ function initMediaOrganizer(flow) {
         });
     ui.get('saveMediaKey').onclick = () => {
         GM_setValue('cross-drive-tmdb-key', ui.get('tmdbKey').value.trim());
-        progress('TMDB 密钥已保存在脚本设置中');
+        GM_setValue('cross-drive-comet-manifest', ui.get('cometManifestUrl').value.trim());
+        progress('影视搜索设置已保存');
     };
     ui.get('forgetMediaKey').onclick = () => {
         GM_setValue('cross-drive-tmdb-key', '');
         ui.get('tmdbKey').value = '';
-        progress('已清除密钥');
+        GM_setValue('cross-drive-comet-manifest', '');
+        ui.get('cometManifestUrl').value = '';
+        progress('已清除 TMDB 密钥和 Comet 地址');
     };
     const refreshWorks = () => {
         mediaWorkCounts(rows);
