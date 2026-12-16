@@ -1,8 +1,8 @@
-# 云盘媒体整理工具 2.0
+# 云盘媒体整理工具 3.0
 
 在光鸭网盘的桌面网页中搜索影视、整理网盘文件和管理字幕。
 
-**当前版本 v2.0.63** · [安装完整脚本](https://raw.githubusercontent.com/Yanshov/cloud-media-organizer/main/cloud-media-organizer-v3.user.js) · [2.0 发布说明](https://github.com/Yanshov/cloud-media-organizer/releases/tag/v2.0.0)
+**当前版本 v3.0.0** · [安装完整脚本](https://raw.githubusercontent.com/Yanshov/cloud-media-organizer/main/cloud-media-organizer-v3.user.js) · [版本记录](https://github.com/Yanshov/cloud-media-organizer/releases)
 
 ## 安装
 
@@ -12,7 +12,7 @@
 
 日志按时间显示进度、结果和异常，常规技术细节仅保留在完整日志中。复制完整日志会包含当前保留的所有记录，最多 2000 条。剧集列表悬停可查看完整文件名，已有字幕的剧集可从「···」另找字幕。
 
-从同一脚本的 1.x 版本升级时，安装 2.0 会沿用原有设置。若同时装有旧的「v3.0（重构版）」，请在脚本管理器中停用它，避免两个版本同时运行。
+更新脚本时会沿用已有设置。请在脚本管理器中确认只启用一个副本，避免重复运行。
 
 ## 影视搜索和入库
 
