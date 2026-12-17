@@ -644,8 +644,8 @@ function initSubtitles(flow) {
             <label><input id="useOpenSubtitles" type="checkbox">OpenSubtitles</label>
             <label><span class="credential-head"><span>API Key</span><a href="https://www.opensubtitles.com/en/consumers" target="_blank" rel="noopener noreferrer">获取 API ↗</a></span><input id="openSubtitlesKey" placeholder="API Key" type="password" autocomplete="off"></label>
             <details id="subtitleAccountSettings"><summary title="提高下载配额">账号登录</summary><div><label>用户名<input id="subtitleUsername" autocomplete="off"></label><label>密码<input id="subtitlePassword" type="password" autocomplete="off"></label></div><button id="loginSubtitles">登录</button><p id="subtitleLoginState">密码不保存；令牌仅当前页面有效。</p></details>
-            <div class="panel-actions"><label title="仅保存到本地，优先 SRT。刷新页面后需重选目录。"><input id="saveEnglish" type="checkbox">缺中文时保存英文，缺英文再存韩文</label>
-            <button id="englishDirectory" type="button">选择文件夹</button><span id="englishDirectoryName" role="status">仅当前页面有效</span></div>
+            <div class="panel-actions"><label title="仅保存到本地，优先 SRT。目录会记住，浏览器可能要求重新授权。"><input id="saveEnglish" type="checkbox">缺中文时保存英文，缺英文再存韩文</label>
+            <button id="englishDirectory" type="button">选择文件夹</button><span id="englishDirectoryName" role="status">尚未选择文件夹</span></div>
             <div class="panel-actions"><button id="saveSubtitleSettings">保存设置</button><button id="forgetSubtitleKey">清除凭证</button></div>
             </section>
             <section id="subtitleDiagnostics" class="workspace-card workspace-utility" aria-labelledby="subtitleDiagnosticsTitle" tabindex="-1" hidden>
@@ -684,14 +684,75 @@ function initSubtitles(flow) {
     ui.get('useOpenSubtitles').checked = prefs.open === true;
     ui.get('useThunder').checked = prefs.thunder !== false;
     ui.get('subdlKey').value = prefs.subdlKey || '';
-    let englishFolder = null;
+    let englishFolder = null,
+        savedEnglishFolder = null;
+    const englishFolderDatabase = 'cmo-subtitle-folders';
+    const openEnglishFolderDatabase = () =>
+        new Promise((resolve, reject) => {
+            const request = indexedDB.open(englishFolderDatabase, 1);
+            request.onupgradeneeded = () => request.result.createObjectStore('folders');
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(request.error);
+        });
+    const accessSavedEnglishFolder = async (mode, handle = savedEnglishFolder) => {
+        if (!handle) return null;
+        try {
+            const permission = await handle[mode]({ mode: 'readwrite' });
+            if (permission !== 'granted') {
+                directoryLabel.textContent = '目录已记住，点击授权或重新选择';
+                ui.get('englishDirectory').textContent = '授权已保存目录';
+                return null;
+            }
+            englishFolder = handle;
+            savedEnglishFolder = handle;
+            enableEnglish.checked = true;
+            rememberEnglish(true);
+            directoryLabel.textContent = handle.name + ' · 已恢复';
+            ui.get('englishDirectory').textContent = '更换文件夹';
+            return handle;
+        } catch (error) {
+            directoryLabel.textContent = '无法恢复目录，请重新选择';
+            return null;
+        }
+    };
+    const loadSavedEnglishFolder = async () => {
+        try {
+            const database = await openEnglishFolderDatabase();
+            const handle = await new Promise((resolve, reject) => {
+                const request = database.transaction('folders').objectStore('folders').get('english');
+                request.onsuccess = () => resolve(request.result || null);
+                request.onerror = () => reject(request.error);
+            });
+            database.close();
+            savedEnglishFolder = handle;
+            if (handle && GM_getValue('cmo-local-english-enabled', false)) {
+                if (!(await accessSavedEnglishFolder('queryPermission')))
+                    directoryLabel.textContent = '目录已记住，点击授权或重新选择';
+                else ui.get('englishDirectory').textContent = '更换文件夹';
+            }
+        } catch (error) {
+            directoryLabel.textContent = '浏览器无法恢复目录，请重新选择';
+        }
+    };
+    const saveEnglishFolderHandle = async (handle) => {
+        const database = await openEnglishFolderDatabase();
+        await new Promise((resolve, reject) => {
+            const transaction = database.transaction('folders', 'readwrite');
+            transaction.objectStore('folders').put(handle, 'english');
+            transaction.oncomplete = resolve;
+            transaction.onerror = () => reject(transaction.error);
+        });
+        database.close();
+        savedEnglishFolder = handle;
+    };
     const rememberEnglish = (enabled) => GM_setValue('cmo-local-english-enabled', enabled);
     const enableEnglish = ui.get('saveEnglish');
     const directoryLabel = ui.get('englishDirectoryName');
     if (GM_getValue('cmo-local-english-enabled', false)) {
         enableEnglish.checked = true;
-        directoryLabel.textContent = '请重新选择文件夹授权';
+        directoryLabel.textContent = '正在恢复已保存目录…';
     }
+    void loadSavedEnglishFolder();
     const pickEnglishFolder = async () => {
         try {
             if (!window.showDirectoryPicker) throw new Error('请使用支持选择本地文件夹的 Chrome 或 Edge');
@@ -699,20 +760,34 @@ function initSubtitles(flow) {
             if ((await folder.queryPermission({ mode: 'readwrite' })) !== 'granted')
                 throw new Error('请授予目录读写权限');
             englishFolder = folder;
-            directoryLabel.textContent = folder.name + ' · 仅当前页面有效';
+            ui.get('englishDirectory').textContent = '更换文件夹';
+            try {
+                await saveEnglishFolderHandle(folder);
+                directoryLabel.textContent = folder.name + ' · 已记住';
+            } catch (error) {
+                directoryLabel.textContent = folder.name + ' · 本次页面可用，浏览器未能记住目录';
+            }
         } catch (error) {
             if (error.name !== 'AbortError') ui.settingsFeedback('目录选择失败 · ' + error.message);
         }
         enableEnglish.checked = !!englishFolder || enableEnglish.checked;
         rememberEnglish(enableEnglish.checked);
-        if (!englishFolder && enableEnglish.checked) directoryLabel.textContent = '未授权，请选择文件夹';
+        if (!englishFolder && enableEnglish.checked)
+            directoryLabel.textContent = '未授权，请选择或授权文件夹';
     };
-    ui.get('englishDirectory').onclick = pickEnglishFolder;
+    ui.get('englishDirectory').onclick = () =>
+        savedEnglishFolder && !englishFolder
+            ? accessSavedEnglishFolder('requestPermission')
+            : pickEnglishFolder();
     enableEnglish.onchange = () => {
-        if (enableEnglish.checked) return pickEnglishFolder();
+        if (enableEnglish.checked) {
+            if (savedEnglishFolder) return void accessSavedEnglishFolder('requestPermission');
+            return void pickEnglishFolder();
+        }
         englishFolder = null;
         rememberEnglish(false);
-        directoryLabel.textContent = '仅当前页面有效';
+        directoryLabel.textContent = savedEnglishFolder ? '目录已记住 · 功能已关闭' : '尚未选择文件夹';
+        ui.get('englishDirectory').textContent = savedEnglishFolder ? '授权或更换目录' : '选择文件夹';
     };
     const searchSettings = () => ({ ...settings(), englishFolder, englishEnabled: enableEnglish.checked });
     const settings = () => ({
