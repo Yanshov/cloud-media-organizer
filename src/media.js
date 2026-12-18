@@ -1049,16 +1049,22 @@ async function collectMediaSelection(selected, source, progress = () => {}, chec
         ...Array.from(selectedSubtitles.values(), (node) => node.parentId),
     ]);
     const records = history?.load();
-    for (const parentId of subtitleParents) {
-        const entries = await children(parentId);
-        entriesByParent.set(parentId, entries);
-        namesByParent.set(parentId, new Set(entries.map((node) => node.name.toLowerCase())));
-        for (const video of videosByParent.get(parentId) || []) {
-            const record = history?.get(video, parentId, records);
-            const originalName = record?.original || mediaRecords.get(video)?.originalName;
-            if (originalName) video.originalName = originalName;
-        }
-    }
+    await forEachConcurrent(
+        [...subtitleParents],
+        8,
+        async (parentId, verify) => {
+            const entries = await children(parentId);
+            verify();
+            entriesByParent.set(parentId, entries);
+            namesByParent.set(parentId, new Set(entries.map((node) => node.name.toLowerCase())));
+            for (const video of videosByParent.get(parentId) || []) {
+                const record = history?.get(video, parentId, records);
+                const originalName = record?.original || mediaRecords.get(video)?.originalName;
+                if (originalName) video.originalName = originalName;
+            }
+        },
+        check
+    );
     const linkEntries = (entries) => {
         const result = new Map(),
             leftover = [],

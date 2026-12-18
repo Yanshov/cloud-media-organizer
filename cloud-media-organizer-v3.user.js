@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v3.0
 // @namespace    local.cloud-media-organizer
-// @version      3.0.13
+// @version      3.0.14
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -182,7 +182,7 @@ SOFTWARE.
 */
 (() => {
 	'use strict';
-	const VERSION = '3.0.13';
+	const VERSION = '3.0.14';
 	const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
 	const nativeFetch = /* @__PURE__ */ page.fetch.bind(page);
 	const capture = { token: '' };
@@ -2895,16 +2895,22 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 			...Array.from(selectedSubtitles.values(), (node) => node.parentId),
 		]);
 		const records = history?.load();
-		for (const parentId of subtitleParents) {
-			const entries = await children(parentId);
-			entriesByParent.set(parentId, entries);
-			namesByParent.set(parentId, new Set(entries.map((node) => node.name.toLowerCase())));
-			for (const video of videosByParent.get(parentId) || []) {
-				const record = history?.get(video, parentId, records);
-				const originalName = record?.original || mediaRecords.get(video)?.originalName;
-				if (originalName) video.originalName = originalName;
-			}
-		}
+		await forEachConcurrent(
+			[...subtitleParents],
+			8,
+			async (parentId, verify) => {
+				const entries = await children(parentId);
+				verify();
+				entriesByParent.set(parentId, entries);
+				namesByParent.set(parentId, new Set(entries.map((node) => node.name.toLowerCase())));
+				for (const video of videosByParent.get(parentId) || []) {
+					const record = history?.get(video, parentId, records);
+					const originalName = record?.original || mediaRecords.get(video)?.originalName;
+					if (originalName) video.originalName = originalName;
+				}
+			},
+			check
+		);
 		const linkEntries = (entries) => {
 			const result = /* @__PURE__ */ new Map(),
 				leftover = [],
@@ -15528,7 +15534,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 					: null;
 				const bytes = online ? online.bytes : entry.preparedBytes || (await subtitleImportBytes(entry, verify2));
 				verify2();
-				if ((online && online.name !== entry.name) || subtitleMd5(bytes) !== entry.digest)
+				if ((online && online.name !== entry.name) || (bytes !== entry.preparedBytes && subtitleMd5(bytes) !== entry.digest))
 					throw new Error('字幕文件名或内容与预览不一致，请重新预览');
 				return bytes;
 			};

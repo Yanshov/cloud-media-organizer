@@ -2187,7 +2187,10 @@ function initSubtitles(flow) {
                 ? online.bytes
                 : entry.preparedBytes || (await subtitleImportBytes(entry, verify));
             verify();
-            if ((online && online.name !== entry.name) || subtitleMd5(bytes) !== entry.digest)
+            if (
+                (online && online.name !== entry.name) ||
+                (bytes !== entry.preparedBytes && subtitleMd5(bytes) !== entry.digest)
+            )
                 throw new Error('字幕文件名或内容与预览不一致，请重新预览');
             return bytes;
         };
