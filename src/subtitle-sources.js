@@ -813,7 +813,7 @@ function createSubtitleService({ wait = (ms) => sleep(ms), check = () => {}, log
                         !(config.language || 'zh-cn,zh-tw,zh').split(',').includes(info.language) &&
                         !info.bilingual &&
                         !info.language.startsWith('zh') &&
-                        !(info.language === 'ko' && config.englishFolder) &&
+                        !(['ko', 'ja'].includes(info.language) && config.englishFolder) &&
                         (info.language !== 'en' ||
                             (config.language === CHINESE_SUBTITLES &&
                                 !config.englishFolder &&
@@ -1396,7 +1396,7 @@ async function searchSubtitleSources(row, config, service, log = () => {}, check
         : service;
     const rejectedLanguage = new Set();
     const keepLanguage = (candidate) => {
-        if (candidate.language === 'ko' && config.language === CHINESE_SUBTITLES) {
+        if (['ko', 'ja'].includes(candidate.language) && config.language === CHINESE_SUBTITLES) {
             if (config.englishFolder) row.englishCandidates.push(candidate);
             return false;
         }

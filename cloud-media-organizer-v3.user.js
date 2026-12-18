@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v3.0
 // @namespace    local.cloud-media-organizer
-// @version      3.0.8
+// @version      3.0.9
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -182,7 +182,7 @@ SOFTWARE.
 */
 (() => {
 	'use strict';
-	const VERSION = '3.0.8';
+	const VERSION = '3.0.9';
 	const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
 	const nativeFetch = /* @__PURE__ */ page.fetch.bind(page);
 	const capture = { token: '' };
@@ -8919,7 +8919,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 	}
 	function subtitleCandidateUploadName(row, candidate, name, ext) {
 		if (candidate.fingerprint) {
-			const language = ['zh-cn', 'zh-tw', 'zh', 'en'].includes(candidate.language) ? candidate.language : 'zh';
+			const language = ['zh-cn', 'zh-tw', 'zh', 'en', 'ja'].includes(candidate.language) ? candidate.language : 'zh';
 			return subtitleUploadName(mediaStem(row.node.name) + '.' + language + '.' + ext, ext);
 		}
 		try {
@@ -9923,6 +9923,9 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 		if (language === 'ko') {
 			const hangul = dialogue.match(/[가-힣]/g)?.length || 0;
 			if (hangul < 10 || hangul * 2 < (dialogue.match(/\p{L}/gu)?.length || 0)) throw new Error('未确认韩文对白');
+		} else if (language === 'ja') {
+			const kana = dialogue.match(/[\u3040-\u30ff\u31f0-\u31ff]/g)?.length || 0;
+			if (kana < 8) throw new Error('未确认日文对白');
 		} else if (language !== 'en' && !/[\u3400-\u9fff]/.test(dialogue))
 			throw Object.assign(new Error('字幕正文未检测到中文，未上传'), { subtitleLanguageMismatch: true });
 		if (language === 'en' && !/[a-z]{2}/i.test(dialogue))
@@ -10874,7 +10877,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 							!(config.language || 'zh-cn,zh-tw,zh').split(',').includes(info.language) &&
 							!info.bilingual &&
 							!info.language.startsWith('zh') &&
-							!(info.language === 'ko' && config.englishFolder) &&
+							!(['ko', 'ja'].includes(info.language) && config.englishFolder) &&
 							(info.language !== 'en' ||
 								(config.language === CHINESE_SUBTITLES && !config.englishFolder && !isSubtitleArchive(ext)))
 						) {
@@ -11392,7 +11395,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			: service;
 		const rejectedLanguage = /* @__PURE__ */ new Set();
 		const keepLanguage = (candidate) => {
-			if (candidate.language === 'ko' && config.language === CHINESE_SUBTITLES) {
+			if (['ko', 'ja'].includes(candidate.language) && config.language === CHINESE_SUBTITLES) {
 				if (config.englishFolder) row.englishCandidates.push(candidate);
 				return false;
 			}
@@ -12662,12 +12665,14 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 		saved: '英文已下载',
 		koreanSaved: '韩文已下载',
 		koreanExists: '本地已有韩文',
+		japaneseSaved: '日文已下载',
+		japaneseExists: '本地已有日文',
 		exists: '本地已有英文',
 		failed: '外语保存失败',
-		missing: '未找到英韩字幕',
+		missing: '未找到英日韩字幕',
 		permission: '目录未授权',
 		download: '外语下载失败',
-		invalid: '英韩核验未过',
+		invalid: '英日韩核验未过',
 	};
 	function englishSummary(rows) {
 		const counts = /* @__PURE__ */ new Map();
@@ -12839,19 +12844,34 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 						downloadError = error.message;
 					}
 				}
-				for (const lang of ['en', 'ko']) {
+				for (const lang of ['en', 'ko', 'ja']) {
 					if (best) break;
-					if (lang === 'ko') {
+					if (lang !== 'en') {
 						if (dir)
 							for (const ext of ['srt', 'ass', 'ssa', 'vtt']) {
 								try {
-									const file = await dir.getFileHandle(stem.slice(0, -2) + 'ko.' + ext);
-									if ((await file.getFile()).size) return report('koreanExists', '已有韩文 ' + file.name + '，跳过');
+									const file = await dir.getFileHandle(stem.slice(0, -2) + lang + '.' + ext);
+									if ((await file.getFile()).size)
+										return report(
+											lang === 'ko' ? 'koreanExists' : 'japaneseExists',
+											'已有' + (lang === 'ko' ? '韩文 ' : '日文 ') + file.name + '，跳过'
+										);
 								} catch (error) {
 									if (error.name !== 'NotFoundError') throw error;
 								}
 							}
-						await choose([...(row.englishCandidates || []).filter((c) => c.language === 'ko'), ...samples.keys()], lang);
+						await choose([...(row.englishCandidates || []).filter((c) => c.language === lang), ...samples.keys()], lang);
+						if (best) break;
+					}
+					if (lang !== 'en' && config.open && config.key && !service.searchUnavailable?.('OpenSubtitles')) {
+						check();
+						try {
+							await choose(await service.search(row, { ...config, language: lang }), lang);
+						} catch (error) {
+							check();
+							if (error.stop || error.phase === 'drive-auth') throw error;
+							downloadError = error.message;
+						}
 						if (best) break;
 					}
 					if (!config.subdlKey || !service.subdlSearch || service.searchUnavailable?.('SubDL')) continue;
@@ -12866,8 +12886,8 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				}
 				if (!best && downloadError)
 					return report('download', '外语下载失败 · ' + subtitleDiagnosticText(downloadError, config));
-				if (!best && invalid) return report('invalid', '英韩核验未通过 · ' + subtitleDiagnosticText(invalid, config));
-				if (!best) return report('missing', '未找到通过核验的英文或韩文字幕');
+				if (!best && invalid) return report('invalid', '英日韩核验未通过 · ' + subtitleDiagnosticText(invalid, config));
+				if (!best) return report('missing', '未找到通过核验的英文、韩文或日文字幕');
 				check();
 				if (!dir) {
 					dir = root;
@@ -12880,7 +12900,10 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				const name = stem.slice(0, -2) + best.language + '.' + best.ext;
 				const handle = await dir.getFileHandle(name, { create: true });
 				if ((await handle.getFile()).size)
-					return report(best.language === 'ko' ? 'koreanExists' : 'exists', '已有 ' + name + '，跳过');
+					return report(
+						best.language === 'ko' ? 'koreanExists' : best.language === 'ja' ? 'japaneseExists' : 'exists',
+						'已有 ' + name + '，跳过'
+					);
 				check();
 				const writer = await handle.createWritable();
 				try {
@@ -12892,7 +12915,10 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 					await writer.abort().catch(() => {});
 					throw error;
 				}
-				report(best.language === 'ko' ? 'koreanSaved' : 'saved', '已保存 ' + [...folders, name].join('/'));
+				report(
+					best.language === 'ko' ? 'koreanSaved' : best.language === 'ja' ? 'japaneseSaved' : 'saved',
+					'已保存 ' + [...folders, name].join('/')
+				);
 			});
 		} catch (error) {
 			check();
@@ -14022,7 +14048,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
             <label><input id="useOpenSubtitles" type="checkbox">OpenSubtitles</label>
             <label><span class="credential-head"><span>API Key</span><a href="https://www.opensubtitles.com/en/consumers" target="_blank" rel="noopener noreferrer">获取 API ↗</a></span><input id="openSubtitlesKey" placeholder="API Key" type="password" autocomplete="off"></label>
             <details id="subtitleAccountSettings"><summary title="提高下载配额">账号登录</summary><div><label>用户名<input id="subtitleUsername" autocomplete="off"></label><label>密码<input id="subtitlePassword" type="password" autocomplete="off"></label></div><button id="loginSubtitles">登录</button><p id="subtitleLoginState">密码不保存；令牌仅当前页面有效。</p></details>
-            <div class="panel-actions"><label title="仅保存到本地，优先 SRT。目录会记住，浏览器可能要求重新授权。"><input id="saveEnglish" type="checkbox">缺中文时保存英文，缺英文再存韩文</label>
+            <div class="panel-actions"><label title="仅保存到本地，优先 SRT。缺中文时依次尝试英文、韩文、日文。目录会记住，浏览器可能要求重新授权。"><input id="saveEnglish" type="checkbox">缺中文时保存英文、韩文或日文</label>
             <button id="englishDirectory" type="button">选择文件夹</button><span id="englishDirectoryName" role="status">尚未选择文件夹</span></div>
             <div class="panel-actions"><button id="saveSubtitleSettings">保存设置</button><button id="forgetSubtitleKey">清除凭证</button></div>
             </section>

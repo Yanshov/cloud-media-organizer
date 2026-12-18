@@ -103,12 +103,14 @@ const englishLabels = {
     saved: '英文已下载',
     koreanSaved: '韩文已下载',
     koreanExists: '本地已有韩文',
+    japaneseSaved: '日文已下载',
+    japaneseExists: '本地已有日文',
     exists: '本地已有英文',
     failed: '外语保存失败',
-    missing: '未找到英韩字幕',
+    missing: '未找到英日韩字幕',
     permission: '目录未授权',
     download: '外语下载失败',
-    invalid: '英韩核验未过',
+    invalid: '英日韩核验未过',
 };
 function englishSummary(rows) {
     const counts = new Map();
@@ -301,26 +303,45 @@ async function exportEnglishSubtitle(row, config, service, log, check, samples =
                 }
             }
 
-            for (const lang of ['en', 'ko']) {
+            for (const lang of ['en', 'ko', 'ja']) {
                 if (best) break;
-                if (lang === 'ko') {
+                if (lang !== 'en') {
                     if (dir)
                         for (const ext of ['srt', 'ass', 'ssa', 'vtt']) {
                             try {
-                                const file = await dir.getFileHandle(stem.slice(0, -2) + 'ko.' + ext);
+                                const file = await dir.getFileHandle(stem.slice(0, -2) + lang + '.' + ext);
                                 if ((await file.getFile()).size)
-                                    return report('koreanExists', '已有韩文 ' + file.name + '，跳过');
+                                    return report(
+                                        lang === 'ko' ? 'koreanExists' : 'japaneseExists',
+                                        '已有' + (lang === 'ko' ? '韩文 ' : '日文 ') + file.name + '，跳过'
+                                    );
                             } catch (error) {
                                 if (error.name !== 'NotFoundError') throw error;
                             }
                         }
                     await choose(
                         [
-                            ...(row.englishCandidates || []).filter((c) => c.language === 'ko'),
+                            ...(row.englishCandidates || []).filter((c) => c.language === lang),
                             ...samples.keys(),
                         ],
                         lang
                     );
+                    if (best) break;
+                }
+                if (
+                    lang !== 'en' &&
+                    config.open &&
+                    config.key &&
+                    !service.searchUnavailable?.('OpenSubtitles')
+                ) {
+                    check();
+                    try {
+                        await choose(await service.search(row, { ...config, language: lang }), lang);
+                    } catch (error) {
+                        check();
+                        if (error.stop || error.phase === 'drive-auth') throw error;
+                        downloadError = error.message;
+                    }
                     if (best) break;
                 }
                 if (!config.subdlKey || !service.subdlSearch || service.searchUnavailable?.('SubDL'))
@@ -337,8 +358,8 @@ async function exportEnglishSubtitle(row, config, service, log, check, samples =
             if (!best && downloadError)
                 return report('download', '外语下载失败 · ' + subtitleDiagnosticText(downloadError, config));
             if (!best && invalid)
-                return report('invalid', '英韩核验未通过 · ' + subtitleDiagnosticText(invalid, config));
-            if (!best) return report('missing', '未找到通过核验的英文或韩文字幕');
+                return report('invalid', '英日韩核验未通过 · ' + subtitleDiagnosticText(invalid, config));
+            if (!best) return report('missing', '未找到通过核验的英文、韩文或日文字幕');
             check();
             if (!dir) {
                 dir = root;
@@ -351,7 +372,14 @@ async function exportEnglishSubtitle(row, config, service, log, check, samples =
             const name = stem.slice(0, -2) + best.language + '.' + best.ext;
             const handle = await dir.getFileHandle(name, { create: true });
             if ((await handle.getFile()).size)
-                return report(best.language === 'ko' ? 'koreanExists' : 'exists', '已有 ' + name + '，跳过');
+                return report(
+                    best.language === 'ko'
+                        ? 'koreanExists'
+                        : best.language === 'ja'
+                          ? 'japaneseExists'
+                          : 'exists',
+                    '已有 ' + name + '，跳过'
+                );
             check();
             const writer = await handle.createWritable();
             try {
@@ -364,7 +392,7 @@ async function exportEnglishSubtitle(row, config, service, log, check, samples =
                 throw error;
             }
             report(
-                best.language === 'ko' ? 'koreanSaved' : 'saved',
+                best.language === 'ko' ? 'koreanSaved' : best.language === 'ja' ? 'japaneseSaved' : 'saved',
                 '已保存 ' + [...folders, name].join('/')
             );
         });

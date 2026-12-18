@@ -746,6 +746,9 @@ function subtitleValidateContent(row, bytes, ext, language, log = () => {}, onli
         const hangul = dialogue.match(/[가-힣]/g)?.length || 0;
         if (hangul < 10 || hangul * 2 < (dialogue.match(/\p{L}/gu)?.length || 0))
             throw new Error('未确认韩文对白');
+    } else if (language === 'ja') {
+        const kana = dialogue.match(/[\u3040-\u30ff\u31f0-\u31ff]/g)?.length || 0;
+        if (kana < 8) throw new Error('未确认日文对白');
     } else if (language !== 'en' && !/[\u3400-\u9fff]/.test(dialogue))
         throw Object.assign(new Error('字幕正文未检测到中文，未上传'), { subtitleLanguageMismatch: true });
     if (language === 'en' && !/[a-z]{2}/i.test(dialogue))

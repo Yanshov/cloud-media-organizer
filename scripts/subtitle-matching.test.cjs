@@ -5304,3 +5304,66 @@ test('bracketed release groups and ordinal seasons keep mixed packs separated', 
     row.parsed.videoReleaseTitle = 'Another Series';
     assert.equal(match('Another_Series_2nd'), row);
 });
+
+test('SubDL fallback saves a verified Japanese subtitle locally when English and Korean are unavailable', async () => {
+    const m = loadMatcher();
+    const saved = new Map();
+    const folder = {
+        queryPermission: async () => 'granted',
+        getDirectoryHandle: async () => folder,
+        async getFileHandle(name, options) {
+            if (!options?.create && !saved.has(name)) throw Object.assign(Error(), { name: 'NotFoundError' });
+            return {
+                name,
+                getFile: async () => ({ size: saved.get(name)?.length || 0 }),
+                createWritable: async () => ({
+                    write: async (text) => saved.set(name, text),
+                    close: async () => {},
+                }),
+            };
+        },
+    };
+    const languages = [];
+    const service = {
+        subdlSearch: async (_row, _config, language) => {
+            languages.push(language);
+            return language === 'ja'
+                ? [
+                      {
+                          name: 'The.Movie.2020.ja.srt',
+                          titleMatched: true,
+                          language: 'ja',
+                          source: 'SubDL',
+                          ext: 'srt',
+                      },
+                  ]
+                : [];
+        },
+        fetchFile: async () => ({
+            result: { ext: 'srt' },
+            bytes: new TextEncoder().encode(
+                '1\n00:00:01,000 --> 00:00:03,000\nこれは字幕の動作を確認するための日本語です。\n\n' +
+                    '2\n00:02:00,000 --> 00:02:03,000\nこんにちは、今日は映画を見に行きます。\n\n' +
+                    '3\n00:24:00,000 --> 00:24:03,000\nこの物語はとても面白いですね。\n'
+            ),
+        }),
+    };
+    const row = {
+        node: { name: 'The.Movie.2020.mkv' },
+        parsed: { tv: false, query: 'The Movie', year: '2020' },
+    };
+    await m.searchSubtitleSources(
+        row,
+        {
+            englishFolder: folder,
+            subdlKey: 'example',
+            language: 'zh-cn,zh-tw,zh',
+        },
+        service
+    );
+    assert.deepEqual(languages, [undefined, 'en', 'ko', 'ja']);
+    assert.equal(row.selectedCandidate, null);
+    assert.equal(row.englishResult, 'japaneseSaved', row.englishDetail);
+    assert.ok(saved.has('The Movie (2020).ja.srt'));
+    assert.match(saved.get('The Movie (2020).ja.srt'), /日本語/);
+});

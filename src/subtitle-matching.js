@@ -1041,7 +1041,7 @@ function subtitleReleaseEpisodeMatch(node, parsed, name) {
 /** Uses the video stem when a matched Thunder candidate lacks a usable subtitle name. */
 function subtitleCandidateUploadName(row, candidate, name, ext) {
     if (candidate.fingerprint) {
-        const language = ['zh-cn', 'zh-tw', 'zh', 'en'].includes(candidate.language)
+        const language = ['zh-cn', 'zh-tw', 'zh', 'en', 'ja'].includes(candidate.language)
             ? candidate.language
             : 'zh';
         return subtitleUploadName(mediaStem(row.node.name) + '.' + language + '.' + ext, ext);

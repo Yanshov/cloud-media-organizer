@@ -644,7 +644,7 @@ function initSubtitles(flow) {
             <label><input id="useOpenSubtitles" type="checkbox">OpenSubtitles</label>
             <label><span class="credential-head"><span>API Key</span><a href="https://www.opensubtitles.com/en/consumers" target="_blank" rel="noopener noreferrer">获取 API ↗</a></span><input id="openSubtitlesKey" placeholder="API Key" type="password" autocomplete="off"></label>
             <details id="subtitleAccountSettings"><summary title="提高下载配额">账号登录</summary><div><label>用户名<input id="subtitleUsername" autocomplete="off"></label><label>密码<input id="subtitlePassword" type="password" autocomplete="off"></label></div><button id="loginSubtitles">登录</button><p id="subtitleLoginState">密码不保存；令牌仅当前页面有效。</p></details>
-            <div class="panel-actions"><label title="仅保存到本地，优先 SRT。目录会记住，浏览器可能要求重新授权。"><input id="saveEnglish" type="checkbox">缺中文时保存英文，缺英文再存韩文</label>
+            <div class="panel-actions"><label title="仅保存到本地，优先 SRT。缺中文时依次尝试英文、韩文、日文。目录会记住，浏览器可能要求重新授权。"><input id="saveEnglish" type="checkbox">缺中文时保存英文、韩文或日文</label>
             <button id="englishDirectory" type="button">选择文件夹</button><span id="englishDirectoryName" role="status">尚未选择文件夹</span></div>
             <div class="panel-actions"><button id="saveSubtitleSettings">保存设置</button><button id="forgetSubtitleKey">清除凭证</button></div>
             </section>
