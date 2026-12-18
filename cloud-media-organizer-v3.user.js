@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v3.0
 // @namespace    local.cloud-media-organizer
-// @version      3.0.10
+// @version      3.0.11
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -182,7 +182,7 @@ SOFTWARE.
 */
 (() => {
 	'use strict';
-	const VERSION = '3.0.10';
+	const VERSION = '3.0.11';
 	const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
 	const nativeFetch = /* @__PURE__ */ page.fetch.bind(page);
 	const capture = { token: '' };
@@ -9940,6 +9940,18 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 		if (replacements >= 3 && replacements * 100 >= dialogue.length)
 			throw Object.assign(new Error('字幕正文包含大量乱码替换字符，未上传'), { subtitleCorrupt: true });
 		const timing = subtitleCheckDuration(row, timeline, log);
+		const script = subtitleChineseScript(dialogue);
+		if (language.split(',').some((value) => value.startsWith('zh'))) {
+			const kanaPattern = /[\u3041-\u3096\u30a1-\u30fa\u31f0-\u31ff]/;
+			const kana = [...dialogue].filter((char) => kanaPattern.test(char)).length;
+			const han = dialogue.match(/[\u3400-\u9fff]/g)?.length || 0;
+			const chineseLines = dialogue.split(/\n/).filter((line) => !kanaPattern.test(line));
+			const chineseHan = chineseLines.join('').match(/[\u3400-\u9fff]/g)?.length || 0;
+			if (kana >= 8 && (chineseHan < 10 || chineseHan < han * 0.2))
+				throw Object.assign(new Error('字幕正文以日文为主，未确认中文翻译，未上传'), {
+					subtitleLanguageMismatch: true,
+				});
+		}
 		if (language === 'ko') {
 			const hangul = dialogue.match(/[가-힣]/g)?.length || 0;
 			if (hangul < 10 || hangul * 2 < (dialogue.match(/\p{L}/gu)?.length || 0)) throw new Error('未确认韩文对白');
@@ -9952,7 +9964,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			throw Object.assign(new Error('字幕正文未检测到英文，未上传'), { subtitleLanguageMismatch: true });
 		return {
 			text,
-			script: language === 'zh-cn' || language === 'zh-tw' ? subtitleChineseScript(dialogue) : '',
+			script: language.split(',').some((value) => value.startsWith('zh')) ? script : '',
 			encoding: description,
 			repaired,
 			...timing,
@@ -10015,9 +10027,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				? verification.script || marked || candidate.language || (language === 'en' ? 'en' : 'zh')
 				: language === 'en'
 					? 'en'
-					: marked.startsWith('zh')
-						? marked
-						: 'zh',
+					: verification.script || (marked.startsWith('zh') ? marked : 'zh'),
 		};
 	}
 	async function prepareOnlineSubtitle(row, candidate, config, service, log, check, reuse = false) {
@@ -13676,7 +13686,12 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 		});
 	}
 	function subtitleImportPreference(entry, language) {
-		return subtitleScore(entry.row, entry, language);
+		return (
+			subtitleScore(entry.row, entry, language) +
+			(language !== 'en' && entry.verification?.script === 'zh-cn' && subtitleFileInfo(entry.name).language !== 'zh-cn'
+				? 15
+				: 0)
+		);
 	}
 	function subtitleImportReleaseNumber(name, path = '') {
 		const detail = subtitleEpisodeName(name, {});

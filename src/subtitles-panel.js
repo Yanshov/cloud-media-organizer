@@ -205,7 +205,14 @@ function subtitleImportGroups(inventory) {
     });
 }
 function subtitleImportPreference(entry, language) {
-    return subtitleScore(entry.row, entry, language);
+    return (
+        subtitleScore(entry.row, entry, language) +
+        (language !== 'en' &&
+        entry.verification?.script === 'zh-cn' &&
+        subtitleFileInfo(entry.name).language !== 'zh-cn'
+            ? 15
+            : 0)
+    );
 }
 /** Reads a single release episode number for use when the selected videos have no known season. */
 function subtitleImportReleaseNumber(name, path = '') {

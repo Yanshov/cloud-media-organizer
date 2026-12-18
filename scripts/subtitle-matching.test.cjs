@@ -5392,3 +5392,46 @@ test('SubDL fallback saves a verified Japanese subtitle locally when English and
     assert.ok(saved.has('The Movie (2020).ja.srt'));
     assert.match(saved.get('The Movie (2020).ja.srt'), /日本語/);
 });
+
+test('Chinese import rejects Japanese Han dialogue and identifies mislabeled Chinese tracks', async () => {
+    const matcher = loadMatcher();
+    const row = {
+        node: { id: 'baki', name: 'Fixture.S02E01.mkv', durationSeconds: 10 },
+        parsed: { tv: true, query: 'Fixture', season: 2, episode: 1, workResolved: true },
+    };
+    const japanese = '俺たちは最強の男になるために戦っているんだ';
+    const chinese = '我们这个时候应该让他们过来，这样说话没有问题。';
+    const bytes = (text) => new TextEncoder().encode('1\n00:00:01,000 --> 00:00:09,000\n' + text + '\n');
+    for (const name of ['Fixture.S02E01.ja.srt', 'Fixture.S02E01.zh-CN.srt']) {
+        assert.throws(
+            () => matcher.subtitleValidateContent(row, bytes(japanese), 'srt', 'zh-cn,zh-tw,zh'),
+            (error) => error.subtitleLanguageMismatch === true,
+            name
+        );
+    }
+    const plan = await matcher.planSubtitleImport(
+        {
+            entries: [japanese, chinese].map((text, index) => ({
+                name: 'Fixture.S02E01.ja' + (index ? '_2' : '') + '.srt',
+                ext: 'srt',
+                bytes: bytes(text),
+            })),
+            language: 'zh-cn,zh-tw,zh',
+            confirmed: new Set(),
+            assignments: new Map(),
+        },
+        [row],
+        () => {},
+        () => {}
+    );
+    assert.equal(plan[0].state, 'invalid');
+    assert.equal(plan[1].state, 'ready');
+    assert.equal(plan[1].language, 'zh-cn');
+    const bilingual = matcher.subtitleValidateContent(
+        row,
+        bytes(japanese + '\n' + chinese),
+        'srt',
+        'zh-cn,zh-tw,zh'
+    );
+    assert.equal(bilingual.script, 'zh-cn');
+});
