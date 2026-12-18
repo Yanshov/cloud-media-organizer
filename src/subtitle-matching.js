@@ -708,12 +708,20 @@ function subtitleEpisodeName(name, parsed) {
         stem.match(/\[(\d{1,3})(?:v\d+)?(?:[ ._-]+end)?\]/i) ||
         [...numbering.matchAll(/(?:^|[ ._-]+)(\d{1,3})(?:v\d+)?(?=$|[ ._\]「『(])/gi)].at(-1);
     const marker = markers[0];
-    const sourceSeason = marker ? Number(marker[1]) : named.season;
+    // [Group][Title_2nd][01] releases sometimes misspell 2nd as 2rd.
+    const ordinal =
+        !marker && named.season == null && numbered?.[0].startsWith('[')
+            ? stem
+                  .slice(0, numbered.index)
+                  .match(/^(?:\[[^\]]+\])?\[([^\]]+?)[ ._-]+(1st|2nd|2rd|3rd|[4-9]th)\]$/i)
+            : null;
+    const sourceSeason = marker ? Number(marker[1]) : ordinal ? parseInt(ordinal[2], 10) : named.season;
     let season = sourceSeason;
     const episode = marker ? Number(marker[2]) : numbered ? Number(numbered[1]) : named.episode;
     let title = marker ? stem.slice(0, marker.index) : numbered ? stem.slice(0, numbered.index) : '';
     const withoutGroup = title.replace(/^\s*\[[^\]]+\][ ._-]*/, '').trim();
-    if (withoutGroup && !withoutGroup.startsWith('[')) title = withoutGroup;
+    if (ordinal) title = ordinal[1];
+    else if (withoutGroup && !withoutGroup.startsWith('[')) title = withoutGroup;
     else if (title.includes('[')) title = named.query;
     title = title
         .replace(

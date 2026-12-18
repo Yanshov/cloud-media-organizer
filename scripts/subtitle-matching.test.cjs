@@ -5272,3 +5272,35 @@ test('SubDL normalizes movie zip and skips a contradictory TMDB result', async (
     assert.equal((await service.download(file, {})).url, 'https://dl.subdl.com/subtitle/123-456.zip');
     assert.equal((await search(24429)).length, 0);
 });
+
+test('bracketed release groups and ordinal seasons keep mixed packs separated', () => {
+    const matcher = loadMatcher();
+    const row = {
+        node: { name: 'Darker.than.Black.S02E01.1080p.BluRay.mkv' },
+        parsed: {
+            tv: true,
+            workResolved: true,
+            query: '黑之契约者',
+            videoReleaseTitle: 'Darker than Black',
+            season: 2,
+            episode: 1,
+            seasons: [
+                { season_number: 1, episode_count: 25 },
+                { season_number: 2, episode_count: 12 },
+            ],
+        },
+    };
+    const match = (title, ep = '01') =>
+        matcher.matchSubtitleImport(
+            '[MY-RAW][' + title + '][' + ep + '][BDRip][1920x1080][AVC_FLAC][B497AD81].ass',
+            [row],
+            '黑之契约者[1st+2nd+OVA全].rar',
+            { manual: true }
+        ).row;
+    for (const suffix of ['2nd', '2rd']) assert.equal(match('Darker_Than_Black_' + suffix), row);
+    for (const suffix of ['1st', '3rd', 'OVA']) assert.equal(match('Darker_Than_Black_' + suffix), undefined);
+    assert.equal(match('Other_Title_2nd'), undefined);
+    assert.equal(match('Darker_Than_Black_2rd', '02'), undefined);
+    row.parsed.videoReleaseTitle = 'Another Series';
+    assert.equal(match('Another_Series_2nd'), row);
+});

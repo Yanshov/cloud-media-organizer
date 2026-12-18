@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v3.0
 // @namespace    local.cloud-media-organizer
-// @version      3.0.7
+// @version      3.0.8
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -182,7 +182,7 @@ SOFTWARE.
 */
 (() => {
 	'use strict';
-	const VERSION = '3.0.7';
+	const VERSION = '3.0.8';
 	const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
 	const nativeFetch = /* @__PURE__ */ page.fetch.bind(page);
 	const capture = { token: '' };
@@ -8650,12 +8650,17 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			stem.match(/\[(\d{1,3})(?:v\d+)?(?:[ ._-]+end)?\]/i) ||
 			[...numbering.matchAll(/(?:^|[ ._-]+)(\d{1,3})(?:v\d+)?(?=$|[ ._\]「『(])/gi)].at(-1);
 		const marker = markers[0];
-		const sourceSeason = marker ? Number(marker[1]) : named.season;
+		const ordinal =
+			!marker && named.season == null && numbered?.[0].startsWith('[')
+				? stem.slice(0, numbered.index).match(/^(?:\[[^\]]+\])?\[([^\]]+?)[ ._-]+(1st|2nd|2rd|3rd|[4-9]th)\]$/i)
+				: null;
+		const sourceSeason = marker ? Number(marker[1]) : ordinal ? parseInt(ordinal[2], 10) : named.season;
 		let season = sourceSeason;
 		const episode = marker ? Number(marker[2]) : numbered ? Number(numbered[1]) : named.episode;
 		let title = marker ? stem.slice(0, marker.index) : numbered ? stem.slice(0, numbered.index) : '';
 		const withoutGroup = title.replace(/^\s*\[[^\]]+\][ ._-]*/, '').trim();
-		if (withoutGroup && !withoutGroup.startsWith('[')) title = withoutGroup;
+		if (ordinal) title = ordinal[1];
+		else if (withoutGroup && !withoutGroup.startsWith('[')) title = withoutGroup;
 		else if (title.includes('[')) title = named.query;
 		title = title
 			.replace(/(?:[ ._-]*(?:S\d{1,2}|Season[ ._-]*\d{1,2}|第\s*[零〇一二两三四五六七八九十\d]+\s*季))[ ._-]*$/i, '')
