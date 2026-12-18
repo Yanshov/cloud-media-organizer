@@ -359,6 +359,7 @@ async function planSubtitleImport(
                 ...entry,
                 row,
                 target,
+                preparedBytes: bytes,
                 verification,
                 digest,
                 state: 'ready',
@@ -2182,7 +2183,9 @@ function initSubtitles(flow) {
             const online = draft.online
                 ? await prepareOnlineSubtitle(entry.row, entry.candidate, draft.config, service, diag, verify)
                 : null;
-            const bytes = online ? online.bytes : await subtitleImportBytes(entry, verify);
+            const bytes = online
+                ? online.bytes
+                : entry.preparedBytes || (await subtitleImportBytes(entry, verify));
             verify();
             if ((online && online.name !== entry.name) || subtitleMd5(bytes) !== entry.digest)
                 throw new Error('字幕文件名或内容与预览不一致，请重新预览');

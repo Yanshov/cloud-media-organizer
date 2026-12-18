@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v3.0
 // @namespace    local.cloud-media-organizer
-// @version      3.0.12
+// @version      3.0.13
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -182,7 +182,7 @@ SOFTWARE.
 */
 (() => {
 	'use strict';
-	const VERSION = '3.0.12';
+	const VERSION = '3.0.13';
 	const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
 	const nativeFetch = /* @__PURE__ */ page.fetch.bind(page);
 	const capture = { token: '' };
@@ -13849,6 +13849,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 					...entry,
 					row,
 					target,
+					preparedBytes: bytes,
 					verification,
 					digest,
 					state: 'ready',
@@ -15525,7 +15526,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				const online = draft.online
 					? await prepareOnlineSubtitle(entry.row, entry.candidate, draft.config, service, diag, verify2)
 					: null;
-				const bytes = online ? online.bytes : await subtitleImportBytes(entry, verify2);
+				const bytes = online ? online.bytes : entry.preparedBytes || (await subtitleImportBytes(entry, verify2));
 				verify2();
 				if ((online && online.name !== entry.name) || subtitleMd5(bytes) !== entry.digest)
 					throw new Error('字幕文件名或内容与预览不一致，请重新预览');
