@@ -26,14 +26,39 @@ async function mediaWorkBaseDetail(client, type, id, check = () => {}) {
     return detail;
 }
 /** Loads the work detail and adds verified English aliases when available. */
+const mediaWorkDetails = new WeakMap();
 async function mediaWorkDetail(client, type, id, check = () => {}) {
-    const detail = await mediaWorkBaseDetail(client, type, id, check);
+    let cache = mediaWorkDetails.get(client);
+    if (!cache) {
+        cache = new Map();
+        mediaWorkDetails.set(client, cache);
+    }
+    const key = type + ':' + id;
+    if (!cache.has(key))
+        cache.set(
+            key,
+            (async () => {
+                // Both responses are independent. The shared TMDB request pool still controls rate.
+                const [detail, english] = await Promise.all([
+                    mediaWorkBaseDetail(client, type, id),
+                    client.get(`/${type}/${id}`, { language: 'en-US' }).catch((error) => {
+                        if (error.stop) throw error;
+                        return null;
+                    }),
+                ]);
+                return { detail, english };
+            })().catch((error) => {
+                cache.delete(key);
+                throw error;
+            })
+        );
+    const { detail, english } = await cache.get(key);
+    check();
     const result = { ...detail, workAliases: mediaWorkNames(detail) };
     // Original titles already include Japanese. English is an optional extra, never a prerequisite.
     try {
-        const english = await client.get(`/${type}/${id}`, { language: 'en-US' });
-        check();
         if (
+            !english ||
             String(english.id) !== String(id) ||
             (detail.release_date || detail.first_air_date || '').slice(0, 4) !==
                 (english.release_date || english.first_air_date || '').slice(0, 4)

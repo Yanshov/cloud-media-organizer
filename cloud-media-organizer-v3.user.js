@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v3.0
 // @namespace    local.cloud-media-organizer
-// @version      3.0.11
+// @version      3.0.12
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -182,7 +182,7 @@ SOFTWARE.
 */
 (() => {
 	'use strict';
-	const VERSION = '3.0.11';
+	const VERSION = '3.0.12';
 	const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
 	const nativeFetch = /* @__PURE__ */ page.fetch.bind(page);
 	const capture = { token: '' };
@@ -4370,13 +4370,37 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 		if (String(detail.id) !== String(id)) throw new Error('作品资料编号与目标不一致');
 		return detail;
 	}
+	const mediaWorkDetails = /* @__PURE__ */ new WeakMap();
 	async function mediaWorkDetail(client, type, id, check = () => {}) {
-		const detail = await mediaWorkBaseDetail(client, type, id, check);
+		let cache = mediaWorkDetails.get(client);
+		if (!cache) {
+			cache = /* @__PURE__ */ new Map();
+			mediaWorkDetails.set(client, cache);
+		}
+		const key = type + ':' + id;
+		if (!cache.has(key))
+			cache.set(
+				key,
+				(async () => {
+					const [detail2, english2] = await Promise.all([
+						mediaWorkBaseDetail(client, type, id),
+						client.get(`/${type}/${id}`, { language: 'en-US' }).catch((error) => {
+							if (error.stop) throw error;
+							return null;
+						}),
+					]);
+					return { detail: detail2, english: english2 };
+				})().catch((error) => {
+					cache.delete(key);
+					throw error;
+				})
+			);
+		const { detail, english } = await cache.get(key);
+		check();
 		const result = { ...detail, workAliases: mediaWorkNames(detail) };
 		try {
-			const english = await client.get(`/${type}/${id}`, { language: 'en-US' });
-			check();
 			if (
+				!english ||
 				String(english.id) !== String(id) ||
 				(detail.release_date || detail.first_air_date || '').slice(0, 4) !==
 					(english.release_date || english.first_air_date || '').slice(0, 4)
