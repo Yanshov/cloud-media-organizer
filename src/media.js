@@ -1134,28 +1134,48 @@ async function collectMediaSelection(selected, source, progress = () => {}, chec
     return { videos, linked, namesByParent, unmatched, refreshSubtitleLinks, readSubtitleLinks };
 }
 const tmdbClients = new Map();
+const mediaSeasonEpisodeCache = new WeakMap();
 /** Loads episode names and adds English aliases from matching episode IDs when available. */
 async function mediaSeasonEpisodes(client, seriesId, seasonNumber) {
+    let cache = mediaSeasonEpisodeCache.get(client);
+    if (!cache) {
+        cache = new Map();
+        mediaSeasonEpisodeCache.set(client, cache);
+    }
     const path = '/tv/' + seriesId + '/season/' + seasonNumber;
-    const [season, english] = await Promise.all([
-        client.get(path),
-        client.get(path, { language: 'en-US' }).catch(() => null),
-    ]);
-    const englishEpisodes = new Map(
-        (english?.episodes || []).map((episode) => [episode.episode_number, episode])
-    );
-    return {
-        year: (season.air_date || '').slice(0, 4),
-        episodes: (season.episodes || []).map((episode) => {
-            const englishEpisode = englishEpisodes.get(episode.episode_number);
-            const englishName =
-                englishEpisode &&
-                (!englishEpisode.id || !episode.id || String(englishEpisode.id) === String(episode.id))
-                    ? englishEpisode.name
-                    : '';
-            return { ...episode, aliases: [...new Set([episode.name, englishName].filter(Boolean))] };
-        }),
-    };
+    const key = String(seriesId) + ':' + seasonNumber;
+    if (!cache.has(key))
+        cache.set(
+            key,
+            Promise.all([client.get(path), client.get(path, { language: 'en-US' }).catch(() => null)])
+                .then(([season, english]) => {
+                    const englishEpisodes = new Map(
+                        (english?.episodes || []).map((episode) => [episode.episode_number, episode])
+                    );
+                    return {
+                        year: (season.air_date || '').slice(0, 4),
+                        episodes: (season.episodes || []).map((episode) => {
+                            const englishEpisode = englishEpisodes.get(episode.episode_number);
+                            const englishName =
+                                englishEpisode &&
+                                (!englishEpisode.id ||
+                                    !episode.id ||
+                                    String(englishEpisode.id) === String(episode.id))
+                                    ? englishEpisode.name
+                                    : '';
+                            return {
+                                ...episode,
+                                aliases: [...new Set([episode.name, englishName].filter(Boolean))],
+                            };
+                        }),
+                    };
+                })
+                .catch((error) => {
+                    cache.delete(key);
+                    throw error;
+                })
+        );
+    return cache.get(key);
 }
 function tmdbClient(credential) {
     credential = credential.trim();

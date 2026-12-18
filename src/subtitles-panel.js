@@ -250,7 +250,7 @@ async function planSubtitleImport(
         // Unnumbered videos might be the intended target of a numbered subtitle.
         if (releaseVideos.has(null)) releaseVideos.clear();
     }
-    let inspected = 0;
+    const matched = [];
     let lastPause = Date.now();
     for (const [index, entry] of entries.entries()) {
         if (Date.now() - lastPause >= 20) {
@@ -259,8 +259,9 @@ async function planSubtitleImport(
             lastPause = Date.now();
         }
         check();
+        const save = (result) => (planned[index] = result);
         if (entry.error) {
-            planned.push({ ...entry, state: 'invalid', reason: entry.error });
+            save({ ...entry, state: 'invalid', reason: entry.error });
             continue;
         }
         const target = assignments.get(entry);
@@ -272,7 +273,7 @@ async function planSubtitleImport(
             const number = subtitleImportReleaseNumber(entry.name, entry.archiveEntry?.path);
             const withNumber = releaseVideos.get(number);
             if (withNumber?.every(subtitleCovered)) {
-                planned.push({
+                save({
                     ...entry,
                     state: 'skip',
                     inferredSkip: true,
@@ -281,7 +282,7 @@ async function planSubtitleImport(
                 continue;
             }
             if (withNumber?.length === 1) {
-                planned.push({
+                save({
                     ...entry,
                     row: withNumber[0],
                     state: 'unmatched',
@@ -295,9 +296,9 @@ async function planSubtitleImport(
                 target,
                 path: entry.archiveEntry?.path,
             }),
-            { row, releaseWarning } = match;
+            { row } = match;
         if (match.outOfScope && !target) {
-            planned.push({
+            save({
                 ...entry,
                 state: 'skip',
                 ignored: true,
@@ -306,82 +307,109 @@ async function planSubtitleImport(
             continue;
         }
         if (match.reason) {
-            planned.push({ ...entry, row, target, state: 'unmatched', reason: match.reason });
+            save({ ...entry, row, target, state: 'unmatched', reason: match.reason });
             continue;
         }
         if (subtitleCovered(row)) {
-            planned.push({ ...entry, row, state: 'skip', reason: '已有可用字幕' });
+            save({ ...entry, row, state: 'skip', reason: '已有可用字幕' });
             continue;
         }
         if (row.writeBlocked) {
-            planned.push({ ...entry, row, state: 'unmatched', reason: '请重新检查目录，核对此前的操作结果' });
+            save({ ...entry, row, state: 'unmatched', reason: '请重新检查目录，核对此前的操作结果' });
             continue;
         }
         if (row.siblingNames?.has(entry.name.toLowerCase())) {
-            planned.push({ ...entry, row, state: 'unmatched', reason: '目标目录已有同名项目，待处理' });
+            save({ ...entry, row, state: 'unmatched', reason: '目标目录已有同名项目，待处理' });
             continue;
         }
-        try {
-            if (++inspected > 200) throw new Error('本次目标匹配超过 200 份字幕，请减少选区后分批导入');
-            log('导入正文检查', entry.label);
-            const bytes = await subtitleImportBytes(entry, check);
-            check();
-            const {
-                name,
-                digest,
-                verification,
-                language: fileLanguage,
-            } = prepareSubtitleWrite(
-                row,
-                {
-                    bytes,
-                    ext: entry.ext,
-                    originalName: entry.name,
-                    work:
-                        target || match.needsIdentity
-                            ? { status: 'manual', reason: '用户已确认字幕归属' }
-                            : { status: 'matched', reason: '字幕归属已匹配' },
-                },
-                language,
-                log
-            );
-            if (match.needsIdentity && !confirmed.has(entry)) {
-                planned.push({
-                    ...entry,
-                    row,
-                    state: 'unmatched',
-                    needsIdentity: true,
-                    reason: '文件名未标明作品，请确认归属',
-                });
-                continue;
-            }
-            planned.push({
-                ...entry,
-                row,
-                target,
-                preparedBytes: bytes,
-                verification,
-                digest,
-                state: 'ready',
-                name,
-                language: fileLanguage,
-                context: subtitleVerificationContext(row),
-                releaseWarning,
-                episodeMatch: match.episodeMatch,
-            });
-        } catch (error) {
-            check();
-            if (error.stop) throw error;
-            planned.push({
+        if (matched.length >= 200) {
+            save({
                 ...entry,
                 row,
                 target,
                 state: 'invalid',
-                reason: error.message,
-                dependsOnVideo: error.dependsOnVideo,
+                reason: '本次目标匹配超过 200 份字幕，请减少选区后分批导入',
             });
+            continue;
         }
+        matched.push({ entry, match, target, save });
     }
+    let completed = entries.length - matched.length;
+    let retainedBytes = 0;
+    progress(completed, entries.length);
+    await forEachConcurrent(
+        matched,
+        4,
+        async ({ entry, match, target, save }, verify) => {
+            const { row, releaseWarning } = match;
+            try {
+                log('导入正文检查', entry.label);
+                const bytes = await subtitleImportBytes(entry, verify);
+                verify();
+                const {
+                    name,
+                    digest,
+                    verification,
+                    language: fileLanguage,
+                } = prepareSubtitleWrite(
+                    row,
+                    {
+                        bytes,
+                        ext: entry.ext,
+                        originalName: entry.name,
+                        work:
+                            target || match.needsIdentity
+                                ? { status: 'manual', reason: '用户已确认字幕归属' }
+                                : { status: 'matched', reason: '字幕归属已匹配' },
+                    },
+                    language,
+                    log
+                );
+                if (match.needsIdentity && !confirmed.has(entry)) {
+                    save({
+                        ...entry,
+                        row,
+                        state: 'unmatched',
+                        needsIdentity: true,
+                        reason: '文件名未标明作品，请确认归属',
+                    });
+                    return;
+                }
+                // Keep a bounded amount of decompressed data for confirming the preview.
+                const preparedBytes =
+                    entry.bytes || (retainedBytes + bytes.length <= SUBTITLE_BATCH_LIMIT ? bytes : undefined);
+                if (preparedBytes && !entry.bytes) retainedBytes += preparedBytes.length;
+                save({
+                    ...entry,
+                    row,
+                    target,
+                    preparedBytes,
+                    verification,
+                    digest,
+                    state: 'ready',
+                    name,
+                    language: fileLanguage,
+                    context: subtitleVerificationContext(row),
+                    releaseWarning,
+                    episodeMatch: match.episodeMatch,
+                });
+            } catch (error) {
+                verify();
+                if (error.stop) throw error;
+                save({
+                    ...entry,
+                    row,
+                    target,
+                    state: 'invalid',
+                    reason: error.message,
+                    dependsOnVideo: error.dependsOnVideo,
+                });
+            } finally {
+                progress(++completed, entries.length);
+            }
+        },
+        check
+    );
     const readyFiles = groupBatch(
         planned.filter((entry) => entry.state === 'ready'),
         (entry) => entry.row

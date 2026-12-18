@@ -238,7 +238,9 @@ function createGuangyaSession(token, parent) {
 }
 
 function guangyaSource(session) {
-    const post = paced(180, requestGuangya.bind(null, session));
+    // Directory reads are independent. Keep a small adaptive pool so one slow folder
+    // does not serialize the entire selection while 429/509 responses still back off.
+    const post = subtitleRequestPool(180, 4, requestGuangya.bind(null, session), true);
     const node = (file) => {
         const id = decimalId(file?.fileId);
         if (!id || typeof file.fileName !== 'string') throw new Error('光鸭目录项目缺少 ID 或名称');

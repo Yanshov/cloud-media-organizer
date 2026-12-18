@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v3.0
 // @namespace    local.cloud-media-organizer
-// @version      3.0.14
+// @version      3.0.16
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -182,7 +182,7 @@ SOFTWARE.
 */
 (() => {
 	'use strict';
-	const VERSION = '3.0.14';
+	const VERSION = '3.0.16';
 	const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
 	const nativeFetch = /* @__PURE__ */ page.fetch.bind(page);
 	const capture = { token: '' };
@@ -1887,7 +1887,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 		};
 	}
 	function guangyaSource(session) {
-		const post = paced(180, requestGuangya.bind(null, session));
+		const post = subtitleRequestPool(180, 4, requestGuangya.bind(null, session), true);
 		const node = (file) => {
 			const id = decimalId(file?.fileId);
 			if (!id || typeof file.fileName !== 'string') throw new Error('光鸭目录项目缺少 ID 或名称');
@@ -2977,21 +2977,42 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 		return { videos, linked, namesByParent, unmatched, refreshSubtitleLinks, readSubtitleLinks };
 	}
 	const tmdbClients = /* @__PURE__ */ new Map();
+	const mediaSeasonEpisodeCache = /* @__PURE__ */ new WeakMap();
 	async function mediaSeasonEpisodes(client, seriesId, seasonNumber) {
+		let cache = mediaSeasonEpisodeCache.get(client);
+		if (!cache) {
+			cache = /* @__PURE__ */ new Map();
+			mediaSeasonEpisodeCache.set(client, cache);
+		}
 		const path = '/tv/' + seriesId + '/season/' + seasonNumber;
-		const [season, english] = await Promise.all([client.get(path), client.get(path, { language: 'en-US' }).catch(() => null)]);
-		const englishEpisodes = new Map((english?.episodes || []).map((episode) => [episode.episode_number, episode]));
-		return {
-			year: (season.air_date || '').slice(0, 4),
-			episodes: (season.episodes || []).map((episode) => {
-				const englishEpisode = englishEpisodes.get(episode.episode_number);
-				const englishName =
-					englishEpisode && (!englishEpisode.id || !episode.id || String(englishEpisode.id) === String(episode.id))
-						? englishEpisode.name
-						: '';
-				return { ...episode, aliases: [...new Set([episode.name, englishName].filter(Boolean))] };
-			}),
-		};
+		const key = String(seriesId) + ':' + seasonNumber;
+		if (!cache.has(key))
+			cache.set(
+				key,
+				Promise.all([client.get(path), client.get(path, { language: 'en-US' }).catch(() => null)])
+					.then(([season, english]) => {
+						const englishEpisodes = new Map((english?.episodes || []).map((episode) => [episode.episode_number, episode]));
+						return {
+							year: (season.air_date || '').slice(0, 4),
+							episodes: (season.episodes || []).map((episode) => {
+								const englishEpisode = englishEpisodes.get(episode.episode_number);
+								const englishName =
+									englishEpisode && (!englishEpisode.id || !episode.id || String(englishEpisode.id) === String(episode.id))
+										? englishEpisode.name
+										: '';
+								return {
+									...episode,
+									aliases: [...new Set([episode.name, englishName].filter(Boolean))],
+								};
+							}),
+						};
+					})
+					.catch((error) => {
+						cache.delete(key);
+						throw error;
+					})
+			);
+		return cache.get(key);
 	}
 	function tmdbClient(credential) {
 		credential = credential.trim();
@@ -13750,7 +13771,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			}
 			if (releaseVideos.has(null)) releaseVideos.clear();
 		}
-		let inspected = 0;
+		const matched = [];
 		let lastPause = Date.now();
 		for (const [index, entry] of entries.entries()) {
 			if (Date.now() - lastPause >= 20) {
@@ -13759,8 +13780,9 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				lastPause = Date.now();
 			}
 			check();
+			const save = (result) => (planned[index] = result);
 			if (entry.error) {
-				planned.push({ ...entry, state: 'invalid', reason: entry.error });
+				save({ ...entry, state: 'invalid', reason: entry.error });
 				continue;
 			}
 			const target = assignments.get(entry);
@@ -13768,7 +13790,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				const number = subtitleImportReleaseNumber(entry.name, entry.archiveEntry?.path);
 				const withNumber = releaseVideos.get(number);
 				if (withNumber?.every(subtitleCovered)) {
-					planned.push({
+					save({
 						...entry,
 						state: 'skip',
 						inferredSkip: true,
@@ -13777,7 +13799,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 					continue;
 				}
 				if (withNumber?.length === 1) {
-					planned.push({
+					save({
 						...entry,
 						row: withNumber[0],
 						state: 'unmatched',
@@ -13791,9 +13813,9 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 					target,
 					path: entry.archiveEntry?.path,
 				}),
-				{ row, releaseWarning } = match;
+				{ row } = match;
 			if (match.outOfScope && !target) {
-				planned.push({
+				save({
 					...entry,
 					state: 'skip',
 					ignored: true,
@@ -13802,82 +13824,107 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				continue;
 			}
 			if (match.reason) {
-				planned.push({ ...entry, row, target, state: 'unmatched', reason: match.reason });
+				save({ ...entry, row, target, state: 'unmatched', reason: match.reason });
 				continue;
 			}
 			if (subtitleCovered(row)) {
-				planned.push({ ...entry, row, state: 'skip', reason: '已有可用字幕' });
+				save({ ...entry, row, state: 'skip', reason: '已有可用字幕' });
 				continue;
 			}
 			if (row.writeBlocked) {
-				planned.push({ ...entry, row, state: 'unmatched', reason: '请重新检查目录，核对此前的操作结果' });
+				save({ ...entry, row, state: 'unmatched', reason: '请重新检查目录，核对此前的操作结果' });
 				continue;
 			}
 			if (row.siblingNames?.has(entry.name.toLowerCase())) {
-				planned.push({ ...entry, row, state: 'unmatched', reason: '目标目录已有同名项目，待处理' });
+				save({ ...entry, row, state: 'unmatched', reason: '目标目录已有同名项目，待处理' });
 				continue;
 			}
-			try {
-				if (++inspected > 200) throw new Error('本次目标匹配超过 200 份字幕，请减少选区后分批导入');
-				log('导入正文检查', entry.label);
-				const bytes = await subtitleImportBytes(entry, check);
-				check();
-				const {
-					name,
-					digest,
-					verification,
-					language: fileLanguage,
-				} = prepareSubtitleWrite(
-					row,
-					{
-						bytes,
-						ext: entry.ext,
-						originalName: entry.name,
-						work:
-							target || match.needsIdentity
-								? { status: 'manual', reason: '用户已确认字幕归属' }
-								: { status: 'matched', reason: '字幕归属已匹配' },
-					},
-					language,
-					log
-				);
-				if (match.needsIdentity && !confirmed.has(entry)) {
-					planned.push({
-						...entry,
-						row,
-						state: 'unmatched',
-						needsIdentity: true,
-						reason: '文件名未标明作品，请确认归属',
-					});
-					continue;
-				}
-				planned.push({
-					...entry,
-					row,
-					target,
-					preparedBytes: bytes,
-					verification,
-					digest,
-					state: 'ready',
-					name,
-					language: fileLanguage,
-					context: subtitleVerificationContext(row),
-					releaseWarning,
-					episodeMatch: match.episodeMatch,
-				});
-			} catch (error) {
-				check();
-				if (error.stop) throw error;
-				planned.push({
+			if (matched.length >= 200) {
+				save({
 					...entry,
 					row,
 					target,
 					state: 'invalid',
-					reason: error.message,
-					dependsOnVideo: error.dependsOnVideo,
+					reason: '本次目标匹配超过 200 份字幕，请减少选区后分批导入',
 				});
+				continue;
 			}
+			matched.push({ entry, match, target, save });
 		}
+		let completed = entries.length - matched.length;
+		let retainedBytes = 0;
+		progress(completed, entries.length);
+		await forEachConcurrent(
+			matched,
+			4,
+			async ({ entry, match, target, save }, verify) => {
+				const { row, releaseWarning } = match;
+				try {
+					log('导入正文检查', entry.label);
+					const bytes = await subtitleImportBytes(entry, verify);
+					verify();
+					const {
+						name,
+						digest,
+						verification,
+						language: fileLanguage,
+					} = prepareSubtitleWrite(
+						row,
+						{
+							bytes,
+							ext: entry.ext,
+							originalName: entry.name,
+							work:
+								target || match.needsIdentity
+									? { status: 'manual', reason: '用户已确认字幕归属' }
+									: { status: 'matched', reason: '字幕归属已匹配' },
+						},
+						language,
+						log
+					);
+					if (match.needsIdentity && !confirmed.has(entry)) {
+						save({
+							...entry,
+							row,
+							state: 'unmatched',
+							needsIdentity: true,
+							reason: '文件名未标明作品，请确认归属',
+						});
+						return;
+					}
+					const preparedBytes = entry.bytes || (retainedBytes + bytes.length <= SUBTITLE_BATCH_LIMIT ? bytes : void 0);
+					if (preparedBytes && !entry.bytes) retainedBytes += preparedBytes.length;
+					save({
+						...entry,
+						row,
+						target,
+						preparedBytes,
+						verification,
+						digest,
+						state: 'ready',
+						name,
+						language: fileLanguage,
+						context: subtitleVerificationContext(row),
+						releaseWarning,
+						episodeMatch: match.episodeMatch,
+					});
+				} catch (error) {
+					verify();
+					if (error.stop) throw error;
+					save({
+						...entry,
+						row,
+						target,
+						state: 'invalid',
+						reason: error.message,
+						dependsOnVideo: error.dependsOnVideo,
+					});
+				} finally {
+					progress(++completed, entries.length);
+				}
+			},
+			check
+		);
 		const readyFiles = groupBatch(
 			planned.filter((entry) => entry.state === 'ready'),
 			(entry) => entry.row
