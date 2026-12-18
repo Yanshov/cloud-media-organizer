@@ -1080,6 +1080,7 @@ function initMovieSearch(ui, log, processImport) {
         const searchButton = episodeForm.querySelector('button');
         const batchButton = episodeForm.querySelector('.movie-import-season');
         const selectAll = episodeForm.querySelector('.movie-season-select-all');
+        const selectAllEpisodes = episodeForm.querySelector('.movie-season-select-all-episodes');
         const nextBatchButton = episodeForm.querySelector('.movie-season-next');
         const importName = episodeForm.querySelector('.movie-season-name');
         const seasonImportContext = () => importContext(importName.value);
@@ -1102,15 +1103,20 @@ function initMovieSearch(ui, log, processImport) {
             searchButton.disabled = busy;
             batchButton.disabled = busy || !seasonRows.some((row) => row.canBatchImport());
             const failed = failedRows();
+            const selectable = selectableRows();
             if (autoSelectFailures) {
                 const selected = new Set(failed);
                 for (const row of seasonRows) row.selection.checked = selected.has(row);
             }
+            const selectedEpisodes = selectable.filter(({ selection }) => selection.checked).length;
             const selectedFailures = failed.filter(({ selection }) => selection.checked).length;
             selectAll.disabled = busy || (!autoSelectFailures && !failed.length);
             selectAll.checked =
                 autoSelectFailures || (selectedFailures > 0 && selectedFailures === failed.length);
             selectAll.indeterminate = selectedFailures > 0 && selectedFailures < failed.length;
+            selectAllEpisodes.disabled = busy || !selectable.length;
+            selectAllEpisodes.checked = selectable.length > 0 && selectedEpisodes === selectable.length;
+            selectAllEpisodes.indeterminate = selectedEpisodes > 0 && selectedEpisodes < selectable.length;
             nextBatchButton.disabled = busy || !selectableRows().some(({ selection }) => selection.checked);
             if (progress) {
                 const stages = seasonRows.map((row) => row.importStage()).filter(Boolean);
@@ -1137,6 +1143,12 @@ function initMovieSearch(ui, log, processImport) {
             if (selectAll.disabled) return;
             autoSelectFailures = selectAll.checked;
             if (!autoSelectFailures) for (const row of failedRows()) row.selection.checked = false;
+            updateControls();
+        };
+        selectAllEpisodes.onchange = () => {
+            if (busy) return;
+            autoSelectFailures = false;
+            for (const { selection } of selectableRows()) selection.checked = selectAllEpisodes.checked;
             updateControls();
         };
         nextBatchButton.onclick = async () => {

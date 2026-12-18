@@ -10,7 +10,7 @@ function subtitleFileInfo(name, fallback = '') {
     const foreign =
         value.match(/\[([a-z]{2,3})\]\.(?:srt|ass|ssa|vtt)$/)?.[1] ||
         value.match(
-            /(?:\[|[._ -])(fra|fre|fr|spa|es|ger|deu|de|ita|it|por|pt|rus|ru|jpn|ja|kor|ko|ara|ar|tha|th|vie|vi|ind|id|dut|nld|nl|pol|pl|tur|tr|hin|hi)(?:\])?\.(?:srt|ass|ssa|vtt)$/
+            /(?:\[|[._ -])(fra|fre|fr|spa|es|ger|deu|de|ita|it|por|pt|rus|ru|jpn|ja|kor|ko|ara|ar|tha|th|vie|vi|ind|id|dut|nld|nl|pol|pl|tur|tr|hin|hi)(?:\])?(?:[_-]\d+)?\.(?:srt|ass|ssa|vtt)$/
         )?.[1];
     const languages = {
         fra: 'fr',
@@ -969,7 +969,14 @@ function subtitleArchiveEpisodeMatch(
         numbering.episode != null &&
         numbering.sourceSeason !== parsed.season
     )
-        return { matched: false, outOfScope: true };
+        return {
+            matched: false,
+            outOfScope: true,
+            sourceSeason: numbering.sourceSeason,
+            sourceEpisode: numbering.episode,
+            season: parsed.season,
+            episode: parsed.episode,
+        };
     const generic =
         !numbering.title ||
         /^(?:subtitles?|字幕|中文|简中|繁中|chs|cht|zh(?:[-_. ]?(?:cn|tw))?)[ ._-]*$/i.test(numbering.title);

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v3.0
 // @namespace    local.cloud-media-organizer
-// @version      3.0.9
+// @version      3.0.10
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -182,7 +182,7 @@ SOFTWARE.
 */
 (() => {
 	'use strict';
-	const VERSION = '3.0.9';
+	const VERSION = '3.0.10';
 	const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
 	const nativeFetch = /* @__PURE__ */ page.fetch.bind(page);
 	const capture = { token: '' };
@@ -1176,6 +1176,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                         <div class="movie-season-actions">
                             <button type="submit">查找整季</button>
                             <button type="button" class="movie-import-season" disabled>一键入库</button>
+                            <label class="movie-select-label"><input class="movie-season-select-all-episodes" type="checkbox" disabled>全选集数</label>
                             <label class="movie-select-label"><input class="movie-season-select-all" type="checkbox" disabled>全选失败</label>
                             <button type="button" class="movie-season-next" disabled>批量下一候选</button>
                         </div>
@@ -5888,6 +5889,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 			const searchButton = episodeForm.querySelector('button');
 			const batchButton = episodeForm.querySelector('.movie-import-season');
 			const selectAll = episodeForm.querySelector('.movie-season-select-all');
+			const selectAllEpisodes = episodeForm.querySelector('.movie-season-select-all-episodes');
 			const nextBatchButton = episodeForm.querySelector('.movie-season-next');
 			const importName = episodeForm.querySelector('.movie-season-name');
 			const seasonImportContext = () => importContext(importName.value);
@@ -5910,14 +5912,19 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 				searchButton.disabled = busy;
 				batchButton.disabled = busy || !seasonRows.some((row) => row.canBatchImport());
 				const failed = failedRows();
+				const selectable = selectableRows();
 				if (autoSelectFailures) {
 					const selected = new Set(failed);
 					for (const row of seasonRows) row.selection.checked = selected.has(row);
 				}
+				const selectedEpisodes = selectable.filter(({ selection }) => selection.checked).length;
 				const selectedFailures = failed.filter(({ selection }) => selection.checked).length;
 				selectAll.disabled = busy || (!autoSelectFailures && !failed.length);
 				selectAll.checked = autoSelectFailures || (selectedFailures > 0 && selectedFailures === failed.length);
 				selectAll.indeterminate = selectedFailures > 0 && selectedFailures < failed.length;
+				selectAllEpisodes.disabled = busy || !selectable.length;
+				selectAllEpisodes.checked = selectable.length > 0 && selectedEpisodes === selectable.length;
+				selectAllEpisodes.indeterminate = selectedEpisodes > 0 && selectedEpisodes < selectable.length;
 				nextBatchButton.disabled = busy || !selectableRows().some(({ selection }) => selection.checked);
 				if (progress) {
 					const stages = seasonRows.map((row) => row.importStage()).filter(Boolean);
@@ -5944,6 +5951,12 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 				if (selectAll.disabled) return;
 				autoSelectFailures = selectAll.checked;
 				if (!autoSelectFailures) for (const row of failedRows()) row.selection.checked = false;
+				updateControls();
+			};
+			selectAllEpisodes.onchange = () => {
+				if (busy) return;
+				autoSelectFailures = false;
+				for (const { selection } of selectableRows()) selection.checked = selectAllEpisodes.checked;
 				updateControls();
 			};
 			nextBatchButton.onclick = async () => {
@@ -8072,7 +8085,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 		const foreign =
 			value.match(/\[([a-z]{2,3})\]\.(?:srt|ass|ssa|vtt)$/)?.[1] ||
 			value.match(
-				/(?:\[|[._ -])(fra|fre|fr|spa|es|ger|deu|de|ita|it|por|pt|rus|ru|jpn|ja|kor|ko|ara|ar|tha|th|vie|vi|ind|id|dut|nld|nl|pol|pl|tur|tr|hin|hi)(?:\])?\.(?:srt|ass|ssa|vtt)$/
+				/(?:\[|[._ -])(fra|fre|fr|spa|es|ger|deu|de|ita|it|por|pt|rus|ru|jpn|ja|kor|ko|ara|ar|tha|th|vie|vi|ind|id|dut|nld|nl|pol|pl|tur|tr|hin|hi)(?:\])?(?:[_-]\d+)?\.(?:srt|ass|ssa|vtt)$/
 			)?.[1];
 		const languages = {
 			fra: 'fr',
@@ -8852,7 +8865,14 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 		const folderSeasons = new Set(folders.map(mediaSeasonNumber).filter((number) => number != null));
 		const numbering = subtitleEpisodeName(name, parsed);
 		if (numbering.sourceSeason != null && numbering.episode != null && numbering.sourceSeason !== parsed.season)
-			return { matched: false, outOfScope: true };
+			return {
+				matched: false,
+				outOfScope: true,
+				sourceSeason: numbering.sourceSeason,
+				sourceEpisode: numbering.episode,
+				season: parsed.season,
+				episode: parsed.episode,
+			};
 		const generic =
 			!numbering.title || /^(?:subtitles?|字幕|中文|简中|繁中|chs|cht|zh(?:[-_. ]?(?:cn|tw))?)[ ._-]*$/i.test(numbering.title);
 		const work = subtitleWorkIdentity(parsed, generic ? fields : [], name);
@@ -13579,13 +13599,24 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				})
 			);
 			targets = rows.filter((_row, index) => matches[index].matched || matches[index].needsIdentity);
-			if (targets.length !== 1)
+			if (targets.length !== 1) {
+				const mismatch = matches.find((match) => match.outOfScope);
+				const targetSeason = rows[0].parsed.season;
+				const targetEpisodes = rows
+					.map((row2) => row2.parsed.episode)
+					.filter(Number.isInteger)
+					.sort((a, b) => a - b);
+				const sourceEpisode = mismatch?.sourceEpisode ?? mismatch?.episode;
 				return {
 					outOfScope: !!archiveName && !targets.length && matches.every((match) => match.outOfScope),
+					outOfScopeReason: mismatch
+						? `字幕 S${String(mismatch.sourceSeason ?? mismatch.season ?? 0).padStart(2, '0')}E${String(sourceEpisode ?? '?').padStart(2, '0')} 与当前选择不符（目标 S${String(targetSeason ?? 0).padStart(2, '0')}E${targetEpisodes[0] ?? '?'}${targetEpisodes.length > 1 ? '–E' + targetEpisodes.at(-1) : ''}）`
+						: '',
 					reason: targets.length
 						? '同一集有多个目标版本'
 						: matches.find((match) => match.workReason)?.workReason || '季集与所选目标不符或缺少可验证的季集标记',
 				};
+			}
 			if (targets[0].parsed.endEpisode && targets[0].parsed.endEpisode !== targets[0].parsed.episode)
 				return { reason: '暂不支持导入到合并多集视频' };
 			episodeMatch = matches[rows.indexOf(targets[0])];
@@ -13721,7 +13752,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 					...entry,
 					state: 'skip',
 					ignored: true,
-					reason: '压缩包内与当前选中视频无关，已忽略',
+					reason: match.outOfScopeReason || '压缩包内与当前选中视频无关，已忽略',
 				});
 				continue;
 			}
@@ -14483,7 +14514,13 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				if (range || ignored) {
 					const summary = document.createElement('p');
 					summary.className = 'subtitle-action-summary';
-					summary.textContent = [range, ignored ? '已忽略包内无关字幕 ' + ignored + ' 项' : ''].filter(Boolean).join(' · ');
+					const ignoredReason = plan.find((entry) => entry.ignored)?.reason;
+					summary.textContent = [
+						range,
+						ignored ? '已忽略包内不匹配字幕 ' + ignored + ' 项' + (ignoredReason ? ' · ' + ignoredReason : '') : '',
+					]
+						.filter(Boolean)
+						.join(' · ');
 					header.append(summary);
 				}
 				const videos = draft.online

@@ -16,7 +16,7 @@ function loadMatcher(storage = new Map(), fetchRequest = fetch, binaryRequest, e
     const matcher = vm.runInNewContext(
         '(() => {\n' +
             body +
-            '\nreturn { englishSummary,subtitleSearchState,subtitleVideoCid,createSubtitleService,readableLog, selectableSubtitleIds, subtitleValidateContent,createSearchClient,subtitleRequestPool,subtitleCandidateArchive,subtitleScore,seasonSubtitleTeam,downloadPanelSubtitle,searchSubtitleSources,subtitleImportPreference, createMovieImportQueue, createMovieImportProcessor,  subtitle3dIssue, subtitleCandidateFilter, subtitleAICandidate, subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaCoversSelectedSeason, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, cachedDriveChildren, sharePendingDirectoryReads, mediaClassificationRoot, mediaDestinationConflict, prepareSeasonSubtitleWrites, mediaOrganizerWriter, executeMediaRenameWave, mediaSubtitleLinks, mediaFileHistory, mediaRecords, inspectExistingSubtitles, subtitleCoverageState, subtitleCoveredForLanguage, subtitleCanSupplement, subtitleOrganizeHints, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, inferMediaTrailingEpisodes, mediaShorterTitles, searchImportWorks, initMovieSearch, selectMovieRelease, importMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
+            '\nreturn { englishSummary,subtitleSearchState,subtitleVideoCid,createSubtitleService,readableLog, selectableSubtitleIds, subtitleValidateContent,subtitleFileInfo,createSearchClient,subtitleRequestPool,subtitleCandidateArchive,subtitleScore,seasonSubtitleTeam,downloadPanelSubtitle,searchSubtitleSources,subtitleImportPreference, createMovieImportQueue, createMovieImportProcessor,  subtitle3dIssue, subtitleCandidateFilter, subtitleAICandidate, subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaCoversSelectedSeason, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, cachedDriveChildren, sharePendingDirectoryReads, mediaClassificationRoot, mediaDestinationConflict, prepareSeasonSubtitleWrites, mediaOrganizerWriter, executeMediaRenameWave, mediaSubtitleLinks, mediaFileHistory, mediaRecords, inspectExistingSubtitles, subtitleCoverageState, subtitleCoveredForLanguage, subtitleCanSupplement, subtitleOrganizeHints, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, inferMediaTrailingEpisodes, mediaShorterTitles, searchImportWorks, initMovieSearch, selectMovieRelease, importMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
         {
             window: { fetch: fetchRequest },
             AbortController,
@@ -964,6 +964,7 @@ function setupImportForm(matcher, logs, processImport) {
         const season = { value: '1' };
         const batch = { disabled: true };
         const selectAll = { disabled: true, checked: false };
+        const selectAllEpisodes = { disabled: true, checked: false, indeterminate: false };
         const nextBatch = { disabled: true };
         const importName = { value: '' };
         const toggleEpisodes = {
@@ -976,6 +977,7 @@ function setupImportForm(matcher, logs, processImport) {
             '[name=season]': season,
             '.movie-import-season': batch,
             '.movie-season-select-all': selectAll,
+            '.movie-season-select-all-episodes': selectAllEpisodes,
             '.movie-season-next': nextBatch,
             '.movie-season-name': importName,
             button: {},
@@ -996,6 +998,7 @@ function setupImportForm(matcher, logs, processImport) {
             season,
             batch,
             selectAll,
+            selectAllEpisodes,
             nextBatch,
             importName,
             toggleEpisodes,
@@ -1237,7 +1240,7 @@ test('season search and batch import use only verified members of a nested seaso
     const [movie, series] = results.cards;
     assert.equal(movie.entries.rows.length, 1);
     assert.equal(series.heading.textContent, 'Example · 第 1 季');
-    const { episodeForm, entries, batch, selectAll, nextBatch, summary } = series;
+    const { episodeForm, entries, batch, selectAll, selectAllEpisodes, nextBatch, summary } = series;
     assert.equal(batch.disabled, true);
     assert.equal(selectAll.disabled, true);
     assert.equal(nextBatch.disabled, true);
@@ -1253,6 +1256,17 @@ test('season search and batch import use only verified members of a nested seaso
     assert.match(second.resource.textContent, /MP4 .*2 GB/);
     assert.match(summary.textContent, /2\/2/);
     assert.equal(selectAll.disabled, true);
+    assert.equal(selectAllEpisodes.disabled, false);
+    selectAllEpisodes.checked = true;
+    selectAllEpisodes.onchange();
+    assert.equal(first.selection.checked, true);
+    assert.equal(second.selection.checked, true);
+    assert.equal(selectAllEpisodes.checked, true);
+    assert.equal(nextBatch.disabled, false);
+    selectAllEpisodes.checked = false;
+    selectAllEpisodes.onchange();
+    assert.equal(first.selection.checked, false);
+    assert.equal(second.selection.checked, false);
     await batch.onclick();
     assert.match(first.status.textContent, /「TV \/ Example\.2012」.*166.*名称不可用/);
     assert.match(summary.textContent, /已提交 0 集.*失败 2 集/);
@@ -1724,6 +1738,15 @@ test('seasons display as separate cards and preserve independent resources and i
     failSecondSeason = false;
     await search(second);
     assert.match(second.summary.textContent, /1\/1/);
+    assert.equal(first.selectAllEpisodes.disabled, false);
+    first.selectAllEpisodes.checked = true;
+    first.selectAllEpisodes.onchange();
+    assert.equal(first.entries.rows[0].selection.checked, true);
+    assert.equal(first.nextBatch.disabled, false);
+    assert.equal(first.selectAllEpisodes.checked, true);
+    first.selectAllEpisodes.checked = false;
+    first.selectAllEpisodes.onchange();
+    assert.equal(first.entries.rows[0].selection.checked, false);
     assert.equal(first.filename.textContent, filename(1));
     assert.equal(second.filename.textContent, filename(2));
     assert.equal(first.toggleEpisodes.hidden, false);
@@ -4100,6 +4123,7 @@ test('explicit season conflicts are preserved and absolute numbering resolves bo
     const name = 'Youkoso Jitsuryoku Shijou Shugi no Kyoushitsu e S03E10.zh-CN.ass';
     const match = matcher.matchSubtitleImport(name, [regular], '字幕 S04.zip', { manual: true });
     assert.equal(match.outOfScope, true);
+    assert.match(match.outOfScopeReason, /字幕 S03E10 与当前选择不符/);
     assert.equal(onlineChoices(matcher, regular, name, { archiveSeason: 4 }).length, 0);
     const absolute = matcher.subtitleEpisodeIdentity(
         'Youkoso Jitsuryoku Shijou Shugi no Kyoushitsu e - 48.ass',
@@ -5107,6 +5131,7 @@ test('Nathan For You reuses unlabelled English text while other candidates need 
 });
 test('same folder supports copied language suffix, repeated extensions and unique episode despite resolution', () => {
     const m = loadMatcher();
+    assert.equal(m.subtitleFileInfo('刃牙.S02E01.ja_2.srt').language, 'ja');
     const video = { id: '1', name: '救援高手.2013.S04E01.1080p.mkv' };
     const names = [
         '救援高手.2013.S04E01.1080p.zh-cn(1).srt',

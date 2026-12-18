@@ -632,6 +632,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                         <div class="movie-season-actions">
                             <button type="submit">查找整季</button>
                             <button type="button" class="movie-import-season" disabled>一键入库</button>
+                            <label class="movie-select-label"><input class="movie-season-select-all-episodes" type="checkbox" disabled>全选集数</label>
                             <label class="movie-select-label"><input class="movie-season-select-all" type="checkbox" disabled>全选失败</label>
                             <button type="button" class="movie-season-next" disabled>批量下一候选</button>
                         </div>

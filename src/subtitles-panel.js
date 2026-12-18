@@ -117,14 +117,25 @@ function matchSubtitleImport(
             })
         );
         targets = rows.filter((_row, index) => matches[index].matched || matches[index].needsIdentity);
-        if (targets.length !== 1)
+        if (targets.length !== 1) {
+            const mismatch = matches.find((match) => match.outOfScope);
+            const targetSeason = rows[0].parsed.season;
+            const targetEpisodes = rows
+                .map((row) => row.parsed.episode)
+                .filter(Number.isInteger)
+                .sort((a, b) => a - b);
+            const sourceEpisode = mismatch?.sourceEpisode ?? mismatch?.episode;
             return {
                 outOfScope: !!archiveName && !targets.length && matches.every((match) => match.outOfScope),
+                outOfScopeReason: mismatch
+                    ? `字幕 S${String(mismatch.sourceSeason ?? mismatch.season ?? 0).padStart(2, '0')}E${String(sourceEpisode ?? '?').padStart(2, '0')} 与当前选择不符（目标 S${String(targetSeason ?? 0).padStart(2, '0')}E${targetEpisodes[0] ?? '?'}${targetEpisodes.length > 1 ? '–E' + targetEpisodes.at(-1) : ''}）`
+                    : '',
                 reason: targets.length
                     ? '同一集有多个目标版本'
                     : matches.find((match) => match.workReason)?.workReason ||
                       '季集与所选目标不符或缺少可验证的季集标记',
             };
+        }
         if (targets[0].parsed.endEpisode && targets[0].parsed.endEpisode !== targets[0].parsed.episode)
             return { reason: '暂不支持导入到合并多集视频' };
         episodeMatch = matches[rows.indexOf(targets[0])];
@@ -283,7 +294,7 @@ async function planSubtitleImport(
                 ...entry,
                 state: 'skip',
                 ignored: true,
-                reason: '压缩包内与当前选中视频无关，已忽略',
+                reason: match.outOfScopeReason || '压缩包内与当前选中视频无关，已忽略',
             });
             continue;
         }
@@ -1106,7 +1117,16 @@ function initSubtitles(flow) {
             if (range || ignored) {
                 const summary = document.createElement('p');
                 summary.className = 'subtitle-action-summary';
-                summary.textContent = [range, ignored ? '已忽略包内无关字幕 ' + ignored + ' 项' : '']
+                const ignoredReason = plan.find((entry) => entry.ignored)?.reason;
+                summary.textContent = [
+                    range,
+                    ignored
+                        ? '已忽略包内不匹配字幕 ' +
+                          ignored +
+                          ' 项' +
+                          (ignoredReason ? ' · ' + ignoredReason : '')
+                        : '',
+                ]
                     .filter(Boolean)
                     .join(' · ');
                 header.append(summary);
