@@ -257,8 +257,24 @@ function createSubtitleService({ wait = (ms) => sleep(ms), check = () => {}, log
                 { status: error.status }
             );
         }
-        if (data?.status !== true || !Array.isArray(data.subtitles))
-            throw subtitleSourceError('SubDL 未返回字幕列表，请检查密钥或额度');
+        if (data?.status !== true || data.success === false) {
+            const message = [data?.error, data?.message].find((value) => typeof value === 'string');
+            if (
+                /^(?:can't find movie or tv|no subtitles? found|no results? found)[.!]?$/i.test(
+                    message?.trim() || ''
+                )
+            )
+                return [];
+            throw subtitleSourceError(
+                message
+                    ? 'SubDL 查询失败：' +
+                          subtitleDiagnosticText(message, { subdlKey: params.get('api_key') }).slice(0, 200)
+                    : 'SubDL 搜索响应缺少成功状态'
+            );
+        }
+        // SubDL can return status=true without a subtitles field for a normal empty search.
+        if (data.subtitles == null) return [];
+        if (!Array.isArray(data.subtitles)) throw subtitleSourceError('SubDL 搜索响应中的字幕列表格式异常');
         if (data.results?.some?.((work) => work.tmdb_id && String(work.tmdb_id) !== params.get('tmdb_id')))
             return [];
         return data.subtitles;
@@ -284,7 +300,11 @@ function createSubtitleService({ wait = (ms) => sleep(ms), check = () => {}, log
         });
         const key = params.toString();
         if (!subdlCache.has(key)) {
-            subdlCache.set(key, readSubdl(params));
+            const request = readSubdl(params).catch((error) => {
+                if (subdlCache.get(key) === request) subdlCache.delete(key);
+                throw error;
+            });
+            subdlCache.set(key, request);
             evict(subdlCache, 100);
         }
         const entries = await subdlCache.get(key);

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v3.0
 // @namespace    local.cloud-media-organizer
-// @version      3.0.16
+// @version      3.0.17
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -182,7 +182,7 @@ SOFTWARE.
 */
 (() => {
 	'use strict';
-	const VERSION = '3.0.16';
+	const VERSION = '3.0.17';
 	const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
 	const nativeFetch = /* @__PURE__ */ page.fetch.bind(page);
 	const capture = { token: '' };
@@ -10450,8 +10450,17 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 					status: error.status,
 				});
 			}
-			if (data?.status !== true || !Array.isArray(data.subtitles))
-				throw subtitleSourceError('SubDL 未返回字幕列表，请检查密钥或额度');
+			if (data?.status !== true || data.success === false) {
+				const message = [data?.error, data?.message].find((value) => typeof value === 'string');
+				if (/^(?:can't find movie or tv|no subtitles? found|no results? found)[.!]?$/i.test(message?.trim() || '')) return [];
+				throw subtitleSourceError(
+					message
+						? 'SubDL 查询失败：' + subtitleDiagnosticText(message, { subdlKey: params.get('api_key') }).slice(0, 200)
+						: 'SubDL 搜索响应缺少成功状态'
+				);
+			}
+			if (data.subtitles == null) return [];
+			if (!Array.isArray(data.subtitles)) throw subtitleSourceError('SubDL 搜索响应中的字幕列表格式异常');
 			if (data.results?.some?.((work) => work.tmdb_id && String(work.tmdb_id) !== params.get('tmdb_id'))) return [];
 			return data.subtitles;
 		});
@@ -10476,7 +10485,11 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			});
 			const key = params.toString();
 			if (!subdlCache.has(key)) {
-				subdlCache.set(key, readSubdl(params));
+				const request2 = readSubdl(params).catch((error) => {
+					if (subdlCache.get(key) === request2) subdlCache.delete(key);
+					throw error;
+				});
+				subdlCache.set(key, request2);
 				evict(subdlCache, 100);
 			}
 			const entries = await subdlCache.get(key);

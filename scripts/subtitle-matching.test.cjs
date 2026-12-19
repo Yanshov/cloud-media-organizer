@@ -5279,6 +5279,42 @@ test('SubDL failure leaves Thunder usable and never prints the key', async () =>
     assert.ok(!logs.join(' ').includes('super-secret'));
     assert.match(logs.join(' '), /403/);
 });
+test('SubDL reports empty movie searches separately from errors and retries failed requests', async () => {
+    const responses = [
+        { status: true, results: [{ tmdb_id: 1353926 }] },
+        { success: false, error: "can't find movie or tv" },
+        { status: false, error: 'API key example-key not found' },
+        { status: true, subtitles: [] },
+    ];
+    const matcher = loadMatcher(new Map(), fetch, ({ onload }) => {
+        onload({ status: 200, responseText: JSON.stringify(responses.shift()) });
+    });
+    const service = matcher.createSubtitleService();
+    const config = { subdlKey: 'example-key', language: 'zh-cn,zh-tw,zh', thunder: true };
+    const row = {
+        node: { name: 'Keep.Real.2026.mkv' },
+        parsed: { query: '特立独行', tv: false, tmdbId: 1353926, year: 2026 },
+    };
+    let thunderCalls = 0;
+    service.thunderSearch = async () => {
+        thunderCalls++;
+        return [];
+    };
+    await matcher.searchSubtitleSources(row, config, service);
+    assert.equal(thunderCalls, 1);
+    const source = row.sources.find(({ name }) => name === 'SubDL');
+    assert.equal(source.count, 0);
+    assert.equal(source.error, undefined);
+    assert.equal((await service.subdlSearch(row, config, 'en')).length, 0);
+    await assert.rejects(service.subdlSearch(row, config, 'ko'), (error) => {
+        assert.equal(error.phase, 'subtitle-source');
+        assert.match(error.message, /not found/);
+        assert.doesNotMatch(error.message, /example-key/);
+        return true;
+    });
+    assert.equal((await service.subdlSearch(row, config, 'ko')).length, 0);
+});
+
 test('SubDL normalizes movie zip and skips a contradictory TMDB result', async () => {
     const m = loadMatcher(new Map(), fetch, ({ onload }) =>
         onload({
