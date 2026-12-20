@@ -1035,16 +1035,14 @@ function initSubtitles(flow) {
     const renderSubtitleProcessing = () => {
         processHost.replaceChildren();
         if (checkedScope === null) {
-            const empty = document.createElement('p');
-            empty.textContent = '扫描当前网盘选区后，可以选择单份字幕调整时间。';
-            processHost.append(empty);
+            processHost.append(
+                workspaceEmpty('journal', '尚未扫描字幕', '点击「扫描当前选区」查看可调整的字幕')
+            );
             return;
         }
         const supported = inventory.flatMap((row) => shiftable(row).map((sub) => ({ row, sub })));
         if (!supported.length) {
-            const empty = document.createElement('p');
-            empty.textContent = '当前选区没有可调整的外置字幕。';
-            processHost.append(empty);
+            processHost.append(workspaceEmpty('journal', '没有可调整的字幕', '请检查选区，字幕需与视频匹配'));
             return;
         }
         for (const { row, sub } of supported) {
@@ -1182,9 +1180,15 @@ function initSubtitles(flow) {
     ui.onSubtitleProcessView(() => (shiftDraft ? renderShiftDraft() : renderSubtitleProcessing()));
     ui.onSubtitleProcessStart(async () => {
         shiftDraft = null;
-        renderSubtitleProcessing();
-        await flow.scanCurrentSelection?.();
-        renderSubtitleProcessing();
+        const progress = ui.get('subtitleProcessStatus');
+        progress.textContent = '正在扫描当前选区…';
+        processHost.replaceChildren(workspaceEmpty('journal', '正在扫描字幕', '完成后将显示可以调整的字幕'));
+        try {
+            await flow.scanCurrentSelection?.();
+        } finally {
+            progress.textContent = progressText.textContent;
+            renderSubtitleProcessing();
+        }
     });
     /** Renders the import controls above the subtitle list and pairs row actions with their entries. */
     const showImport = (trackFocus, addButton) => {
