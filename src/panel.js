@@ -214,10 +214,11 @@ input,select,textarea{width:100%;border:1px solid var(--border);border-radius:9p
 textarea{height:180px;resize:vertical;font:14px/1.7 Consolas,"Microsoft YaHei",monospace}label{display:block;margin:12px 0}
 label:has(>input[type=checkbox]){display:flex;align-items:flex-start;gap:8px}input[type=checkbox]{width:18px!important;height:18px;flex:0 0 auto;min-height:0;padding:0;margin:4px 0 0;accent-color:var(--accent)}
 summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-bottom:12px}
-.workspace-overlay{position:fixed;inset:0;pointer-events:none}.box{position:fixed;display:flex;flex-direction:column;pointer-events:auto;width:1280px;height:800px;overflow:hidden;border:1px solid var(--border);border-radius:20px;background:var(--panel);box-shadow:0 22px 72px #0003,0 3px 14px #0001;container-type:size;outline:none}
+.workspace-overlay{position:fixed;inset:0;pointer-events:none}.box{--header-height:64px;position:fixed;display:flex;flex-direction:column;pointer-events:auto;width:1280px;height:800px;overflow:hidden;border:1px solid var(--border);border-radius:20px;background:var(--panel);box-shadow:0 22px 72px #0003,0 3px 14px #0001;container-type:size;outline:none}
 .workspace-header,.workspace-body{--surface-pad:clamp(14px,1.6cqw,26px);--pad:clamp(12px,1.55cqw,24px)}
-.workspace-header{display:flex;align-items:center;justify-content:space-between;gap:12px;height:64px;flex-shrink:0;padding:0 var(--surface-pad);cursor:grab;user-select:none;background:var(--surface);border-bottom:1px solid var(--border)}
-.workspace-header h2{display:flex;align-items:center;gap:10px;margin:0;font-size:20px;font-weight:650;white-space:nowrap}..workspace-header-main{display:flex;align-items:center;gap:12px;min-width:0}..workspace-header-main>.workspace-window-actions{margin-left:2px}
+.workspace-header{display:flex;align-items:center;justify-content:space-between;gap:12px;height:var(--header-height);flex-shrink:0;padding:0 var(--surface-pad);cursor:grab;user-select:none;background:var(--surface);border-bottom:1px solid var(--border)}
+.workspace-header h2{display:flex;align-items:center;gap:10px;margin:0;font-size:20px;font-weight:650;white-space:nowrap}
+.workspace-header-main{display:flex;align-items:center;gap:12px}
 .workspace-header h2 svg{width:34px;height:34px;color:var(--button)}
 .workspace-header svg,.workspace-card-title svg{pointer-events:none}
 .workspace-header.dragging{cursor:grabbing}.workspace-header.pinned{cursor:default}.workspace-window-actions{display:flex;align-items:center;gap:8px}
@@ -286,9 +287,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .movie-card-import{background:var(--button);color:var(--button-text)}
 .movie-card-import:hover:not(:disabled){background:var(--button-hover)}
 .workspace-header-main :is(#settingsWorkspace,.workspace-utility-toggle){display:flex;align-items:center;gap:7px;padding:7px 11px;font-size:14px;white-space:nowrap;border-color:transparent;background:transparent}
-.workspace-page-actions :is(#settingsWorkspace,.workspace-utility-toggle):is(:hover,[aria-expanded=true]){background:var(--tint)}
+.workspace-header-main :is(#settingsWorkspace,.workspace-utility-toggle):is(:hover,[aria-expanded=true]){background:var(--tint)}
 .workspace-window-actions svg{width:17px;height:17px;flex:none}
-#settingsWorkspace{margin-right:0}
 #pinWorkspace,#closeWorkspace{display:grid;place-items:center;width:32px;height:32px;padding:0;background:transparent;border-color:transparent;color:var(--muted)}#pinWorkspace svg,#closeWorkspace svg{width:16px;height:16px}#pinWorkspace[aria-pressed=true]{color:var(--accent);background:var(--tint)}
 .workspace-body{flex:1;min-width:0;min-height:0;display:flex}
 .tool-pane{display:grid;grid-template-columns:minmax(0,1fr);width:100%;min-width:0;min-height:0}
@@ -305,7 +305,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 #movieImportTaskList:empty,
 .results-frame:has(#subtitleRows:not(:empty),#mediaRows:not([hidden]):not(:empty),#mediaPreview:not(:empty),#subtitleDeletePreview:not([hidden])) .workspace-empty{display:none}
 .results-frame:has(.workspace-empty:not([hidden])):not(:has(#subtitleRows:not(:empty),#mediaRows:not([hidden]):not(:empty),#mediaPreview:not(:empty),#subtitleDeletePreview:not([hidden]))) #subtitleResults{display:none}
-.workspace-utility{position:absolute;z-index:3;top:58px;right:16px;width:min(560px,calc(100% - 20px));height:min(360px,calc(100% - 68px));box-shadow:0 12px 30px #0003}
+.workspace-utility{position:absolute;z-index:3;top:var(--header-height);right:16px;width:min(560px,calc(100% - 20px));height:min(360px,calc(100% - 68px));box-shadow:0 12px 30px #0003}
 .tool-surface{display:flex;flex:1;flex-direction:column;min-width:0;min-height:0;gap:var(--page-gap)}
 .tool-commandbar{flex-shrink:0}
 .panel-actions,.tool-commandbar{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
@@ -422,7 +422,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .episode-menu button{display:block;width:100%;border:none;padding:7px 14px;font-size:14px}
 
 @container(max-height:660px){
-    .workspace-header{height:50px}
+    .box{--header-height:50px}
     .workspace-header h2{font-size:18px}
     .workspace-header h2 svg{width:29px;height:29px}
     .workspace-card-title{padding-block:12px;font-size:16px}
@@ -476,8 +476,9 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
     .workspace-header,.workspace-body{--surface-pad:12px}
 
     .workspace-window-actions{gap:2px}
-    .workspace-header-main{gap:4px}.    .workspace-header-main :is(#settingsWorkspace,.workspace-utility-toggle){padding:5px}.    .workspace-header-main :is(#settingsWorkspace,.workspace-utility-toggle) svg{display:none}
-    .workspace-utility{top:48px}
+    .workspace-header-main{gap:4px}
+    .workspace-header-main :is(#settingsWorkspace,.workspace-utility-toggle){padding:5px}
+    .workspace-header-main :is(#settingsWorkspace,.workspace-utility-toggle) svg{display:none}
     .tool-list-heading{flex-wrap:wrap;gap:5px}
 }
 #subtitlePane{grid-template-columns:180px minmax(0,1fr);grid-template-rows:minmax(0,1fr);background:var(--surface)}
@@ -514,7 +515,6 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 #selectionInfo button:not(#subtitleImportDrop){gap:6px;width:100%;min-width:0;font-size:13px;padding:9px 8px;box-sizing:border-box;overflow:hidden}
 #selectionInfo button span{min-width:0;line-height:1.5;white-space:normal;overflow-wrap:anywhere;text-wrap:balance}
 #workspaceTitle{flex:none}
-.workspace-header .workspace-window-actions{margin-left:auto}
 #subtitlePane .tool-commandbar>.panel-actions{min-width:0;gap:6px}
 #subtitlePane .tool-commandbar button{padding:5px 10px;flex:none}
 #subtitlePane .tool-commandbar #scanMedia{border-color:var(--border);background:var(--surface);color:var(--text)}
@@ -602,7 +602,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         </style><button id="toggle" type="button" title="打开影视整理" aria-label="打开影视整理" aria-haspopup="dialog" aria-expanded="false" aria-controls="toolDialog"></button>
         <div class="workspace-overlay" hidden><div class="box" id="toolDialog" role="dialog" aria-modal="false" aria-labelledby="workspaceTitle" tabindex="-1">
         <header class="workspace-header">
-            <div class="workspace-header-main"><h2 id="workspaceTitle">影视整理</h2>
+            <div class="workspace-header-main">
+                <h2 id="workspaceTitle">影视整理</h2>
                 <div class="workspace-window-actions">
                     <button class="workspace-utility-toggle" type="button" id="openDiagnostics" aria-controls="subtitleDiagnostics" aria-expanded="false">日志</button>
                     <button id="settingsWorkspace" type="button" aria-controls="workspaceSettings" aria-expanded="false">设置</button>
@@ -945,7 +946,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             copy.type = 'button';
             copy.textContent = '复制日志';
             copy.onclick = async () => {
-                const output = [...log.children].map((line) => line.textContent).join('.');
+                const output = [...log.children].map((line) => line.textContent).join('\n');
                 try {
                     await navigator.clipboard.writeText(output);
                     copy.textContent = '已复制';
