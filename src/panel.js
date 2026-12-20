@@ -267,11 +267,10 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .movie-card button{padding:5px 9px;font-size:14px}
 .movie-card-import{background:var(--button);color:var(--button-text)}
 .movie-card-import:hover:not(:disabled){background:var(--button-hover)}
-.workspace-window-actions :is(#settingsWorkspace,.workspace-utility-toggle){display:flex;align-items:center;gap:7px;padding:7px 11px;font-size:14px;white-space:nowrap;border-color:transparent;background:transparent}
-.workspace-window-actions :is(#settingsWorkspace,.workspace-utility-toggle):is(:hover,[aria-expanded=true]){background:var(--tint)}
+.organizer-titlebar :is(#settingsWorkspace,.workspace-utility-toggle){display:flex;align-items:center;gap:7px;padding:7px 11px;font-size:14px;white-space:nowrap;border-color:transparent;background:transparent}
+.organizer-titlebar :is(#settingsWorkspace,.workspace-utility-toggle):is(:hover,[aria-expanded=true]){background:var(--tint)}
 .workspace-window-actions svg{width:17px;height:17px;flex:none}
-#settingsWorkspace{margin-right:9px}
-#settingsWorkspace::after{content:"";position:relative;left:20px;height:18px;width:1px;background:var(--border)}
+#settingsWorkspace{margin-right:0}
 #pinWorkspace,#closeWorkspace{display:grid;place-items:center;width:32px;height:32px;padding:0;background:transparent;border-color:transparent;color:var(--muted)}#pinWorkspace svg,#closeWorkspace svg{width:16px;height:16px}#pinWorkspace[aria-pressed=true]{color:var(--accent);background:var(--tint)}
 .workspace-body{flex:1;min-width:0;min-height:0;display:flex}
 .tool-pane{display:grid;grid-template-columns:minmax(0,1fr);width:100%;min-width:0;min-height:0}
@@ -472,14 +471,24 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
     .workspace-header,.workspace-body{--surface-pad:12px}
 
     .workspace-window-actions{gap:2px}
-    .workspace-window-actions :is(#settingsWorkspace,.workspace-utility-toggle){padding:5px}
-    .workspace-window-actions :is(#settingsWorkspace,.workspace-utility-toggle) svg{display:none}
-    #settingsWorkspace::after{display:none}
+    .organizer-titlebar :is(#settingsWorkspace,.workspace-utility-toggle){padding:5px}
+    .organizer-titlebar :is(#settingsWorkspace,.workspace-utility-toggle) svg{display:none}
     .workspace-utility{top:48px}
     .tool-list-heading{flex-wrap:wrap;gap:5px}
 }
 #subtitlePane{grid-template-columns:180px minmax(0,1fr);grid-template-rows:minmax(0,1fr);background:var(--surface)}
 #subtitlePane>.workspace-card{border:0;border-radius:0;box-shadow:none;grid-column:2;grid-row:1}
+.organizer-titlebar{display:flex;align-items:center;gap:8px;padding:var(--pad) var(--pad) 0}
+.organizer-titlebar .workspace-card-title{margin:0 auto 0 0;padding:0;font-size:18px}
+.organizer-titlebar button{min-height:32px;padding:4px 10px;font-size:13px}
+.organizer-titlebar button svg{width:17px;height:17px;flex:none}
+.subtitle-process-view{min-width:0;min-height:0;overflow:auto;padding:var(--pad)}
+.subtitle-process-heading{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.subtitle-process-heading h3{margin:0 auto 0 0}
+.subtitle-process-heading p{flex:1 1 100%;margin:0;color:var(--muted)}
+.subtitle-process-item{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;align-items:center;gap:8px;padding:10px 12px;background:var(--surface);border:1px solid var(--border);border-radius:9px}
+.subtitle-process-item+.subtitle-process-item{margin-top:7px}
+.subtitle-process-item strong,.subtitle-process-item span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .workspace-sidebar{display:flex;flex-direction:column;min-height:0;gap:5px;padding:var(--pad) 12px;background:var(--panel);border-right:1px solid var(--border);overflow:auto;scrollbar-width:thin}
 .workspace-sidebar small{font-size:12px;color:var(--muted);margin:0 11px 4px}
 .workspace-sidebar button:not(#subtitleImportDrop){display:flex;align-items:center;gap:10px;font-size:14px;background:transparent;border-color:transparent;padding:10px 11px;text-align:left}
@@ -564,7 +573,6 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 #subtitlePane .workspace-sidebar button{padding-inline:5px;font-size:12px;gap:5px}
 .episode-line .source{display:none}
 .episode-line{grid-template-columns:15px 60px minmax(0,1fr) 85px 68px}
-.workspace-header .workspace-movie-search{margin-left:0}
 }
 @container(max-width:680px){
 #subtitlePane .tool-commandbar>.panel-actions{flex:1;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin}
@@ -576,9 +584,11 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .workspace-sidebar .subtitle-import-area{margin:0;padding:0}
 #subtitlePane .workspace-sidebar #subtitleImportDrop{padding:6px}
 .workspace-header h2{font-size:15px}
-.workspace-header .workspace-movie-search button{padding-inline:6px}
-.workspace-header .workspace-movie-search input{padding-left:8px}
-.workspace-header .workspace-movie-search svg{display:none}
+}
+@container(max-width:680px){
+.organizer-titlebar{padding:8px;gap:4px}.organizer-titlebar button{padding-inline:6px}
+.subtitle-process-item{grid-template-columns:minmax(0,1fr) auto;gap:4px 8px}
+.subtitle-process-item strong{grid-column:1}.subtitle-process-item span{grid-column:1}.subtitle-process-item button{grid-column:2;grid-row:1 / span 2}
 }
         </style><button id="toggle" type="button" title="打开影视整理" aria-label="打开影视整理" aria-haspopup="dialog" aria-expanded="false" aria-controls="toolDialog"></button>
         <div class="workspace-overlay" hidden><div class="box" id="toolDialog" role="dialog" aria-modal="false" aria-labelledby="workspaceTitle" tabindex="-1">
@@ -949,21 +959,29 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         const organizer = pane.querySelector('#organizeView');
         const drop = pane.querySelector('.subtitle-import-area');
         if (drop) sidebar.append(drop);
-        header.querySelector('h2').after(movieSearch);
         pane.prepend(sidebar, searchCard);
+        searchCard.prepend(movieSearch);
         const processView = document.createElement('section');
         processView.id = 'subtitleProcessView';
         processView.className = 'workspace-card subtitle-process-view';
         processView.hidden = true;
         processView.innerHTML =
-            '<div class="subtitle-process-empty">' +
+            '<div class="subtitle-process-heading">' +
             '<h3 class="workspace-card-title">字幕处理</h3>' +
-            '<p>调整网盘内已有字幕的时间轴，支持整体提前或延后。</p>' +
-            '<p>先选择网盘中的视频或目录，再开始扫描字幕。</p>' +
+            '<p>扫描当前选区，单选一份字幕调整时间并替换网盘原文件。</p>' +
             '<button id="subtitleProcessStart" type="button">扫描当前选区</button>' +
-            '</div>';
+            '</div><div id="subtitleProcessContent"></div>';
         pane.append(processView);
         const views = [organizer, processView, searchCard];
+        let startSubtitleProcessing = null;
+        let openSubtitleProcessing = null;
+        const organizerTitle = organizer.querySelector('.workspace-card-title');
+        const organizerActions = document.createElement('div');
+        organizerActions.className = 'organizer-titlebar';
+        organizerActions.append(organizerTitle);
+        organizer.prepend(organizerActions);
+        organizerActions.append(root.querySelector('#openDiagnostics'), settingsButton);
+        const showOrganizer = () => showView(organizer);
         const taskBadge = sidebar.querySelector('#taskBadge');
         const tabs = [...searchCard.querySelectorAll('[role="tab"]')];
         const panels = tabs.map((tab) => root.getElementById(tab.getAttribute('aria-controls')));
@@ -1001,6 +1019,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             (view, i) =>
                 (links[i].onclick = () => {
                     showView(view);
+                    if (view === processView) openSubtitleProcessing?.();
                     if (view === searchCard) {
                         selectTab(tabs[0]);
                         movieSearch.querySelector('input').focus();
@@ -1008,8 +1027,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 })
         );
         processView.querySelector('#subtitleProcessStart').onclick = () => {
-            showView(organizer);
-            organizer.querySelector('#scanMedia')?.click();
+            startSubtitleProcessing?.();
         };
         showView(organizer);
         movieSearch.addEventListener('submit', () => {
@@ -1045,7 +1063,14 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 
         const ui = {
             movieSearch,
-            showOrganizer: () => showView(organizer),
+            showOrganizer,
+            showSubtitleProcessing: () => showView(processView),
+            onSubtitleProcessStart: (callback) => {
+                startSubtitleProcessing = callback;
+            },
+            onSubtitleProcessView: (callback) => {
+                openSubtitleProcessing = callback;
+            },
             movieResults,
             movieImportTasks,
             taskBadge,

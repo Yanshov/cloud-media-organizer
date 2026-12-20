@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v3.0
 // @namespace    local.cloud-media-organizer
-// @version      3.0.18
+// @version      3.0.19
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -182,7 +182,7 @@ SOFTWARE.
 */
 (() => {
 	'use strict';
-	const VERSION = '3.0.18';
+	const VERSION = '3.0.19';
 	const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
 	const nativeFetch = /* @__PURE__ */ page.fetch.bind(page);
 	const capture = { token: '' };
@@ -811,11 +811,10 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .movie-card button{padding:5px 9px;font-size:14px}
 .movie-card-import{background:var(--button);color:var(--button-text)}
 .movie-card-import:hover:not(:disabled){background:var(--button-hover)}
-.workspace-window-actions :is(#settingsWorkspace,.workspace-utility-toggle){display:flex;align-items:center;gap:7px;padding:7px 11px;font-size:14px;white-space:nowrap;border-color:transparent;background:transparent}
-.workspace-window-actions :is(#settingsWorkspace,.workspace-utility-toggle):is(:hover,[aria-expanded=true]){background:var(--tint)}
+.organizer-titlebar :is(#settingsWorkspace,.workspace-utility-toggle){display:flex;align-items:center;gap:7px;padding:7px 11px;font-size:14px;white-space:nowrap;border-color:transparent;background:transparent}
+.organizer-titlebar :is(#settingsWorkspace,.workspace-utility-toggle):is(:hover,[aria-expanded=true]){background:var(--tint)}
 .workspace-window-actions svg{width:17px;height:17px;flex:none}
-#settingsWorkspace{margin-right:9px}
-#settingsWorkspace::after{content:"";position:relative;left:20px;height:18px;width:1px;background:var(--border)}
+#settingsWorkspace{margin-right:0}
 #pinWorkspace,#closeWorkspace{display:grid;place-items:center;width:32px;height:32px;padding:0;background:transparent;border-color:transparent;color:var(--muted)}#pinWorkspace svg,#closeWorkspace svg{width:16px;height:16px}#pinWorkspace[aria-pressed=true]{color:var(--accent);background:var(--tint)}
 .workspace-body{flex:1;min-width:0;min-height:0;display:flex}
 .tool-pane{display:grid;grid-template-columns:minmax(0,1fr);width:100%;min-width:0;min-height:0}
@@ -1016,14 +1015,24 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
     .workspace-header,.workspace-body{--surface-pad:12px}
 
     .workspace-window-actions{gap:2px}
-    .workspace-window-actions :is(#settingsWorkspace,.workspace-utility-toggle){padding:5px}
-    .workspace-window-actions :is(#settingsWorkspace,.workspace-utility-toggle) svg{display:none}
-    #settingsWorkspace::after{display:none}
+    .organizer-titlebar :is(#settingsWorkspace,.workspace-utility-toggle){padding:5px}
+    .organizer-titlebar :is(#settingsWorkspace,.workspace-utility-toggle) svg{display:none}
     .workspace-utility{top:48px}
     .tool-list-heading{flex-wrap:wrap;gap:5px}
 }
 #subtitlePane{grid-template-columns:180px minmax(0,1fr);grid-template-rows:minmax(0,1fr);background:var(--surface)}
 #subtitlePane>.workspace-card{border:0;border-radius:0;box-shadow:none;grid-column:2;grid-row:1}
+.organizer-titlebar{display:flex;align-items:center;gap:8px;padding:var(--pad) var(--pad) 0}
+.organizer-titlebar .workspace-card-title{margin:0 auto 0 0;padding:0;font-size:18px}
+.organizer-titlebar button{min-height:32px;padding:4px 10px;font-size:13px}
+.organizer-titlebar button svg{width:17px;height:17px;flex:none}
+.subtitle-process-view{min-width:0;min-height:0;overflow:auto;padding:var(--pad)}
+.subtitle-process-heading{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.subtitle-process-heading h3{margin:0 auto 0 0}
+.subtitle-process-heading p{flex:1 1 100%;margin:0;color:var(--muted)}
+.subtitle-process-item{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;align-items:center;gap:8px;padding:10px 12px;background:var(--surface);border:1px solid var(--border);border-radius:9px}
+.subtitle-process-item+.subtitle-process-item{margin-top:7px}
+.subtitle-process-item strong,.subtitle-process-item span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .workspace-sidebar{display:flex;flex-direction:column;min-height:0;gap:5px;padding:var(--pad) 12px;background:var(--panel);border-right:1px solid var(--border);overflow:auto;scrollbar-width:thin}
 .workspace-sidebar small{font-size:12px;color:var(--muted);margin:0 11px 4px}
 .workspace-sidebar button:not(#subtitleImportDrop){display:flex;align-items:center;gap:10px;font-size:14px;background:transparent;border-color:transparent;padding:10px 11px;text-align:left}
@@ -1108,7 +1117,6 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 #subtitlePane .workspace-sidebar button{padding-inline:5px;font-size:12px;gap:5px}
 .episode-line .source{display:none}
 .episode-line{grid-template-columns:15px 60px minmax(0,1fr) 85px 68px}
-.workspace-header .workspace-movie-search{margin-left:0}
 }
 @container(max-width:680px){
 #subtitlePane .tool-commandbar>.panel-actions{flex:1;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin}
@@ -1120,9 +1128,11 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .workspace-sidebar .subtitle-import-area{margin:0;padding:0}
 #subtitlePane .workspace-sidebar #subtitleImportDrop{padding:6px}
 .workspace-header h2{font-size:15px}
-.workspace-header .workspace-movie-search button{padding-inline:6px}
-.workspace-header .workspace-movie-search input{padding-left:8px}
-.workspace-header .workspace-movie-search svg{display:none}
+}
+@container(max-width:680px){
+.organizer-titlebar{padding:8px;gap:4px}.organizer-titlebar button{padding-inline:6px}
+.subtitle-process-item{grid-template-columns:minmax(0,1fr) auto;gap:4px 8px}
+.subtitle-process-item strong{grid-column:1}.subtitle-process-item span{grid-column:1}.subtitle-process-item button{grid-column:2;grid-row:1 / span 2}
 }
         </style><button id="toggle" type="button" title="打开影视整理" aria-label="打开影视整理" aria-haspopup="dialog" aria-expanded="false" aria-controls="toolDialog"></button>
         <div class="workspace-overlay" hidden><div class="box" id="toolDialog" role="dialog" aria-modal="false" aria-labelledby="workspaceTitle" tabindex="-1">
@@ -1477,16 +1487,25 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 			const organizer = pane.querySelector('#organizeView');
 			const drop = pane.querySelector('.subtitle-import-area');
 			if (drop) sidebar.append(drop);
-			header.querySelector('h2').after(movieSearch);
 			pane.prepend(sidebar, searchCard);
+			searchCard.prepend(movieSearch);
 			const processView = document.createElement('section');
 			processView.id = 'subtitleProcessView';
 			processView.className = 'workspace-card subtitle-process-view';
 			processView.hidden = true;
 			processView.innerHTML =
-				'<div class="subtitle-process-empty"><h3 class="workspace-card-title">字幕处理</h3><p>调整网盘内已有字幕的时间轴，支持整体提前或延后。</p><p>先选择网盘中的视频或目录，再开始扫描字幕。</p><button id="subtitleProcessStart" type="button">扫描当前选区</button></div>';
+				'<div class="subtitle-process-heading"><h3 class="workspace-card-title">字幕处理</h3><p>扫描当前选区，单选一份字幕调整时间并替换网盘原文件。</p><button id="subtitleProcessStart" type="button">扫描当前选区</button></div><div id="subtitleProcessContent"></div>';
 			pane.append(processView);
 			const views = [organizer, processView, searchCard];
+			let startSubtitleProcessing = null;
+			let openSubtitleProcessing = null;
+			const organizerTitle = organizer.querySelector('.workspace-card-title');
+			const organizerActions = document.createElement('div');
+			organizerActions.className = 'organizer-titlebar';
+			organizerActions.append(organizerTitle);
+			organizer.prepend(organizerActions);
+			organizerActions.append(root.querySelector('#openDiagnostics'), settingsButton);
+			const showOrganizer = () => showView(organizer);
 			const taskBadge = sidebar.querySelector('#taskBadge');
 			const tabs = [...searchCard.querySelectorAll('[role="tab"]')];
 			const panels = tabs.map((tab) => root.getElementById(tab.getAttribute('aria-controls')));
@@ -1524,6 +1543,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 				(view, i) =>
 					(links[i].onclick = () => {
 						showView(view);
+						if (view === processView) openSubtitleProcessing?.();
 						if (view === searchCard) {
 							selectTab(tabs[0]);
 							movieSearch.querySelector('input').focus();
@@ -1531,8 +1551,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 					})
 			);
 			processView.querySelector('#subtitleProcessStart').onclick = () => {
-				showView(organizer);
-				organizer.querySelector('#scanMedia')?.click();
+				startSubtitleProcessing?.();
 			};
 			showView(organizer);
 			movieSearch.addEventListener('submit', () => {
@@ -1567,7 +1586,14 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 			const elements = /* @__PURE__ */ new Map();
 			const ui = {
 				movieSearch,
-				showOrganizer: () => showView(organizer),
+				showOrganizer,
+				showSubtitleProcessing: () => showView(processView),
+				onSubtitleProcessStart: (callback) => {
+					startSubtitleProcessing = callback;
+				},
+				onSubtitleProcessView: (callback) => {
+					openSubtitleProcessing = callback;
+				},
 				movieResults,
 				movieImportTasks,
 				taskBadge,
@@ -7580,6 +7606,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 			flow.requestRender();
 		};
 		ui.get('scanMedia').onclick = () => flow.run(scan, true);
+		flow.scanCurrentSelection = () => flow.run(scan, true);
 		async function scan() {
 			flow.reset();
 			invalidate();
@@ -14758,14 +14785,69 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				? row.subtitles.filter((sub) => SUBTITLE_SHIFT_FORMAT.test(sub.name) && !pendingDeletes.has(String(sub.id)))
 				: [];
 		const results = ui.get('subtitleResults'),
-			host = ui.get('subtitleRows');
-		const openShift = (row) => {
+			host = ui.get('subtitleRows'),
+			processHost = ui.get('subtitleProcessContent');
+		const renderSubtitleProcessing = () => {
+			processHost.replaceChildren();
+			if (checkedScope === null) {
+				const empty = document.createElement('p');
+				empty.textContent = '扫描当前网盘选区后，可以选择单份字幕调整时间。';
+				processHost.append(empty);
+				return;
+			}
+			const supported = inventory.flatMap((row) => shiftable(row).map((sub) => ({ row, sub })));
+			if (!supported.length) {
+				const empty = document.createElement('p');
+				empty.textContent = '当前选区没有可调整的外置字幕。';
+				processHost.append(empty);
+				return;
+			}
+			for (const { row, sub } of supported) {
+				const item = document.createElement('article');
+				item.className = 'subtitle-process-item';
+				const video = document.createElement('strong');
+				video.textContent = row.node.name;
+				video.title = row.path;
+				const file = document.createElement('span');
+				file.textContent = sub.name;
+				file.title = row.path.slice(0, row.path.lastIndexOf('/') + 1) + sub.name;
+				const adjust = document.createElement('button');
+				adjust.type = 'button';
+				adjust.textContent = '调整时间';
+				adjust.disabled = busy;
+				adjust.onclick = () => openShift(row, sub);
+				item.append(video, file, adjust);
+				processHost.append(item);
+			}
+		};
+		const openShift = (row, selectedSubtitle) => {
 			const files = shiftable(row);
 			if (busy || !files.length) return;
 			clearDeletePreview();
-			shiftDraft = { row, files, sub: files[0], seconds: '0', scrollTop: results.scrollTop };
-			render();
-			host.querySelector('[data-subtitle-focus="shift-seconds"]')?.focus();
+			shiftDraft = {
+				row,
+				files,
+				sub: selectedSubtitle && files.includes(selectedSubtitle) ? selectedSubtitle : files[0],
+				seconds: '0',
+				scrollTop: results.scrollTop,
+			};
+			ui.showSubtitleProcessing();
+			showShift(
+				(control, key) => {
+					control.dataset.subtitleFocus = key;
+				},
+				(box, label, key, click) => {
+					const button = document.createElement('button');
+					button.type = 'button';
+					button.textContent = label;
+					button.dataset.subtitleFocus = key;
+					button.disabled = busy;
+					button.onclick = click;
+					box.append(button);
+					return button;
+				}
+			);
+			processHost.querySelector('[data-subtitle-focus="shift-seconds"]')?.focus();
 		};
 		const showShift = (trackFocus, addButton) => {
 			const draft = shiftDraft;
@@ -14827,13 +14909,35 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			confirm.disabled = busy || !preview;
 			addButton(actions, '返回结果', 'shift-back', () => {
 				shiftDraft = null;
-				render();
-				results.scrollTop = draft.scrollTop;
+				renderSubtitleProcessing();
 			});
 			offset.oninput = select.onchange = change;
 			box.append(heading, label, controls, summary, actions);
-			host.append(box);
+			processHost.replaceChildren(box);
 		};
+		const renderShiftDraft = () =>
+			showShift(
+				(control, key) => {
+					control.dataset.subtitleFocus = key;
+				},
+				(box, label, key, click) => {
+					const button = document.createElement('button');
+					button.type = 'button';
+					button.textContent = label;
+					button.dataset.subtitleFocus = key;
+					button.disabled = busy;
+					button.onclick = click;
+					box.append(button);
+					return button;
+				}
+			);
+		ui.onSubtitleProcessView(() => (shiftDraft ? renderShiftDraft() : renderSubtitleProcessing()));
+		ui.onSubtitleProcessStart(async () => {
+			shiftDraft = null;
+			renderSubtitleProcessing();
+			await flow.scanCurrentSelection?.();
+			renderSubtitleProcessing();
+		});
 		const showImport = (trackFocus, addButton) => {
 			const draft = importDraft;
 			const box = document.createElement('section');
@@ -15079,8 +15183,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				return item;
 			};
 			episodeMenu.replaceChildren(
-				...(videoState(row).canSearch ? [make('另找字幕', () => runSubtitleSearch(row))] : []),
-				...(shiftable(row).length ? [make('调整字幕时间', () => openShift(row))] : []),
+				make('另找字幕', () => runSubtitleSearch(row)),
 				make('复制文件名', async () => {
 					try {
 						await navigator.clipboard.writeText(row.node.name);
@@ -15215,14 +15318,12 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 								? '重新查找'
 								: '查找字幕'
 						: '';
-					const canShift = shiftable(row).length > 0;
 					const signature = JSON.stringify([
 						i,
 						state,
 						reason,
 						source,
 						actionText,
-						canShift,
 						english,
 						busy,
 						allowed.has(row),
@@ -15256,14 +15357,12 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 					const badge = make(line, 'span', english || label, 'state' + (state === 'complete' ? ' done' : ''));
 					badge.title = reason ? safeDiagnostic(reason) : label;
 					make(line, 'span', source, 'source').title = source;
-					if (canSearch || canShift) {
-						const more = (canShift || state === 'complete') && !!episodeMenu.showPopover;
-						const title = canShift ? (more ? '字幕操作' : '调整字幕时间') : actionText;
-						const action = make(line, 'button', more ? '···' : canShift ? '调整时间' : actionText);
-						action.title = title;
-						action.setAttribute('aria-label', id + ' ' + title);
+					if (canSearch) {
+						const more = state === 'complete' && !!episodeMenu.showPopover;
+						const action = make(line, 'button', more ? '···' : actionText);
+						action.title = actionText;
+						action.setAttribute('aria-label', id + ' ' + actionText);
 						if (more) action.dataset.more = 'true';
-						else if (canShift) action.dataset.shift = 'true';
 						action.type = 'button';
 						action.disabled = busy;
 						action.dataset.index = i;
@@ -15327,8 +15426,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				if (target.dataset.more) {
 					const row = entries[target.dataset.index].row;
 					episodeActions(target, row);
-				} else if (target.dataset.shift) openShift(entries[target.dataset.index].row);
-				else runSubtitleSearch(entries[target.dataset.index].row);
+				} else runSubtitleSearch(entries[target.dataset.index].row);
 			};
 			draw(saved?.filter && count(saved.filter) ? saved.filter : '');
 		}
@@ -15433,8 +15531,6 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				}
 				item.append(text);
 				if (pending) return item;
-				if (mode !== 'delete' && shiftable(row).length)
-					addButton(item, '调整字幕时间', JSON.stringify(['shift', row.node.id]), () => openShift(row));
 				if (mode === 'delete')
 					for (const sub of row.subtitles) {
 						if (row.embedded?.chinese) break;
@@ -15474,9 +15570,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				jump.append(label);
 			}
 			if (seasonView && !groups.has(seasonView.key)) seasonView = null;
-			if (shiftDraft) {
-				showShift(trackFocus, addButton);
-			} else if (importDraft) {
+			if (importDraft) {
 				showImport(trackFocus, addButton);
 			} else if (seasonView) {
 				const { key } = seasonView;
@@ -15751,6 +15845,8 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				ui.get(id).disabled = value;
 			const stop = ui.get('stopSubtitles');
 			stop.hidden = stop.disabled = !value || !stoppable;
+			ui.get('subtitleProcessStart').disabled = value;
+			for (const control of processHost.querySelectorAll('button, input, select')) control.disabled = value;
 			flow.requestRender();
 		};
 		flow.controls.push(updateControls);
@@ -16672,6 +16768,8 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 					const message = ['已替换 · ' + subtitle.name, warning, verificationWarning].filter(Boolean).join(' · ');
 					status(message);
 					diag('字幕时间调整', message);
+					renderSubtitleProcessing();
+					render();
 				} catch (error) {
 					draft.preview = null;
 					if (error.replacementPending) {

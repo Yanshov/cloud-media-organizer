@@ -1406,6 +1406,7 @@ function initMediaOrganizer(flow) {
         flow.requestRender();
     };
     ui.get('scanMedia').onclick = () => flow.run(scan, true);
+    flow.scanCurrentSelection = () => flow.run(scan, true);
     async function scan() {
         flow.reset();
         invalidate();

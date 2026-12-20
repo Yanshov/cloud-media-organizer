@@ -1030,14 +1030,69 @@ function initSubtitles(flow) {
               )
             : [];
     const results = ui.get('subtitleResults'),
-        host = ui.get('subtitleRows');
-    const openShift = (row) => {
+        host = ui.get('subtitleRows'),
+        processHost = ui.get('subtitleProcessContent');
+    const renderSubtitleProcessing = () => {
+        processHost.replaceChildren();
+        if (checkedScope === null) {
+            const empty = document.createElement('p');
+            empty.textContent = '扫描当前网盘选区后，可以选择单份字幕调整时间。';
+            processHost.append(empty);
+            return;
+        }
+        const supported = inventory.flatMap((row) => shiftable(row).map((sub) => ({ row, sub })));
+        if (!supported.length) {
+            const empty = document.createElement('p');
+            empty.textContent = '当前选区没有可调整的外置字幕。';
+            processHost.append(empty);
+            return;
+        }
+        for (const { row, sub } of supported) {
+            const item = document.createElement('article');
+            item.className = 'subtitle-process-item';
+            const video = document.createElement('strong');
+            video.textContent = row.node.name;
+            video.title = row.path;
+            const file = document.createElement('span');
+            file.textContent = sub.name;
+            file.title = row.path.slice(0, row.path.lastIndexOf('/') + 1) + sub.name;
+            const adjust = document.createElement('button');
+            adjust.type = 'button';
+            adjust.textContent = '调整时间';
+            adjust.disabled = busy;
+            adjust.onclick = () => openShift(row, sub);
+            item.append(video, file, adjust);
+            processHost.append(item);
+        }
+    };
+    const openShift = (row, selectedSubtitle) => {
         const files = shiftable(row);
         if (busy || !files.length) return;
         clearDeletePreview();
-        shiftDraft = { row, files, sub: files[0], seconds: '0', scrollTop: results.scrollTop };
-        render();
-        host.querySelector('[data-subtitle-focus="shift-seconds"]')?.focus();
+        shiftDraft = {
+            row,
+            files,
+            sub: selectedSubtitle && files.includes(selectedSubtitle) ? selectedSubtitle : files[0],
+            seconds: '0',
+            scrollTop: results.scrollTop,
+        };
+        ui.showSubtitleProcessing();
+        showShift(
+            (control, key) => {
+                control.dataset.subtitleFocus = key;
+            },
+            (box, label, key, click) => {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.textContent = label;
+                button.dataset.subtitleFocus = key;
+                button.disabled = busy;
+                button.onclick = click;
+                box.append(button);
+                return button;
+            }
+        );
+        processHost.querySelector('[data-subtitle-focus="shift-seconds"]')?.focus();
     };
     const showShift = (trackFocus, addButton) => {
         const draft = shiftDraft;
@@ -1102,13 +1157,35 @@ function initSubtitles(flow) {
         confirm.disabled = busy || !preview;
         addButton(actions, '返回结果', 'shift-back', () => {
             shiftDraft = null;
-            render();
-            results.scrollTop = draft.scrollTop;
+            renderSubtitleProcessing();
         });
         offset.oninput = select.onchange = change;
         box.append(heading, label, controls, summary, actions);
-        host.append(box);
+        processHost.replaceChildren(box);
     };
+    const renderShiftDraft = () =>
+        showShift(
+            (control, key) => {
+                control.dataset.subtitleFocus = key;
+            },
+            (box, label, key, click) => {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.textContent = label;
+                button.dataset.subtitleFocus = key;
+                button.disabled = busy;
+                button.onclick = click;
+                box.append(button);
+                return button;
+            }
+        );
+    ui.onSubtitleProcessView(() => (shiftDraft ? renderShiftDraft() : renderSubtitleProcessing()));
+    ui.onSubtitleProcessStart(async () => {
+        shiftDraft = null;
+        renderSubtitleProcessing();
+        await flow.scanCurrentSelection?.();
+        renderSubtitleProcessing();
+    });
     /** Renders the import controls above the subtitle list and pairs row actions with their entries. */
     const showImport = (trackFocus, addButton) => {
         const draft = importDraft;
@@ -1377,8 +1454,7 @@ function initSubtitles(flow) {
             return item;
         };
         episodeMenu.replaceChildren(
-            ...(videoState(row).canSearch ? [make('另找字幕', () => runSubtitleSearch(row))] : []),
-            ...(shiftable(row).length ? [make('调整字幕时间', () => openShift(row))] : []),
+            make('另找字幕', () => runSubtitleSearch(row)),
             make('复制文件名', async () => {
                 try {
                     await navigator.clipboard.writeText(row.node.name);
@@ -1530,14 +1606,12 @@ function initSubtitles(flow) {
                           ? '重新查找'
                           : '查找字幕'
                     : '';
-                const canShift = shiftable(row).length > 0;
                 const signature = JSON.stringify([
                     i,
                     state,
                     reason,
                     source,
                     actionText,
-                    canShift,
                     english,
                     busy,
                     allowed.has(row),
@@ -1576,14 +1650,12 @@ function initSubtitles(flow) {
                 );
                 badge.title = reason ? safeDiagnostic(reason) : label;
                 make(line, 'span', source, 'source').title = source;
-                if (canSearch || canShift) {
-                    const more = (canShift || state === 'complete') && !!episodeMenu.showPopover;
-                    const title = canShift ? (more ? '字幕操作' : '调整字幕时间') : actionText;
-                    const action = make(line, 'button', more ? '···' : canShift ? '调整时间' : actionText);
-                    action.title = title;
-                    action.setAttribute('aria-label', id + ' ' + title);
+                if (canSearch) {
+                    const more = state === 'complete' && !!episodeMenu.showPopover;
+                    const action = make(line, 'button', more ? '···' : actionText);
+                    action.title = actionText;
+                    action.setAttribute('aria-label', id + ' ' + actionText);
                     if (more) action.dataset.more = 'true';
-                    else if (canShift) action.dataset.shift = 'true';
                     action.type = 'button';
                     action.disabled = busy;
                     action.dataset.index = i;
@@ -1653,8 +1725,7 @@ function initSubtitles(flow) {
             if (target.dataset.more) {
                 const row = entries[target.dataset.index].row;
                 episodeActions(target, row);
-            } else if (target.dataset.shift) openShift(entries[target.dataset.index].row);
-            else runSubtitleSearch(entries[target.dataset.index].row);
+            } else runSubtitleSearch(entries[target.dataset.index].row);
         };
         draw(saved?.filter && count(saved.filter) ? saved.filter : '');
     }
@@ -1760,8 +1831,6 @@ function initSubtitles(flow) {
             }
             item.append(text);
             if (pending) return item;
-            if (mode !== 'delete' && shiftable(row).length)
-                addButton(item, '调整字幕时间', JSON.stringify(['shift', row.node.id]), () => openShift(row));
             if (mode === 'delete')
                 for (const sub of row.subtitles) {
                     if (row.embedded?.chinese) break;
@@ -1807,9 +1876,7 @@ function initSubtitles(flow) {
             jump.append(label);
         }
         if (seasonView && !groups.has(seasonView.key)) seasonView = null;
-        if (shiftDraft) {
-            showShift(trackFocus, addButton);
-        } else if (importDraft) {
+        if (importDraft) {
             showImport(trackFocus, addButton);
         } else if (seasonView) {
             const { key } = seasonView;
@@ -2118,6 +2185,8 @@ function initSubtitles(flow) {
             ui.get(id).disabled = value;
         const stop = ui.get('stopSubtitles');
         stop.hidden = stop.disabled = !value || !stoppable;
+        ui.get('subtitleProcessStart').disabled = value;
+        for (const control of processHost.querySelectorAll('button, input, select')) control.disabled = value;
         flow.requestRender();
     };
     flow.controls.push(updateControls);
@@ -3137,6 +3206,8 @@ function initSubtitles(flow) {
                     .join(' · ');
                 status(message);
                 diag('字幕时间调整', message);
+                renderSubtitleProcessing();
+                render();
             } catch (error) {
                 draft.preview = null;
                 if (error.replacementPending) {
