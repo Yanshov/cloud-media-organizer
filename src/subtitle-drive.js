@@ -429,6 +429,10 @@ function subtitleDrive(context, wait = sleep) {
         )
             throw new Error('视频已移动、改名或内容变化，请重新查找字幕');
     };
+    const uniqueName = (nodes, name) => {
+        const matches = nodes.filter((node) => mediaDestinationKey(node.name) === mediaDestinationKey(name));
+        return matches.length === 1 && matches[0].name === name ? matches[0] : null;
+    };
     const readReconciliationDirectory = sharePendingDirectoryReads();
     const reconcile = async (row, progress = () => {}, check = () => {}) => {
         const pending = pendingFor(row),
@@ -583,6 +587,130 @@ function subtitleDrive(context, wait = sleep) {
                     message: '未读取到 MKV 字幕轨：' + error.message,
                 };
             }
+        },
+        async replaceSubtitle(row, original, before, after, progress, check) {
+            const parentId = original.parentId ?? row.node.parentId;
+            const anchor = { node: { ...original, parentId } };
+            const oldHash = subtitleMd5(before);
+            const newHash = subtitleMd5(after);
+            if (!SUBTITLE_SHIFT_FORMAT.test(original.name) || oldHash === newHash)
+                throw new Error('没有可替换的字幕内容');
+            const temporary = `cmo-shift-${original.id}-${newHash.slice(0, 16)}.tmp`;
+            const backup = `cmo-original-${original.id}-${oldHash.slice(0, 16)}.tmp`;
+            const readFolder = () => list(anchor, progress, check);
+            const sameFile = async (nodes, id, name, bytes, hash) => {
+                const node = uniqueName(nodes, name);
+                return node && node.id === id && (await sameContent(node, bytes, hash, progress, check))
+                    ? node
+                    : null;
+            };
+            const hasName = (nodes, name) =>
+                nodes.some((node) => mediaDestinationKey(node.name) === mediaDestinationKey(name));
+            const verifyOriginal = async (nodes) => {
+                const siblings =
+                    String(parentId) === String(row.node.parentId) ? nodes : await list(row, progress, check);
+                validateVideo(row, siblings);
+                if (
+                    !(await sameFile(nodes, original.id, original.name, before, oldHash)) ||
+                    hasName(nodes, backup)
+                )
+                    throw new Error('原字幕已变化或已有替换备份，请重新检查目录');
+            };
+            const rename = async (id, from, to) => {
+                check();
+                let error;
+                try {
+                    await post('/userres/v1/file/rename', { fileId: id, newName: to });
+                } catch (failure) {
+                    if (isFatalDriveError(failure)) throw failure;
+                    error = failure;
+                }
+                for (let attempt = 0; attempt < 5; attempt++) {
+                    if (attempt) await wait(400);
+                    const nodes = await readFolder();
+                    if (uniqueName(nodes, to)?.id === id && !hasName(nodes, from)) return nodes;
+                }
+                throw error || new Error('未能确认网盘重命名结果：' + to);
+            };
+            await verifyOriginal(await readFolder());
+            progress('上传并核验调整后的字幕');
+            const staged = await this.save(anchor, temporary, after, progress, check);
+            const stagedNodes = await readFolder();
+            await verifyOriginal(stagedNodes);
+            if (!(await sameFile(stagedNodes, staged.id, temporary, after, newHash)))
+                throw new Error('临时字幕未通过核验，原字幕待重新检查');
+            const verifiedResult = async (nodes) => sameFile(nodes, staged.id, original.name, after, newHash);
+            let replacement;
+            try {
+                progress('备份原字幕并切换文件名');
+                const renamed = await rename(original.id, original.name, backup);
+                if (
+                    !(await sameFile(renamed, original.id, backup, before, oldHash)) ||
+                    !(await sameFile(renamed, staged.id, temporary, after, newHash))
+                )
+                    throw new Error('原字幕备份或临时字幕已变化');
+                const promoted = await rename(staged.id, temporary, original.name);
+                replacement = await verifiedResult(promoted);
+                if (!replacement) throw new Error('替换后的字幕内容未通过核验');
+            } catch (error) {
+                let restored = false;
+                try {
+                    const nodes = await readFolder();
+                    replacement = await verifiedResult(nodes);
+                    if (!replacement) {
+                        if (
+                            !hasName(nodes, original.name) &&
+                            (await sameFile(nodes, original.id, backup, before, oldHash))
+                        ) {
+                            const recovered = await rename(original.id, backup, original.name);
+                            restored = !!(await sameFile(
+                                recovered,
+                                original.id,
+                                original.name,
+                                before,
+                                oldHash
+                            ));
+                        } else {
+                            restored = !!(await sameFile(nodes, original.id, original.name, before, oldHash));
+                        }
+                    }
+                } catch {
+                    // Keep both file IDs available when network or account state prevents recovery.
+                }
+                if (!replacement)
+                    throw Object.assign(
+                        new Error(
+                            error.message +
+                                (restored ? '；原字幕仍在原位置' : '；请核对原文件和备份 ' + backup) +
+                                '；临时文件 ' +
+                                temporary
+                        ),
+                        { replacementPending: !restored }
+                    );
+            }
+            replacement = { ...original, ...replacement, parentId, md5: newHash };
+            const warnings = [];
+            try {
+                progress('核验同名字幕并将原件移入回收站');
+                const nodes = await readFolder();
+                if (!(await verifiedResult(nodes)))
+                    throw Object.assign(new Error('同名字幕已变化；原字幕备份 ' + backup), {
+                        replacementPending: true,
+                    });
+                const backupFile = await sameFile(nodes, original.id, backup, before, oldHash);
+                if (!backupFile) throw new Error('无法确认原字幕备份');
+                await removeGuangyaNode({ ...backupFile, parentId }, source, post, wait, () => {});
+            } catch (error) {
+                if (error.replacementPending) throw error;
+                warnings.push('原字幕回收待核对：' + backup + ' · ' + error.message);
+            }
+            try {
+                history?.link(row, replacement, original.language, original.suffix);
+                verified.forget(original);
+            } catch (error) {
+                warnings.push('字幕关联记录更新失败：' + error.message);
+            }
+            return { subtitle: replacement, warning: warnings.join(' · ') };
         },
         async save(
             row,

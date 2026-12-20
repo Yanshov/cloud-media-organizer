@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v3.0
 // @namespace    local.cloud-media-organizer
-// @version      3.0.17
+// @version      3.0.18
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -182,7 +182,7 @@ SOFTWARE.
 */
 (() => {
 	'use strict';
-	const VERSION = '3.0.17';
+	const VERSION = '3.0.18';
 	const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
 	const nativeFetch = /* @__PURE__ */ page.fetch.bind(page);
 	const capture = { token: '' };
@@ -10227,6 +10227,140 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			!!parsed.standalone,
 		]);
 	}
+	const SUBTITLE_SHIFT_FORMAT = /\.(srt|ass|ssa|vtt)$/i;
+	function shiftSubtitleTime(bytes, ext, seconds) {
+		if (!SUBTITLE_SHIFT_FORMAT.test('.' + ext)) throw new Error('只支持 SRT、ASS、SSA、VTT');
+		const ass = ext === 'ass' || ext === 'ssa';
+		const unit = ass ? 10 : 1;
+		const offset = Math.sign(seconds) * Math.round((Math.abs(seconds) * 1e3) / unit) * unit;
+		if (!Number.isSafeInteger(offset) || !offset)
+			throw new Error('请输入有效的非零秒数（' + (ass ? '最小 0.01 秒' : '最小 0.001 秒') + '）');
+		if (!bytes.length || bytes.length > SUBTITLE_LIMIT) throw new Error('字幕为空或超过 16 MiB');
+		const { text, encoding } = subtitleDecode(bytes);
+		const format = (ms, original) => {
+			const hours = Math.floor(ms / 36e5);
+			const pad = (value, width = 2) => String(value).padStart(width, '0');
+			const clock = pad(Math.floor(ms / 6e4) % 60) + ':' + pad(Math.floor(ms / 1e3) % 60);
+			const minuteOnly = ext === 'vtt' && !hours && original.split(':').length === 2;
+			const prefix = minuteOnly ? '' : pad(hours, ass ? 1 : 2) + ':';
+			const fraction = ass ? pad(Math.floor((ms % 1e3) / 10)) : pad(ms % 1e3, 3);
+			return prefix + clock + (original.includes(',') ? ',' : '.') + fraction;
+		};
+		const read = (stamp) => {
+			const parsed = subtitleTimestamp(stamp, ext);
+			const ms = Math.round(parsed.time * 1e3);
+			if (parsed.issue || !Number.isSafeInteger(ms)) throw new Error('字幕时间轴异常，请检查源文件');
+			return ms;
+		};
+		const shift = (ms) => {
+			const result2 = ms + offset;
+			if (!Number.isSafeInteger(result2)) throw new Error('偏移后的时间超出范围');
+			return result2;
+		};
+		let first,
+			count = 0,
+			clipped = 0,
+			removed = 0;
+		const adjust = (start, end) => {
+			const before = read(start),
+				until = read(end);
+			if (until < before) throw new Error('字幕的结束时间早于开始时间');
+			const next = shift(before),
+				last = shift(until);
+			if (last <= 0) {
+				removed++;
+				return null;
+			}
+			const from = Math.max(0, next);
+			const times = [format(from, start), format(last, end)];
+			if (next < 0) clipped++;
+			first ?? (first = { before: [start, end], after: times });
+			count++;
+			return { times, from, last };
+		};
+		let output;
+		if (ass) {
+			let inEvents = false;
+			let fields = ['layer', 'start', 'end', 'style', 'name', 'marginl', 'marginr', 'marginv', 'effect', 'text'];
+			const lines = text.split(/(\r\n|\n|\r)/);
+			for (let index = 0; index < lines.length; index += 2) {
+				const line = lines[index];
+				if (/^\s*\[/.test(line)) inEvents = /^\s*\[Events\]\s*$/i.test(line);
+				if (!inEvents) continue;
+				const match = /^(\s*(Format|Dialogue|Comment|Picture|Sound|Movie|Command)\s*:\s*)(.*)$/i.exec(line);
+				if (!match) continue;
+				const values = match[3].split(',');
+				if (match[2].toLowerCase() === 'format') {
+					fields = values.map((value) => value.trim().toLowerCase());
+					continue;
+				}
+				const start = fields.indexOf('start'),
+					end = fields.indexOf('end'),
+					content = fields.indexOf('text');
+				if (content >= 0 && values.length > fields.length)
+					values.splice(
+						content,
+						values.length - fields.length + 1,
+						values.slice(content, values.length - (fields.length - content - 1)).join(',')
+					);
+				if (
+					start < 0 ||
+					end < 0 ||
+					fields.lastIndexOf('start') !== start ||
+					fields.lastIndexOf('end') !== end ||
+					values.length !== fields.length
+				)
+					throw new Error('ASS/SSA 事件缺少有效的时间字段');
+				const adjusted = adjust(values[start].trim(), values[end].trim());
+				if (!adjusted) {
+					lines[index] = '';
+					if (index + 1 < lines.length) lines[index + 1] = '';
+					continue;
+				}
+				for (const [field, timestamp] of [
+					[start, adjusted.times[0]],
+					[end, adjusted.times[1]],
+				])
+					values[field] = values[field].replace(/\S+/, timestamp);
+				lines[index] = match[1] + values.join(',');
+			}
+			output = lines.join('');
+		} else {
+			if (ext === 'vtt' && !/^WEBVTT(?:[ \t\r\n]|$)/.test(text)) throw new Error('WebVTT 缺少文件头');
+			const blocks = text.split(/(\r?\n[ \t]*(?:\r?\n[ \t]*)+|\r[ \t]*(?:\r[ \t]*)+)/);
+			for (let index = 0; index < blocks.length; index += 2) {
+				const lines = blocks[index].split(/(\r\n|\n|\r)/);
+				if (ext === 'vtt' && /^(?:WEBVTT|NOTE|STYLE|REGION)(?:[ \t]|$)/.test(lines[0])) continue;
+				const stampLine = lines[0].includes('-->') ? 0 : 2;
+				if (!lines[stampLine]?.includes('-->')) {
+					if (!blocks[index].trim()) continue;
+					throw new Error('字幕区块缺少有效时间行');
+				}
+				const match = /^(\s*)(\S+)([ \t]+-->[ \t]+)(\S+)([ \t].*)?$/.exec(lines[stampLine]);
+				if (!match) throw new Error('字幕时间行格式异常');
+				const adjusted = adjust(match[2], match[4]);
+				if (!adjusted) {
+					blocks[index] = '';
+					if (index + 1 < blocks.length) blocks[index + 1] = '';
+					continue;
+				}
+				lines[stampLine] = match[1] + adjusted.times[0] + match[3] + adjusted.times[1] + (match[5] || '');
+				if (ext === 'vtt')
+					for (let part = stampLine + 2; part < lines.length; part += 2)
+						lines[part] = lines[part].replace(/<(\d{2,}:\d{2}(?::\d{2})?\.\d{3})>/g, (_, stamp) => {
+							const ms = shift(read(stamp));
+							return ms <= adjusted.from || ms >= adjusted.last ? '' : '<' + format(ms, stamp) + '>';
+						});
+				blocks[index] = lines.join('');
+			}
+			output = blocks.join('');
+		}
+		if (!count) throw new Error(removed ? '提前后整份字幕都会消失，请减小偏移量' : '没有找到可调整的字幕时间行');
+		const bom = encoding !== 'utf-8' || (bytes[0] === 239 && bytes[1] === 187 && bytes[2] === 191);
+		const result = new TextEncoder().encode((bom ? '\uFEFF' : '') + output);
+		if (result.length > SUBTITLE_LIMIT) throw new Error('调整后的字幕超过 16 MiB');
+		return { bytes: result, seconds: offset / 1e3, count, clipped, removed, first };
+	}
 	function subtitleRemoteJson(url, options = {}) {
 		const timeout = options.timeout || 3e4;
 		const hostname = new URL(url).hostname;
@@ -12409,6 +12543,10 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			)
 				throw new Error('视频已移动、改名或内容变化，请重新查找字幕');
 		};
+		const uniqueName = (nodes, name) => {
+			const matches = nodes.filter((node) => mediaDestinationKey(node.name) === mediaDestinationKey(name));
+			return matches.length === 1 && matches[0].name === name ? matches[0] : null;
+		};
 		const readReconciliationDirectory = sharePendingDirectoryReads();
 		const reconcile = async (row, progress = () => {}, check = () => {}) => {
 			const pending = pendingFor(row),
@@ -12540,6 +12678,108 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 						message: '未读取到 MKV 字幕轨：' + error.message,
 					};
 				}
+			},
+			async replaceSubtitle(row, original, before, after, progress, check) {
+				const parentId = original.parentId ?? row.node.parentId;
+				const anchor = { node: { ...original, parentId } };
+				const oldHash = subtitleMd5(before);
+				const newHash = subtitleMd5(after);
+				if (!SUBTITLE_SHIFT_FORMAT.test(original.name) || oldHash === newHash) throw new Error('没有可替换的字幕内容');
+				const temporary = `cmo-shift-${original.id}-${newHash.slice(0, 16)}.tmp`;
+				const backup = `cmo-original-${original.id}-${oldHash.slice(0, 16)}.tmp`;
+				const readFolder = () => list(anchor, progress, check);
+				const sameFile = async (nodes, id, name, bytes, hash) => {
+					const node = uniqueName(nodes, name);
+					return node && node.id === id && (await sameContent(node, bytes, hash, progress, check)) ? node : null;
+				};
+				const hasName = (nodes, name) => nodes.some((node) => mediaDestinationKey(node.name) === mediaDestinationKey(name));
+				const verifyOriginal = async (nodes) => {
+					const siblings = String(parentId) === String(row.node.parentId) ? nodes : await list(row, progress, check);
+					validateVideo(row, siblings);
+					if (!(await sameFile(nodes, original.id, original.name, before, oldHash)) || hasName(nodes, backup))
+						throw new Error('原字幕已变化或已有替换备份，请重新检查目录');
+				};
+				const rename = async (id, from, to) => {
+					check();
+					let error;
+					try {
+						await post('/userres/v1/file/rename', { fileId: id, newName: to });
+					} catch (failure) {
+						if (isFatalDriveError(failure)) throw failure;
+						error = failure;
+					}
+					for (let attempt = 0; attempt < 5; attempt++) {
+						if (attempt) await wait(400);
+						const nodes = await readFolder();
+						if (uniqueName(nodes, to)?.id === id && !hasName(nodes, from)) return nodes;
+					}
+					throw error || new Error('未能确认网盘重命名结果：' + to);
+				};
+				await verifyOriginal(await readFolder());
+				progress('上传并核验调整后的字幕');
+				const staged = await this.save(anchor, temporary, after, progress, check);
+				const stagedNodes = await readFolder();
+				await verifyOriginal(stagedNodes);
+				if (!(await sameFile(stagedNodes, staged.id, temporary, after, newHash)))
+					throw new Error('临时字幕未通过核验，原字幕待重新检查');
+				const verifiedResult = async (nodes) => sameFile(nodes, staged.id, original.name, after, newHash);
+				let replacement;
+				try {
+					progress('备份原字幕并切换文件名');
+					const renamed = await rename(original.id, original.name, backup);
+					if (
+						!(await sameFile(renamed, original.id, backup, before, oldHash)) ||
+						!(await sameFile(renamed, staged.id, temporary, after, newHash))
+					)
+						throw new Error('原字幕备份或临时字幕已变化');
+					const promoted = await rename(staged.id, temporary, original.name);
+					replacement = await verifiedResult(promoted);
+					if (!replacement) throw new Error('替换后的字幕内容未通过核验');
+				} catch (error) {
+					let restored = false;
+					try {
+						const nodes = await readFolder();
+						replacement = await verifiedResult(nodes);
+						if (!replacement) {
+							if (!hasName(nodes, original.name) && (await sameFile(nodes, original.id, backup, before, oldHash))) {
+								const recovered = await rename(original.id, backup, original.name);
+								restored = !!(await sameFile(recovered, original.id, original.name, before, oldHash));
+							} else {
+								restored = !!(await sameFile(nodes, original.id, original.name, before, oldHash));
+							}
+						}
+					} catch {}
+					if (!replacement)
+						throw Object.assign(
+							new Error(
+								error.message + (restored ? '；原字幕仍在原位置' : '；请核对原文件和备份 ' + backup) + '；临时文件 ' + temporary
+							),
+							{ replacementPending: !restored }
+						);
+				}
+				replacement = { ...original, ...replacement, parentId, md5: newHash };
+				const warnings = [];
+				try {
+					progress('核验同名字幕并将原件移入回收站');
+					const nodes = await readFolder();
+					if (!(await verifiedResult(nodes)))
+						throw Object.assign(new Error('同名字幕已变化；原字幕备份 ' + backup), {
+							replacementPending: true,
+						});
+					const backupFile = await sameFile(nodes, original.id, backup, before, oldHash);
+					if (!backupFile) throw new Error('无法确认原字幕备份');
+					await removeGuangyaNode({ ...backupFile, parentId }, source, post, wait, () => {});
+				} catch (error) {
+					if (error.replacementPending) throw error;
+					warnings.push('原字幕回收待核对：' + backup + ' · ' + error.message);
+				}
+				try {
+					history?.link(row, replacement, original.language, original.suffix);
+					verified.forget(original);
+				} catch (error) {
+					warnings.push('字幕关联记录更新失败：' + error.message);
+				}
+				return { subtitle: replacement, warning: warnings.join(' · ') };
 			},
 			async save(
 				row,
@@ -14211,6 +14451,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 		let scan = null,
 			searching = false,
 			seasonView = null,
+			shiftDraft = null,
 			importDraft = null,
 			importPicker = null;
 		flow.ui = ui;
@@ -14499,8 +14740,87 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			!row.embedded?.chinese &&
 			!pendingDeletes.has(String(sub.id));
 		const selectedForDelete = (row, sub) => canDelete(row, sub) && deleteSelection.has(String(sub.id));
+		const shiftable = (row) =>
+			checkedScope !== null && !awaitingCheck(row) && !row.writeBlocked && !row.organized && !row.organizePending
+				? row.subtitles.filter((sub) => SUBTITLE_SHIFT_FORMAT.test(sub.name) && !pendingDeletes.has(String(sub.id)))
+				: [];
 		const results = ui.get('subtitleResults'),
 			host = ui.get('subtitleRows');
+		const openShift = (row) => {
+			const files = shiftable(row);
+			if (busy || !files.length) return;
+			clearDeletePreview();
+			shiftDraft = { row, files, sub: files[0], seconds: '0', scrollTop: results.scrollTop };
+			render();
+			host.querySelector('[data-subtitle-focus="shift-seconds"]')?.focus();
+		};
+		const showShift = (trackFocus, addButton) => {
+			const draft = shiftDraft;
+			const box = document.createElement('section');
+			box.className = 'sync-item subtitle-action-view';
+			const heading = document.createElement('h5');
+			heading.textContent = '调整字幕时间 · ' + draft.row.node.name;
+			const label = document.createElement('label');
+			label.textContent = '网盘字幕';
+			const select = document.createElement('select');
+			for (const sub of draft.files) select.add(new Option(sub.name, String(sub.id)));
+			select.value = String(draft.sub.id);
+			select.disabled = busy;
+			trackFocus(select, 'shift-file');
+			label.append(select);
+			const controls = document.createElement('div');
+			controls.className = 'subtitle-import-actions';
+			const offsetLabel = document.createElement('label');
+			offsetLabel.textContent = '偏移秒数';
+			const offset = document.createElement('input');
+			offset.type = 'text';
+			offset.inputMode = 'decimal';
+			offset.value = draft.seconds;
+			offset.disabled = busy;
+			trackFocus(offset, 'shift-seconds');
+			offsetLabel.append(offset);
+			const change = () => {
+				draft.seconds = offset.value;
+				draft.sub = draft.files.find((sub) => String(sub.id) === select.value);
+				draft.preview = null;
+				summary.textContent = '负数提前，正数延后。';
+				confirm.disabled = true;
+			};
+			const step = (amount) => {
+				offset.value = String(Math.round(((Number(offset.value) || 0) + amount) * 1e3) / 1e3);
+				change();
+			};
+			addButton(controls, '−0.1 秒', 'shift-minus', () => step(-0.1));
+			controls.append(offsetLabel);
+			addButton(controls, '+0.1 秒', 'shift-plus', () => step(0.1));
+			const summary = document.createElement('p');
+			summary.setAttribute('role', 'status');
+			const preview = draft.preview?.adjusted;
+			summary.textContent = preview
+				? [
+						(preview.seconds < 0 ? '提前 ' : '延后 ') + Math.abs(preview.seconds) + ' 秒',
+						preview.count + ' 条',
+						'首条保留字幕 ' + preview.first.before.join(' → ') + ' 调为 ' + preview.first.after.join(' → '),
+						preview.clipped ? preview.clipped + ' 条从 0 秒开始' : '',
+						preview.removed ? preview.removed + ' 条移出时间轴' : '',
+					]
+						.filter(Boolean)
+						.join(' · ')
+				: '负数提前，正数延后。';
+			const actions = document.createElement('div');
+			actions.className = 'subtitle-import-actions';
+			addButton(actions, '预览时间', 'shift-preview', () => reviewShift(draft));
+			const confirm = addButton(actions, '确认替换网盘字幕', 'shift-confirm', () => commitShift(draft));
+			confirm.disabled = busy || !preview;
+			addButton(actions, '返回结果', 'shift-back', () => {
+				shiftDraft = null;
+				render();
+				results.scrollTop = draft.scrollTop;
+			});
+			offset.oninput = select.onchange = change;
+			box.append(heading, label, controls, summary, actions);
+			host.append(box);
+		};
 		const showImport = (trackFocus, addButton) => {
 			const draft = importDraft;
 			const box = document.createElement('section');
@@ -14746,7 +15066,8 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				return item;
 			};
 			episodeMenu.replaceChildren(
-				make('另找字幕', () => runSubtitleSearch(row)),
+				...(videoState(row).canSearch ? [make('另找字幕', () => runSubtitleSearch(row))] : []),
+				...(shiftable(row).length ? [make('调整字幕时间', () => openShift(row))] : []),
 				make('复制文件名', async () => {
 					try {
 						await navigator.clipboard.writeText(row.node.name);
@@ -14881,12 +15202,14 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 								? '重新查找'
 								: '查找字幕'
 						: '';
+					const canShift = shiftable(row).length > 0;
 					const signature = JSON.stringify([
 						i,
 						state,
 						reason,
 						source,
 						actionText,
+						canShift,
 						english,
 						busy,
 						allowed.has(row),
@@ -14920,12 +15243,14 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 					const badge = make(line, 'span', english || label, 'state' + (state === 'complete' ? ' done' : ''));
 					badge.title = reason ? safeDiagnostic(reason) : label;
 					make(line, 'span', source, 'source').title = source;
-					if (canSearch) {
-						const more = state === 'complete' && !!episodeMenu.showPopover;
-						const action = make(line, 'button', more ? '···' : actionText);
-						action.title = actionText;
-						action.setAttribute('aria-label', id + ' ' + actionText);
+					if (canSearch || canShift) {
+						const more = (canShift || state === 'complete') && !!episodeMenu.showPopover;
+						const title = canShift ? (more ? '字幕操作' : '调整字幕时间') : actionText;
+						const action = make(line, 'button', more ? '···' : canShift ? '调整时间' : actionText);
+						action.title = title;
+						action.setAttribute('aria-label', id + ' ' + title);
 						if (more) action.dataset.more = 'true';
+						else if (canShift) action.dataset.shift = 'true';
 						action.type = 'button';
 						action.disabled = busy;
 						action.dataset.index = i;
@@ -14989,7 +15314,8 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				if (target.dataset.more) {
 					const row = entries[target.dataset.index].row;
 					episodeActions(target, row);
-				} else runSubtitleSearch(entries[target.dataset.index].row);
+				} else if (target.dataset.shift) openShift(entries[target.dataset.index].row);
+				else runSubtitleSearch(entries[target.dataset.index].row);
 			};
 			draw(saved?.filter && count(saved.filter) ? saved.filter : '');
 		}
@@ -15005,8 +15331,8 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			const totalSelected = selectedIds.size;
 			const deleteButton = ui.get('reviewSubtitleDeletes');
 			ui.get('subtitleDeleteCount').textContent = totalSelected ? ` (${totalSelected})` : '';
-			deleteButton.disabled = busy || !!importDraft || !totalSelected;
-			ui.get('confirmSubtitleDeletes').disabled = busy || !!importDraft || !deletePlan?.length;
+			deleteButton.disabled = busy || !!importDraft || !!shiftDraft || !totalSelected;
+			ui.get('confirmSubtitleDeletes').disabled = busy || !!importDraft || !!shiftDraft || !deletePlan?.length;
 			ui.get('cancelSubtitleDeletes').disabled = busy;
 			const scrollTop = results.scrollTop;
 			const active2 = host.getRootNode?.().activeElement;
@@ -15094,6 +15420,8 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				}
 				item.append(text);
 				if (pending) return item;
+				if (mode !== 'delete' && shiftable(row).length)
+					addButton(item, '调整字幕时间', JSON.stringify(['shift', row.node.id]), () => openShift(row));
 				if (mode === 'delete')
 					for (const sub of row.subtitles) {
 						if (row.embedded?.chinese) break;
@@ -15127,13 +15455,15 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			for (const key of seasonFilters.keys()) if (!groups.has(key)) seasonFilters.delete(key);
 			const jump = ui.get('selectionInfo');
 			jump.replaceChildren();
-			if (groups.size && !seasonView && !importDraft) {
+			if (groups.size && !seasonView && !importDraft && !shiftDraft) {
 				const label = document.createElement('small');
 				label.textContent = '当前选区 · ' + inventory.length + ' 个视频';
 				jump.append(label);
 			}
 			if (seasonView && !groups.has(seasonView.key)) seasonView = null;
-			if (importDraft) {
+			if (shiftDraft) {
+				showShift(trackFocus, addButton);
+			} else if (importDraft) {
 				showImport(trackFocus, addButton);
 			} else if (seasonView) {
 				const { key } = seasonView;
@@ -15521,6 +15851,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 					return;
 				}
 				Object.assign(draft, { scan, drive, groups });
+				shiftDraft = null;
 				importDraft = null;
 				meter(0, 0);
 				status('正在读取本地字幕文件和压缩包目录…');
@@ -16190,6 +16521,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 					status(error.message);
 					return;
 				}
+				shiftDraft = null;
 				importDraft = null;
 				importPicker = null;
 				seasonView = null;
@@ -16223,6 +16555,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			]);
 		const invalidateCheckedSelection = (message) => {
 			checkedScope = null;
+			shiftDraft = null;
 			flow.registryReady = false;
 			flow.invalidate(message);
 			ui.get('previewMedia').disabled = true;
@@ -16252,6 +16585,92 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				throw error;
 			}
 		};
+		const verifyShiftTarget = async (draft) => {
+			const { row, sub } = draft;
+			await requireCheckedSelection();
+			if (shiftDraft !== draft || !inventory.includes(row) || !shiftable(row).includes(sub))
+				throw new Error('字幕选择已变化，请重新检查目录');
+			const context = subtitleContext;
+			const parentId = sub.parentId ?? row.node.parentId;
+			const children = cachedDriveChildren(context.source, /* @__PURE__ */ new Map(), check);
+			const nodes = await children(parentId);
+			const current = nodes.find((node) => String(node.id) === String(sub.id));
+			if (
+				!current ||
+				current.directory ||
+				current.name !== sub.name ||
+				current.size !== sub.size ||
+				(sub.md5 && current.md5 && sub.md5.toLowerCase() !== current.md5.toLowerCase())
+			)
+				throw new Error('网盘字幕已变化，请重新检查目录');
+			const links =
+				String(parentId) === String(row.node.parentId)
+					? mediaSubtitleLinks(nodes, parentId, context.history)
+					: await context.readSubtitleLinks?.(children);
+			if (!links?.linked.get(String(row.node.id))?.some((file) => String(file.id) === String(sub.id)))
+				throw new Error('字幕与视频的关联已变化，请重新检查目录');
+			check();
+			return { ...sub, ...current, parentId };
+		};
+		const reviewShift = (draft) =>
+			flow.run(async () => {
+				draft.preview = null;
+				try {
+					const input = draft.seconds.trim();
+					if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(input) || !Number(input))
+						throw new Error('请输入非零秒数，例如 -1.5 或 +0.5');
+					const original = await verifyShiftTarget(draft);
+					status('正在读取网盘字幕 · ' + original.name);
+					const bytes = await drive.read(original, status, check);
+					if (original.size !== bytes.length || (original.md5 && subtitleMd5(bytes) !== original.md5.toLowerCase()))
+						throw new Error('读取的字幕与目录记录不一致，请重新检查目录');
+					const ext = SUBTITLE_SHIFT_FORMAT.exec(original.name)[1].toLowerCase();
+					const adjusted = shiftSubtitleTime(bytes, ext, Number(input));
+					draft.preview = { bytes, adjusted };
+					status('时间预览已生成');
+				} catch (error) {
+					status('预览失败 · ' + error.message);
+				}
+			}, true);
+		const commitShift = (draft) =>
+			flow.run(async () => {
+				const { row, sub, preview } = draft;
+				if (!preview) return;
+				try {
+					const original = await verifyShiftTarget(draft);
+					const { subtitle, warning } = await enqueueByKey(subtitleWriteQueues, String(original.parentId), () =>
+						drive.replaceSubtitle(row, original, preview.bytes, preview.adjusted.bytes, status, check)
+					);
+					row.subtitles = row.subtitles.map((file) => (file === sub ? subtitle : file));
+					deleteSelection.delete(String(sub.id));
+					shiftDraft = null;
+					flow.invalidate('字幕已替换，请重新生成整理预览');
+					let verificationWarning = '';
+					try {
+						const currentDrive = {
+							...drive,
+							read: (file, ...args) => (file.id === subtitle.id ? preview.adjusted.bytes : drive.read(file, ...args)),
+						};
+						await inspectExistingSubtitles(row, currentDrive, settings().language, diag, check);
+					} catch (error) {
+						row.coverageUnconfirmed = true;
+						verificationWarning = '字幕状态待复查：' + error.message;
+					}
+					const message = ['已替换 · ' + subtitle.name, warning, verificationWarning].filter(Boolean).join(' · ');
+					status(message);
+					diag('字幕时间调整', message);
+				} catch (error) {
+					draft.preview = null;
+					if (error.replacementPending) {
+						row.writeBlocked = true;
+						row.error = error.message;
+						shiftDraft = null;
+						flow.invalidate('字幕替换结果待核对');
+					}
+					status('替换未完成 · ' + error.message);
+					diag('字幕替换未完成', error.message);
+				}
+			});
 		const recheckWork = (rows) =>
 			flow.run(async () => {
 				const context = subtitleContext,
@@ -16708,6 +17127,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 		};
 		flow.reset = () => {
 			preparedCandidates.clear();
+			shiftDraft = null;
 			flow.registryReady = false;
 			flow.recognizing = true;
 			flow.context = null;

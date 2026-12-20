@@ -717,6 +717,7 @@ function initSubtitles(flow) {
     let scan = null,
         searching = false,
         seasonView = null,
+        shiftDraft = null,
         importDraft = null,
         importPicker = null;
     flow.ui = ui;
@@ -1018,8 +1019,96 @@ function initSubtitles(flow) {
         !row.embedded?.chinese &&
         !pendingDeletes.has(String(sub.id));
     const selectedForDelete = (row, sub) => canDelete(row, sub) && deleteSelection.has(String(sub.id));
+    const shiftable = (row) =>
+        checkedScope !== null &&
+        !awaitingCheck(row) &&
+        !row.writeBlocked &&
+        !row.organized &&
+        !row.organizePending
+            ? row.subtitles.filter(
+                  (sub) => SUBTITLE_SHIFT_FORMAT.test(sub.name) && !pendingDeletes.has(String(sub.id))
+              )
+            : [];
     const results = ui.get('subtitleResults'),
         host = ui.get('subtitleRows');
+    const openShift = (row) => {
+        const files = shiftable(row);
+        if (busy || !files.length) return;
+        clearDeletePreview();
+        shiftDraft = { row, files, sub: files[0], seconds: '0', scrollTop: results.scrollTop };
+        render();
+        host.querySelector('[data-subtitle-focus="shift-seconds"]')?.focus();
+    };
+    const showShift = (trackFocus, addButton) => {
+        const draft = shiftDraft;
+        const box = document.createElement('section');
+        box.className = 'sync-item subtitle-action-view';
+        const heading = document.createElement('h5');
+        heading.textContent = '调整字幕时间 · ' + draft.row.node.name;
+        const label = document.createElement('label');
+        label.textContent = '网盘字幕';
+        const select = document.createElement('select');
+        for (const sub of draft.files) select.add(new Option(sub.name, String(sub.id)));
+        select.value = String(draft.sub.id);
+        select.disabled = busy;
+        trackFocus(select, 'shift-file');
+        label.append(select);
+        const controls = document.createElement('div');
+        controls.className = 'subtitle-import-actions';
+        const offsetLabel = document.createElement('label');
+        offsetLabel.textContent = '偏移秒数';
+        const offset = document.createElement('input');
+        offset.type = 'text';
+        offset.inputMode = 'decimal';
+        offset.value = draft.seconds;
+        offset.disabled = busy;
+        trackFocus(offset, 'shift-seconds');
+        offsetLabel.append(offset);
+        const change = () => {
+            draft.seconds = offset.value;
+            draft.sub = draft.files.find((sub) => String(sub.id) === select.value);
+            draft.preview = null;
+            summary.textContent = '负数提前，正数延后。';
+            confirm.disabled = true;
+        };
+        const step = (amount) => {
+            offset.value = String(Math.round(((Number(offset.value) || 0) + amount) * 1000) / 1000);
+            change();
+        };
+        addButton(controls, '−0.1 秒', 'shift-minus', () => step(-0.1));
+        controls.append(offsetLabel);
+        addButton(controls, '+0.1 秒', 'shift-plus', () => step(0.1));
+        const summary = document.createElement('p');
+        summary.setAttribute('role', 'status');
+        const preview = draft.preview?.adjusted;
+        summary.textContent = preview
+            ? [
+                  (preview.seconds < 0 ? '提前 ' : '延后 ') + Math.abs(preview.seconds) + ' 秒',
+                  preview.count + ' 条',
+                  '首条保留字幕 ' +
+                      preview.first.before.join(' → ') +
+                      ' 调为 ' +
+                      preview.first.after.join(' → '),
+                  preview.clipped ? preview.clipped + ' 条从 0 秒开始' : '',
+                  preview.removed ? preview.removed + ' 条移出时间轴' : '',
+              ]
+                  .filter(Boolean)
+                  .join(' · ')
+            : '负数提前，正数延后。';
+        const actions = document.createElement('div');
+        actions.className = 'subtitle-import-actions';
+        addButton(actions, '预览时间', 'shift-preview', () => reviewShift(draft));
+        const confirm = addButton(actions, '确认替换网盘字幕', 'shift-confirm', () => commitShift(draft));
+        confirm.disabled = busy || !preview;
+        addButton(actions, '返回结果', 'shift-back', () => {
+            shiftDraft = null;
+            render();
+            results.scrollTop = draft.scrollTop;
+        });
+        offset.oninput = select.onchange = change;
+        box.append(heading, label, controls, summary, actions);
+        host.append(box);
+    };
     /** Renders the import controls above the subtitle list and pairs row actions with their entries. */
     const showImport = (trackFocus, addButton) => {
         const draft = importDraft;
@@ -1288,7 +1377,8 @@ function initSubtitles(flow) {
             return item;
         };
         episodeMenu.replaceChildren(
-            make('另找字幕', () => runSubtitleSearch(row)),
+            ...(videoState(row).canSearch ? [make('另找字幕', () => runSubtitleSearch(row))] : []),
+            ...(shiftable(row).length ? [make('调整字幕时间', () => openShift(row))] : []),
             make('复制文件名', async () => {
                 try {
                     await navigator.clipboard.writeText(row.node.name);
@@ -1440,12 +1530,14 @@ function initSubtitles(flow) {
                           ? '重新查找'
                           : '查找字幕'
                     : '';
+                const canShift = shiftable(row).length > 0;
                 const signature = JSON.stringify([
                     i,
                     state,
                     reason,
                     source,
                     actionText,
+                    canShift,
                     english,
                     busy,
                     allowed.has(row),
@@ -1484,12 +1576,14 @@ function initSubtitles(flow) {
                 );
                 badge.title = reason ? safeDiagnostic(reason) : label;
                 make(line, 'span', source, 'source').title = source;
-                if (canSearch) {
-                    const more = state === 'complete' && !!episodeMenu.showPopover;
-                    const action = make(line, 'button', more ? '···' : actionText);
-                    action.title = actionText;
-                    action.setAttribute('aria-label', id + ' ' + actionText);
+                if (canSearch || canShift) {
+                    const more = (canShift || state === 'complete') && !!episodeMenu.showPopover;
+                    const title = canShift ? (more ? '字幕操作' : '调整字幕时间') : actionText;
+                    const action = make(line, 'button', more ? '···' : canShift ? '调整时间' : actionText);
+                    action.title = title;
+                    action.setAttribute('aria-label', id + ' ' + title);
                     if (more) action.dataset.more = 'true';
+                    else if (canShift) action.dataset.shift = 'true';
                     action.type = 'button';
                     action.disabled = busy;
                     action.dataset.index = i;
@@ -1559,7 +1653,8 @@ function initSubtitles(flow) {
             if (target.dataset.more) {
                 const row = entries[target.dataset.index].row;
                 episodeActions(target, row);
-            } else runSubtitleSearch(entries[target.dataset.index].row);
+            } else if (target.dataset.shift) openShift(entries[target.dataset.index].row);
+            else runSubtitleSearch(entries[target.dataset.index].row);
         };
         draw(saved?.filter && count(saved.filter) ? saved.filter : '');
     }
@@ -1575,8 +1670,9 @@ function initSubtitles(flow) {
         const totalSelected = selectedIds.size;
         const deleteButton = ui.get('reviewSubtitleDeletes');
         ui.get('subtitleDeleteCount').textContent = totalSelected ? ` (${totalSelected})` : '';
-        deleteButton.disabled = busy || !!importDraft || !totalSelected;
-        ui.get('confirmSubtitleDeletes').disabled = busy || !!importDraft || !deletePlan?.length;
+        deleteButton.disabled = busy || !!importDraft || !!shiftDraft || !totalSelected;
+        ui.get('confirmSubtitleDeletes').disabled =
+            busy || !!importDraft || !!shiftDraft || !deletePlan?.length;
         ui.get('cancelSubtitleDeletes').disabled = busy;
         const scrollTop = results.scrollTop;
         const active = host.getRootNode?.().activeElement;
@@ -1664,6 +1760,8 @@ function initSubtitles(flow) {
             }
             item.append(text);
             if (pending) return item;
+            if (mode !== 'delete' && shiftable(row).length)
+                addButton(item, '调整字幕时间', JSON.stringify(['shift', row.node.id]), () => openShift(row));
             if (mode === 'delete')
                 for (const sub of row.subtitles) {
                     if (row.embedded?.chinese) break;
@@ -1703,13 +1801,15 @@ function initSubtitles(flow) {
         for (const key of seasonFilters.keys()) if (!groups.has(key)) seasonFilters.delete(key);
         const jump = ui.get('selectionInfo');
         jump.replaceChildren();
-        if (groups.size && !seasonView && !importDraft) {
+        if (groups.size && !seasonView && !importDraft && !shiftDraft) {
             const label = document.createElement('small');
             label.textContent = '当前选区 · ' + inventory.length + ' 个视频';
             jump.append(label);
         }
         if (seasonView && !groups.has(seasonView.key)) seasonView = null;
-        if (importDraft) {
+        if (shiftDraft) {
+            showShift(trackFocus, addButton);
+        } else if (importDraft) {
             showImport(trackFocus, addButton);
         } else if (seasonView) {
             const { key } = seasonView;
@@ -2136,6 +2236,7 @@ function initSubtitles(flow) {
                 return;
             }
             Object.assign(draft, { scan, drive, groups });
+            shiftDraft = null;
             importDraft = null;
             meter(0, 0);
             status('正在读取本地字幕文件和压缩包目录…');
@@ -2879,6 +2980,7 @@ function initSubtitles(flow) {
                 status(error.message);
                 return;
             }
+            shiftDraft = null;
             importDraft = null;
             importPicker = null;
             seasonView = null;
@@ -2915,6 +3017,7 @@ function initSubtitles(flow) {
         ]);
     const invalidateCheckedSelection = (message) => {
         checkedScope = null;
+        shiftDraft = null;
         flow.registryReady = false;
         flow.invalidate(message);
         ui.get('previewMedia').disabled = true;
@@ -2944,6 +3047,108 @@ function initSubtitles(flow) {
             throw error;
         }
     };
+    const verifyShiftTarget = async (draft) => {
+        const { row, sub } = draft;
+        await requireCheckedSelection();
+        if (shiftDraft !== draft || !inventory.includes(row) || !shiftable(row).includes(sub))
+            throw new Error('字幕选择已变化，请重新检查目录');
+        const context = subtitleContext;
+        const parentId = sub.parentId ?? row.node.parentId;
+        const children = cachedDriveChildren(context.source, new Map(), check);
+        const nodes = await children(parentId);
+        const current = nodes.find((node) => String(node.id) === String(sub.id));
+        if (
+            !current ||
+            current.directory ||
+            current.name !== sub.name ||
+            current.size !== sub.size ||
+            (sub.md5 && current.md5 && sub.md5.toLowerCase() !== current.md5.toLowerCase())
+        )
+            throw new Error('网盘字幕已变化，请重新检查目录');
+        const links =
+            String(parentId) === String(row.node.parentId)
+                ? mediaSubtitleLinks(nodes, parentId, context.history)
+                : await context.readSubtitleLinks?.(children);
+        if (!links?.linked.get(String(row.node.id))?.some((file) => String(file.id) === String(sub.id)))
+            throw new Error('字幕与视频的关联已变化，请重新检查目录');
+        check();
+        return { ...sub, ...current, parentId };
+    };
+    const reviewShift = (draft) =>
+        flow.run(async () => {
+            draft.preview = null;
+            try {
+                const input = draft.seconds.trim();
+                if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(input) || !Number(input))
+                    throw new Error('请输入非零秒数，例如 -1.5 或 +0.5');
+                const original = await verifyShiftTarget(draft);
+                status('正在读取网盘字幕 · ' + original.name);
+                const bytes = await drive.read(original, status, check);
+                if (
+                    original.size !== bytes.length ||
+                    (original.md5 && subtitleMd5(bytes) !== original.md5.toLowerCase())
+                )
+                    throw new Error('读取的字幕与目录记录不一致，请重新检查目录');
+                const ext = SUBTITLE_SHIFT_FORMAT.exec(original.name)[1].toLowerCase();
+                const adjusted = shiftSubtitleTime(bytes, ext, Number(input));
+                draft.preview = { bytes, adjusted };
+                status('时间预览已生成');
+            } catch (error) {
+                status('预览失败 · ' + error.message);
+            }
+        }, true);
+    const commitShift = (draft) =>
+        flow.run(async () => {
+            const { row, sub, preview } = draft;
+            if (!preview) return;
+            try {
+                const original = await verifyShiftTarget(draft);
+                const { subtitle, warning } = await enqueueByKey(
+                    subtitleWriteQueues,
+                    String(original.parentId),
+                    () =>
+                        drive.replaceSubtitle(
+                            row,
+                            original,
+                            preview.bytes,
+                            preview.adjusted.bytes,
+                            status,
+                            check
+                        )
+                );
+                row.subtitles = row.subtitles.map((file) => (file === sub ? subtitle : file));
+                deleteSelection.delete(String(sub.id));
+                shiftDraft = null;
+                flow.invalidate('字幕已替换，请重新生成整理预览');
+                let verificationWarning = '';
+                try {
+                    const currentDrive = {
+                        ...drive,
+                        read: (file, ...args) =>
+                            file.id === subtitle.id ? preview.adjusted.bytes : drive.read(file, ...args),
+                    };
+                    await inspectExistingSubtitles(row, currentDrive, settings().language, diag, check);
+                } catch (error) {
+                    row.coverageUnconfirmed = true;
+                    verificationWarning = '字幕状态待复查：' + error.message;
+                }
+                const message = ['已替换 · ' + subtitle.name, warning, verificationWarning]
+                    .filter(Boolean)
+                    .join(' · ');
+                status(message);
+                diag('字幕时间调整', message);
+            } catch (error) {
+                draft.preview = null;
+                if (error.replacementPending) {
+                    row.writeBlocked = true;
+                    row.error = error.message;
+                    shiftDraft = null;
+                    flow.invalidate('字幕替换结果待核对');
+                }
+                status('替换未完成 · ' + error.message);
+                diag('字幕替换未完成', error.message);
+            }
+        });
     const recheckWork = (rows) =>
         flow.run(async () => {
             const context = subtitleContext,
@@ -3431,6 +3636,7 @@ function initSubtitles(flow) {
     };
     flow.reset = () => {
         preparedCandidates.clear();
+        shiftDraft = null;
         flow.registryReady = false;
         flow.recognizing = true;
         flow.context = null;

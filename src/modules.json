@@ -9,6 +9,7 @@
   "media-panel.js",
   "subtitle-matching.js",
   "subtitle-content.js",
+  "subtitle-time.js",
   "subtitle-sources.js",
   "subtitle-mkv.js",
   "subtitle-drive.js",

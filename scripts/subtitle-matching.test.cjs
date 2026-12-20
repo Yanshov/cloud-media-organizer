@@ -16,7 +16,7 @@ function loadMatcher(storage = new Map(), fetchRequest = fetch, binaryRequest, e
     const matcher = vm.runInNewContext(
         '(() => {\n' +
             body +
-            '\nreturn { englishSummary,subtitleSearchState,subtitleVideoCid,createSubtitleService,readableLog, selectableSubtitleIds, subtitleValidateContent,subtitleFileInfo,createSearchClient,subtitleRequestPool,subtitleCandidateArchive,subtitleScore,seasonSubtitleTeam,downloadPanelSubtitle,searchSubtitleSources,subtitleImportPreference, createMovieImportQueue, createMovieImportProcessor,  subtitle3dIssue, subtitleCandidateFilter, subtitleAICandidate, subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaCoversSelectedSeason, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, cachedDriveChildren, sharePendingDirectoryReads, mediaClassificationRoot, mediaDestinationConflict, prepareSeasonSubtitleWrites, mediaOrganizerWriter, executeMediaRenameWave, mediaSubtitleLinks, mediaFileHistory, mediaRecords, inspectExistingSubtitles, subtitleCoverageState, subtitleCoveredForLanguage, subtitleCanSupplement, subtitleOrganizeHints, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, inferMediaTrailingEpisodes, mediaShorterTitles, searchImportWorks, initMovieSearch, selectMovieRelease, importMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
+            '\nreturn { englishSummary,subtitleSearchState,subtitleVideoCid,createSubtitleService,readableLog, selectableSubtitleIds, shiftSubtitleTime,subtitleMd5,subtitleValidateContent,subtitleFileInfo,createSearchClient,subtitleRequestPool,subtitleCandidateArchive,subtitleScore,seasonSubtitleTeam,downloadPanelSubtitle,searchSubtitleSources,subtitleImportPreference, createMovieImportQueue, createMovieImportProcessor,  subtitle3dIssue, subtitleCandidateFilter, subtitleAICandidate, subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaCoversSelectedSeason, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, cachedDriveChildren, sharePendingDirectoryReads, mediaClassificationRoot, mediaDestinationConflict, prepareSeasonSubtitleWrites, mediaOrganizerWriter, executeMediaRenameWave, mediaSubtitleLinks, mediaFileHistory, mediaRecords, inspectExistingSubtitles, subtitleCoverageState, subtitleCoveredForLanguage, subtitleCanSupplement, subtitleOrganizeHints, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, inferMediaTrailingEpisodes, mediaShorterTitles, searchImportWorks, initMovieSearch, selectMovieRelease, importMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
         {
             window: { fetch: fetchRequest },
             AbortController,
@@ -5150,6 +5150,145 @@ test('same folder supports copied language suffix, repeated extensions and uniqu
         m.mediaSubtitleLinks([video, { id: '2', name: '其他作品.S04E01.mkv' }, subs[2]], '42').linked.size,
         0
     );
+});
+
+test('subtitle offsets preserve the text and handle SRT, ASS, SSA and VTT timing', () => {
+    const { shiftSubtitleTime } = loadMatcher();
+    const shift = (text, ext, seconds) => shiftSubtitleTime(new TextEncoder().encode(text), ext, seconds);
+    const output = (result) => new TextDecoder().decode(result.bytes);
+    const srt =
+        '1\r\n00:00:00,100 --> 00:00:00,800\r\n移出时间轴\r\n\r\n' +
+        '2\r\n00:00:00,900 --> 00:00:03,500\r\n<i>保留</i> --> 原文\r\n\r\n';
+    const earlier = shift(srt, 'srt', -1.25);
+    assert.equal(output(earlier), '2\r\n00:00:00,000 --> 00:00:02,250\r\n<i>保留</i> --> 原文\r\n\r\n');
+    assert.equal(earlier.clipped, 1);
+    assert.equal(earlier.removed, 1);
+    assert.match(output(shift(srt, 'srt', 61.05)), /00:01:01,150 --> 00:01:01,850/);
+    assert.throws(() => shift(srt, 'srt', -4), /整份字幕/);
+    assert.throws(() => shift(srt.replace('03,500', '63,500'), 'srt', 1), /时间轴异常/);
+    assert.throws(() => shift(srt, 'srt', 0), /非零/);
+
+    const ass =
+        '[Script Info]\nTitle: Example\n[Events]\nFormat: Text, End, Start, Style\n' +
+        'Dialogue: text, with a comma,0:00:03.00,0:00:01.12,Default\n' +
+        'Comment: sample,0:00:04.00,0:00:03.00,Default\n';
+    for (const ext of ['ass', 'ssa']) {
+        const later = shift(ass, ext, 0.135);
+        assert.equal(later.seconds, 0.14);
+        assert.equal(
+            output(later),
+            ass
+                .replace('03.00,0:00:01.12', '03.14,0:00:01.26')
+                .replace('04.00,0:00:03.00', '04.14,0:00:03.14')
+        );
+    }
+
+    const vtt =
+        'WEBVTT\n\nNOTE Keep --> unchanged\n\ncue\n00:01.000 --> 00:05.000 align:start\nA <00:01.200>B <00:02.500>C\n';
+    assert.equal(
+        output(shift(vtt, 'vtt', -1.5)),
+        'WEBVTT\n\nNOTE Keep --> unchanged\n\ncue\n00:00.000 --> 00:03.500 align:start\nA B <00:01.000>C\n'
+    );
+    const legacy = Buffer.from('\uFEFF' + srt, 'utf16le');
+    assert.equal(output(shiftSubtitleTime(legacy, 'srt', -1.25)), output(earlier));
+});
+
+test('drive subtitle replacement verifies new bytes and recovers the original after rename failure', async () => {
+    for (const scenario of [
+        'success',
+        'upload-failure',
+        'rename-failure',
+        'lost-response',
+        'cleanup-failure',
+    ]) {
+        const bytes = new TextEncoder().encode('1\n00:00:01,000 --> 00:00:03,000\n字幕\n');
+        const video = { id: '101', name: 'fixture.mkv', size: 456, parentId: '42' };
+        const writes = [];
+        let nodes;
+        const { subtitleDrive, subtitleMd5, shiftSubtitleTime } = loadMatcher(
+            new Map(),
+            async (url, { body }) => {
+                const route = new URL(url).pathname.split('/').pop();
+                const params = JSON.parse(body);
+                if (route === 'get_res_center_token') {
+                    writes.push('upload');
+                    assert.equal(params.parentId, '43');
+                    assert.ok(nodes.some((node) => node.id === '102' && node.name === original.name));
+                    if (scenario === 'upload-failure') return Response.json({ code: 413 });
+                    nodes.push({
+                        id: '103',
+                        name: params.name,
+                        size: params.res.fileSize,
+                        md5: params.res.md5,
+                    });
+                    return Response.json({ code: 156, data: { taskId: 'staged' } });
+                }
+                if (route === 'get_info_by_task_id') return Response.json({ data: { fileId: '103' } });
+                if (route === 'rename') {
+                    writes.push('rename:' + params.fileId);
+                    const node = nodes.find((file) => file.id === params.fileId);
+                    if (node.id === '103' && scenario === 'rename-failure')
+                        return Response.json({ code: 409, msg: 'rename conflict' });
+                    assert.ok(!nodes.some((file) => file.name === params.newName));
+                    node.name = params.newName;
+                    if (node.id === '103' && scenario === 'lost-response') throw Error('network interrupted');
+                    return Response.json({ code: 0 });
+                }
+                assert.equal(route, 'delete_file');
+                writes.push('recycle:' + params.fileIds[0]);
+                assert.equal(params.fileIds[0], '102');
+                assert.equal(nodes.find((node) => node.name === original.name)?.md5, subtitleMd5(adjusted));
+                if (scenario === 'cleanup-failure') return Response.json({ code: 409 });
+                nodes = nodes.filter((node) => node.id !== '102');
+                return Response.json({ code: 0 });
+            }
+        );
+        const adjusted = shiftSubtitleTime(bytes, 'srt', 1.5).bytes;
+        const original = {
+            id: '102',
+            name: 'fixture.zh-cn.srt',
+            parentId: '43',
+            size: bytes.length,
+            md5: subtitleMd5(bytes),
+        };
+        nodes = [{ ...original }];
+        const drive = subtitleDrive(
+            {
+                session: { token: 'test-token', getToken: async () => 'test-token' },
+                source: {
+                    children: async ({ id }) => (id === '43' ? nodes : [video]).map((node) => ({ ...node })),
+                },
+            },
+            async () => {}
+        );
+        const replace = () =>
+            drive.replaceSubtitle(
+                { node: video },
+                original,
+                bytes,
+                adjusted,
+                () => {},
+                () => {}
+            );
+        if (scenario === 'upload-failure' || scenario === 'rename-failure') {
+            await assert.rejects(replace(), scenario === 'upload-failure' ? /413/ : /原字幕仍在原位置/);
+            assert.equal(nodes.find((node) => node.name === original.name)?.id, '102');
+            assert.deepEqual(
+                writes,
+                scenario === 'upload-failure'
+                    ? ['upload']
+                    : ['upload', 'rename:102', 'rename:103', 'rename:102']
+            );
+        } else {
+            const result = await replace();
+            assert.equal(result.subtitle.id, '103');
+            assert.equal(result.subtitle.name, original.name);
+            assert.equal(result.subtitle.parentId, '43');
+            assert.deepEqual(writes, ['upload', 'rename:102', 'rename:103', 'recycle:102']);
+            if (scenario === 'cleanup-failure') assert.match(result.warning, /回收待核对/);
+            else assert.equal(result.warning, '');
+        }
+    }
 });
 
 test('SubDL shares one query across a season and rejects mismatched files and hosts', async () => {
