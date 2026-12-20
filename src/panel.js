@@ -595,6 +595,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
           <nav class="workspace-sidebar" aria-label="工作区">
             <small>工作区</small>
             <button id="organizeButton" type="button" aria-controls="organizeView">影视整理</button>
+            <button id="subtitleProcessButton" type="button" aria-controls="subtitleProcessView">字幕处理</button>
             <div class="search-nav">
               <button id="searchButton" type="button" aria-controls="searchView">资源搜索</button>
               <button id="taskBadge" type="button" aria-controls="movieImportTasks" title="查看进行中的入库任务" hidden></button>
@@ -695,6 +696,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         const icons = {
             workspaceTitle: 'cinema',
             organizeButton: 'library',
+            subtitleProcessButton: 'journal',
             searchButton: 'film',
             movieSearch: 'search',
             movieEmpty: 'emptyFilm',
@@ -949,7 +951,19 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         if (drop) sidebar.append(drop);
         header.querySelector('h2').after(movieSearch);
         pane.prepend(sidebar, searchCard);
-        const views = [organizer, searchCard];
+        const processView = document.createElement('section');
+        processView.id = 'subtitleProcessView';
+        processView.className = 'workspace-card subtitle-process-view';
+        processView.hidden = true;
+        processView.innerHTML =
+            '<div class="subtitle-process-empty">' +
+            '<h3 class="workspace-card-title">字幕处理</h3>' +
+            '<p>调整网盘内已有字幕的时间轴，支持整体提前或延后。</p>' +
+            '<p>先选择网盘中的视频或目录，再开始扫描字幕。</p>' +
+            '<button id="subtitleProcessStart" type="button">扫描当前选区</button>' +
+            '</div>';
+        pane.append(processView);
+        const views = [organizer, processView, searchCard];
         const taskBadge = sidebar.querySelector('#taskBadge');
         const tabs = [...searchCard.querySelectorAll('[role="tab"]')];
         const panels = tabs.map((tab) => root.getElementById(tab.getAttribute('aria-controls')));
@@ -993,6 +1007,10 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                     }
                 })
         );
+        processView.querySelector('#subtitleProcessStart').onclick = () => {
+            showView(organizer);
+            organizer.querySelector('#scanMedia')?.click();
+        };
         showView(organizer);
         movieSearch.addEventListener('submit', () => {
             showView(searchCard);
