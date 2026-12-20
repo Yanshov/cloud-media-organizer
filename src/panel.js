@@ -217,7 +217,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .workspace-overlay{position:fixed;inset:0;pointer-events:none}.box{position:fixed;display:flex;flex-direction:column;pointer-events:auto;width:1280px;height:800px;overflow:hidden;border:1px solid var(--border);border-radius:20px;background:var(--panel);box-shadow:0 22px 72px #0003,0 3px 14px #0001;container-type:size;outline:none}
 .workspace-header,.workspace-body{--surface-pad:clamp(14px,1.6cqw,26px);--pad:clamp(12px,1.55cqw,24px)}
 .workspace-header{display:flex;align-items:center;justify-content:space-between;gap:12px;height:64px;flex-shrink:0;padding:0 var(--surface-pad);cursor:grab;user-select:none;background:var(--surface);border-bottom:1px solid var(--border)}
-.workspace-header h2{display:flex;align-items:center;gap:10px;margin:0;font-size:20px;font-weight:650;white-space:nowrap}
+.workspace-header h2{display:flex;align-items:center;gap:10px;margin:0;font-size:20px;font-weight:650;white-space:nowrap}..workspace-header-main{display:flex;align-items:center;gap:12px;min-width:0}..workspace-header-main>.workspace-window-actions{margin-left:2px}
 .workspace-header h2 svg{width:34px;height:34px;color:var(--button)}
 .workspace-header svg,.workspace-card-title svg{pointer-events:none}
 .workspace-header.dragging{cursor:grabbing}.workspace-header.pinned{cursor:default}.workspace-window-actions{display:flex;align-items:center;gap:8px}
@@ -285,7 +285,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .movie-card button{padding:5px 9px;font-size:14px}
 .movie-card-import{background:var(--button);color:var(--button-text)}
 .movie-card-import:hover:not(:disabled){background:var(--button-hover)}
-.workspace-page-actions :is(#settingsWorkspace,.workspace-utility-toggle){display:flex;align-items:center;gap:7px;padding:7px 11px;font-size:14px;white-space:nowrap;border-color:transparent;background:transparent}
+.workspace-header-main :is(#settingsWorkspace,.workspace-utility-toggle){display:flex;align-items:center;gap:7px;padding:7px 11px;font-size:14px;white-space:nowrap;border-color:transparent;background:transparent}
 .workspace-page-actions :is(#settingsWorkspace,.workspace-utility-toggle):is(:hover,[aria-expanded=true]){background:var(--tint)}
 .workspace-window-actions svg{width:17px;height:17px;flex:none}
 #settingsWorkspace{margin-right:0}
@@ -476,8 +476,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
     .workspace-header,.workspace-body{--surface-pad:12px}
 
     .workspace-window-actions{gap:2px}
-    .workspace-page-actions :is(#settingsWorkspace,.workspace-utility-toggle){padding:5px}
-    .workspace-page-actions :is(#settingsWorkspace,.workspace-utility-toggle) svg{display:none}
+    .workspace-header-main{gap:4px}.    .workspace-header-main :is(#settingsWorkspace,.workspace-utility-toggle){padding:5px}.    .workspace-header-main :is(#settingsWorkspace,.workspace-utility-toggle) svg{display:none}
     .workspace-utility{top:48px}
     .tool-list-heading{flex-wrap:wrap;gap:5px}
 }
@@ -486,8 +485,6 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .workspace-page-header{display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:8px 12px;flex:none;padding-bottom:var(--page-gap);border-bottom:1px solid var(--border)}
 .workspace-page-header h3{margin:0;font-size:20px;font-weight:650}
 .workspace-page-header p{margin:2px 0 0;color:var(--muted);font-size:13px;line-height:1.55}
-.workspace-page-actions{display:flex;align-items:center;gap:6px}
-.workspace-page-actions button svg{width:17px;height:17px;flex:none}
 .workspace-toolbar{display:flex;align-items:center;gap:8px;flex:none;min-width:0;min-height:var(--control-height)}
 .workspace-toolbar button{min-height:var(--control-height);padding-block:4px;font-size:13px}
 .workspace-results{display:flex;flex:1;flex-direction:column;min-height:120px;min-width:0;overflow:hidden;border:1px solid var(--border);border-radius:12px;background:var(--field)}
@@ -593,7 +590,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .workspace-header h2{font-size:15px}
 }
 @container(max-width:680px){
-.workspace-page-actions{gap:4px}.workspace-page-actions button{padding-inline:6px}
+.workspace-header-main{gap:2px}
+.workspace-header-main :is(#settingsWorkspace,.workspace-utility-toggle){padding-inline:6px}
 .workspace-toolbar{flex-wrap:wrap}
 .search-tabs button{padding-inline:8px}
 .workspace-empty{gap:4px;padding:10px}
@@ -604,10 +602,13 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         </style><button id="toggle" type="button" title="打开影视整理" aria-label="打开影视整理" aria-haspopup="dialog" aria-expanded="false" aria-controls="toolDialog"></button>
         <div class="workspace-overlay" hidden><div class="box" id="toolDialog" role="dialog" aria-modal="false" aria-labelledby="workspaceTitle" tabindex="-1">
         <header class="workspace-header">
-            <h2 id="workspaceTitle">影视整理</h2>
+            <div class="workspace-header-main"><h2 id="workspaceTitle">影视整理</h2>
+                <div class="workspace-window-actions">
+                    <button class="workspace-utility-toggle" type="button" id="openDiagnostics" aria-controls="subtitleDiagnostics" aria-expanded="false">日志</button>
+                    <button id="settingsWorkspace" type="button" aria-controls="workspaceSettings" aria-expanded="false">设置</button>
+                </div>
+            </div>
             <div class="workspace-window-actions">
-                <button class="workspace-utility-toggle" type="button" id="openDiagnostics" aria-controls="subtitleDiagnostics" aria-expanded="false">日志</button>
-                <button id="settingsWorkspace" type="button" aria-controls="workspaceSettings" aria-expanded="false">设置</button>
                 <button id="pinWorkspace" type="button" aria-pressed="false" title="锁定窗口位置">固定位置</button>
                 <button id="closeWorkspace" type="button" aria-label="关闭面板" title="关闭"></button>
             </div>
@@ -944,7 +945,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             copy.type = 'button';
             copy.textContent = '复制日志';
             copy.onclick = async () => {
-                const output = [...log.children].map((line) => line.textContent).join('\n');
+                const output = [...log.children].map((line) => line.textContent).join('.');
                 try {
                     await navigator.clipboard.writeText(output);
                     copy.textContent = '已复制';
@@ -961,15 +962,11 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         const searchCard = root.querySelector('#searchView');
         const diagnostics = pane.querySelector('#subtitleDiagnostics');
         const sidebar = root.querySelector('.workspace-sidebar');
-        const organizerActions = document.createElement('div');
-        organizerActions.className = 'workspace-page-actions';
-        organizerActions.append(root.querySelector('#openDiagnostics'), settingsButton);
         addWorkspacePageHeader(
             organizer,
             'subtitleResultsTitle',
             '影视整理',
-            '识别网盘选区，检查和整理影视及字幕。',
-            organizerActions
+            '识别网盘选区，检查和整理影视及字幕。'
         );
 
         const processView = document.createElement('section');
