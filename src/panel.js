@@ -492,7 +492,41 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .workspace-results>.workspace-empty{justify-content:safe center;overflow:auto}
 #subtitleProcessContent{overflow:auto;overscroll-behavior:contain;scrollbar-color:var(--edge) transparent}
 #subtitleProcessContent:not(:has(>.workspace-empty)){padding:var(--result-pad)}
-#subtitleProcessContent>.subtitle-action-view{margin:0}
+#subtitleProcessContent:has(>.shift-editor){
+    container:shift / inline-size;
+    flex:none;
+    padding:0;
+    background:var(--surface);
+}
+.shift-editor{padding:clamp(14px,2.5cqw,24px);min-width:0}
+.shift-editor header,.shift-editor footer{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.shift-editor h4{display:flex;align-items:center;gap:9px;min-width:0;overflow-wrap:anywhere;line-height:1.5}
+.shift-editor h4 svg{width:19px;height:19px;flex:none;color:var(--muted)}
+.shift-editor button{flex:none;white-space:nowrap;font-size:13px}
+.shift-editor header button{padding:5px 10px;color:var(--muted)}
+.shift-fields{display:grid;grid-template-columns:minmax(0,1fr) clamp(232px,34%,300px);gap:16px;margin:20px 0}
+.shift-fields label,.shift-offset{display:grid;gap:6px;min-width:0;margin:0;font-size:13px;color:var(--muted)}
+.shift-fields :is(select,input,button){margin:0;height:38px;min-width:0;padding:0 10px;font-size:14px}
+.shift-fields select{text-overflow:ellipsis}
+.shift-stepper{display:grid;grid-template-columns:auto minmax(0,1fr) auto;font-variant-numeric:tabular-nums}
+.shift-stepper input{text-align:center;border-radius:0;position:relative}
+.shift-stepper button{min-width:58px;background:var(--panel);font-weight:600}
+.shift-stepper button:first-child{border-radius:9px 0 0 9px;border-right:0}
+.shift-stepper button:last-child{border-radius:0 9px 9px 0;border-left:0}
+.shift-stepper :focus-visible{position:relative;z-index:1}
+.shift-editor footer{border-top:1px solid var(--border);padding-top:14px}
+.shift-editor footer p{margin:0;color:var(--muted);font-size:13px;line-height:1.5}
+.shift-editor footer button{background:var(--button);color:var(--button-text);border-color:var(--button);font-weight:600;transition:none}
+.shift-editor footer button:enabled:hover{background:var(--button-hover)}
+@container(max-height:460px){
+    #subtitleProcessView:has(.shift-editor) .workspace-page-header p{display:none}
+}
+@container shift (max-width:560px){
+    .shift-fields{grid-template-columns:minmax(0,1fr);gap:12px;margin:14px 0}
+    .shift-editor h4{font-size:14px}
+    .shift-editor footer{flex-wrap:wrap;gap:8px}
+    .shift-editor footer button{margin-left:auto}
+}
 #subtitleProcessStatus{flex:1 1 200px;margin:0;font-size:13px;color:var(--muted);line-height:1.5}
 #subtitleProcessStatus:empty{display:none}
 

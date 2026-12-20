@@ -1,12 +1,18 @@
 const SUBTITLE_SHIFT_FORMAT = /\.(srt|ass|ssa|vtt)$/i;
 
-function shiftSubtitleTime(bytes, ext, seconds) {
+function subtitleOffsetMs(ext, seconds) {
     if (!SUBTITLE_SHIFT_FORMAT.test('.' + ext)) throw new Error('只支持 SRT、ASS、SSA、VTT');
     const ass = ext === 'ass' || ext === 'ssa';
     const unit = ass ? 10 : 1;
     const offset = Math.sign(seconds) * Math.round((Math.abs(seconds) * 1000) / unit) * unit;
     if (!Number.isSafeInteger(offset) || !offset)
         throw new Error('请输入有效的非零秒数（' + (ass ? '最小 0.01 秒' : '最小 0.001 秒') + '）');
+    return offset;
+}
+
+function shiftSubtitleTime(bytes, ext, seconds) {
+    const offset = subtitleOffsetMs(ext, seconds);
+    const ass = ext === 'ass' || ext === 'ssa';
     if (!bytes.length || bytes.length > SUBTITLE_LIMIT) throw new Error('字幕为空或超过 16 MiB');
     const { text, encoding } = subtitleDecode(bytes);
     const format = (ms, original) => {

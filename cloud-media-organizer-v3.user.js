@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v3.0
 // @namespace    local.cloud-media-organizer
-// @version      3.0.22
+// @version      3.0.23
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -182,7 +182,7 @@ SOFTWARE.
 */
 (() => {
 	'use strict';
-	const VERSION = '3.0.22';
+	const VERSION = '3.0.23';
 	const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
 	const nativeFetch = /* @__PURE__ */ page.fetch.bind(page);
 	const capture = { token: '' };
@@ -1034,7 +1034,41 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .workspace-results>.workspace-empty{justify-content:safe center;overflow:auto}
 #subtitleProcessContent{overflow:auto;overscroll-behavior:contain;scrollbar-color:var(--edge) transparent}
 #subtitleProcessContent:not(:has(>.workspace-empty)){padding:var(--result-pad)}
-#subtitleProcessContent>.subtitle-action-view{margin:0}
+#subtitleProcessContent:has(>.shift-editor){
+    container:shift / inline-size;
+    flex:none;
+    padding:0;
+    background:var(--surface);
+}
+.shift-editor{padding:clamp(14px,2.5cqw,24px);min-width:0}
+.shift-editor header,.shift-editor footer{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.shift-editor h4{display:flex;align-items:center;gap:9px;min-width:0;overflow-wrap:anywhere;line-height:1.5}
+.shift-editor h4 svg{width:19px;height:19px;flex:none;color:var(--muted)}
+.shift-editor button{flex:none;white-space:nowrap;font-size:13px}
+.shift-editor header button{padding:5px 10px;color:var(--muted)}
+.shift-fields{display:grid;grid-template-columns:minmax(0,1fr) clamp(232px,34%,300px);gap:16px;margin:20px 0}
+.shift-fields label,.shift-offset{display:grid;gap:6px;min-width:0;margin:0;font-size:13px;color:var(--muted)}
+.shift-fields :is(select,input,button){margin:0;height:38px;min-width:0;padding:0 10px;font-size:14px}
+.shift-fields select{text-overflow:ellipsis}
+.shift-stepper{display:grid;grid-template-columns:auto minmax(0,1fr) auto;font-variant-numeric:tabular-nums}
+.shift-stepper input{text-align:center;border-radius:0;position:relative}
+.shift-stepper button{min-width:58px;background:var(--panel);font-weight:600}
+.shift-stepper button:first-child{border-radius:9px 0 0 9px;border-right:0}
+.shift-stepper button:last-child{border-radius:0 9px 9px 0;border-left:0}
+.shift-stepper :focus-visible{position:relative;z-index:1}
+.shift-editor footer{border-top:1px solid var(--border);padding-top:14px}
+.shift-editor footer p{margin:0;color:var(--muted);font-size:13px;line-height:1.5}
+.shift-editor footer button{background:var(--button);color:var(--button-text);border-color:var(--button);font-weight:600;transition:none}
+.shift-editor footer button:enabled:hover{background:var(--button-hover)}
+@container(max-height:460px){
+    #subtitleProcessView:has(.shift-editor) .workspace-page-header p{display:none}
+}
+@container shift (max-width:560px){
+    .shift-fields{grid-template-columns:minmax(0,1fr);gap:12px;margin:14px 0}
+    .shift-editor h4{font-size:14px}
+    .shift-editor footer{flex-wrap:wrap;gap:8px}
+    .shift-editor footer button{margin-left:auto}
+}
 #subtitleProcessStatus{flex:1 1 200px;margin:0;font-size:13px;color:var(--muted);line-height:1.5}
 #subtitleProcessStatus:empty{display:none}
 
@@ -10277,13 +10311,18 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 		]);
 	}
 	const SUBTITLE_SHIFT_FORMAT = /\.(srt|ass|ssa|vtt)$/i;
-	function shiftSubtitleTime(bytes, ext, seconds) {
+	function subtitleOffsetMs(ext, seconds) {
 		if (!SUBTITLE_SHIFT_FORMAT.test('.' + ext)) throw new Error('只支持 SRT、ASS、SSA、VTT');
 		const ass = ext === 'ass' || ext === 'ssa';
 		const unit = ass ? 10 : 1;
 		const offset = Math.sign(seconds) * Math.round((Math.abs(seconds) * 1e3) / unit) * unit;
 		if (!Number.isSafeInteger(offset) || !offset)
 			throw new Error('请输入有效的非零秒数（' + (ass ? '最小 0.01 秒' : '最小 0.001 秒') + '）');
+		return offset;
+	}
+	function shiftSubtitleTime(bytes, ext, seconds) {
+		const offset = subtitleOffsetMs(ext, seconds);
+		const ass = ext === 'ass' || ext === 'ssa';
 		if (!bytes.length || bytes.length > SUBTITLE_LIMIT) throw new Error('字幕为空或超过 16 MiB');
 		const { text, encoding } = subtitleDecode(bytes);
 		const format = (ms, original) => {
@@ -14834,108 +14873,88 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				files,
 				sub: selectedSubtitle && files.includes(selectedSubtitle) ? selectedSubtitle : files[0],
 				seconds: '0',
-				scrollTop: results.scrollTop,
+				scrollTop: processHost.scrollTop,
 			};
 			ui.showSubtitleProcessing();
-			showShift(
-				(control, key) => {
-					control.dataset.subtitleFocus = key;
-				},
-				(box, label, key, click) => {
-					const button = document.createElement('button');
-					button.type = 'button';
-					button.textContent = label;
-					button.dataset.subtitleFocus = key;
-					button.disabled = busy;
-					button.onclick = click;
-					box.append(button);
-					return button;
-				}
-			);
-			processHost.querySelector('[data-subtitle-focus="shift-seconds"]')?.focus();
+			renderShiftDraft();
+			processHost.querySelector('[data-subtitle-focus="shift-seconds"]').select();
 		};
-		const showShift = (trackFocus, addButton) => {
+		const shiftSeconds = (draft) => {
+			const input = draft.seconds.trim();
+			if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(input)) throw new Error('请输入数字，例如 -1.5 或 +0.5');
+			const ext = SUBTITLE_SHIFT_FORMAT.exec(draft.sub.name)[1].toLowerCase();
+			return subtitleOffsetMs(ext, Number(input)) / 1e3;
+		};
+		const renderShiftDraft = () => {
 			const draft = shiftDraft;
 			const box = document.createElement('section');
-			box.className = 'sync-item subtitle-action-view';
-			const heading = document.createElement('h5');
-			heading.textContent = '调整字幕时间 · ' + draft.row.node.name;
-			const label = document.createElement('label');
-			label.textContent = '网盘字幕';
-			const select = document.createElement('select');
+			box.className = 'shift-editor';
+			box.innerHTML = `
+            <header>
+                <h4></h4>
+                <button type="button" data-subtitle-focus="shift-back">返回列表</button>
+            </header>
+            <div class="shift-fields">
+                <label>网盘字幕<select data-subtitle-focus="shift-file"></select></label>
+                <div class="shift-offset">
+                    <label for="shiftSeconds">时间偏移（秒）</label>
+                    <div class="shift-stepper">
+                        <button type="button" data-subtitle-focus="shift-minus" aria-label="提前 0.1 秒">−0.1</button>
+                        <input id="shiftSeconds" type="text" inputmode="decimal" autocomplete="off" data-subtitle-focus="shift-seconds" aria-describedby="shiftSummary">
+                        <button type="button" data-subtitle-focus="shift-plus" aria-label="延后 0.1 秒">+0.1</button>
+                    </div>
+                </div>
+            </div>
+            <footer>
+                <p id="shiftSummary" role="status"></p>
+                <button type="button" data-subtitle-focus="shift-confirm">确认替换网盘字幕</button>
+            </footer>`;
+			const heading = box.querySelector('h4');
+			heading.textContent = heading.title = draft.row.node.name;
+			heading.prepend(workspaceIcon('film'));
+			const control = (name) => box.querySelector('[data-subtitle-focus="shift-' + name + '"]');
+			const select = control('file');
 			for (const sub of draft.files) select.add(new Option(sub.name, String(sub.id)));
 			select.value = String(draft.sub.id);
-			select.disabled = busy;
-			trackFocus(select, 'shift-file');
-			label.append(select);
-			const controls = document.createElement('div');
-			controls.className = 'subtitle-import-actions';
-			const offsetLabel = document.createElement('label');
-			offsetLabel.textContent = '偏移秒数';
-			const offset = document.createElement('input');
-			offset.type = 'text';
-			offset.inputMode = 'decimal';
+			const offset = control('seconds');
 			offset.value = draft.seconds;
-			offset.disabled = busy;
-			trackFocus(offset, 'shift-seconds');
-			offsetLabel.append(offset);
-			const change = () => {
+			const summary = box.querySelector('#shiftSummary');
+			const confirm = control('confirm');
+			const update = () => {
 				draft.seconds = offset.value;
-				draft.sub = draft.files.find((sub) => String(sub.id) === select.value);
-				draft.preview = null;
-				summary.textContent = '负数提前，正数延后。';
+				draft.sub = draft.files[select.selectedIndex];
+				select.title = draft.sub.name;
 				confirm.disabled = true;
+				if (!draft.seconds.trim() || Number(draft.seconds) === 0) {
+					summary.textContent = '负数提前，正数延后';
+					return;
+				}
+				try {
+					const seconds = shiftSeconds(draft);
+					summary.textContent = (seconds < 0 ? '提前 ' : '延后 ') + Math.abs(seconds) + ' 秒';
+					confirm.disabled = busy;
+				} catch (error) {
+					summary.textContent = error.message;
+				}
 			};
 			const step = (amount) => {
 				offset.value = String(Math.round(((Number(offset.value) || 0) + amount) * 1e3) / 1e3);
-				change();
+				update();
 			};
-			addButton(controls, '−0.1 秒', 'shift-minus', () => step(-0.1));
-			controls.append(offsetLabel);
-			addButton(controls, '+0.1 秒', 'shift-plus', () => step(0.1));
-			const summary = document.createElement('p');
-			summary.setAttribute('role', 'status');
-			const preview = draft.preview?.adjusted;
-			summary.textContent = preview
-				? [
-						(preview.seconds < 0 ? '提前 ' : '延后 ') + Math.abs(preview.seconds) + ' 秒',
-						preview.count + ' 条',
-						'首条保留字幕 ' + preview.first.before.join(' → ') + ' 调为 ' + preview.first.after.join(' → '),
-						preview.clipped ? preview.clipped + ' 条从 0 秒开始' : '',
-						preview.removed ? preview.removed + ' 条移出时间轴' : '',
-					]
-						.filter(Boolean)
-						.join(' · ')
-				: '负数提前，正数延后。';
-			const actions = document.createElement('div');
-			actions.className = 'subtitle-import-actions';
-			addButton(actions, '预览时间', 'shift-preview', () => reviewShift(draft));
-			const confirm = addButton(actions, '确认替换网盘字幕', 'shift-confirm', () => commitShift(draft));
-			confirm.disabled = busy || !preview;
-			addButton(actions, '返回结果', 'shift-back', () => {
+			control('minus').onclick = () => step(-0.1);
+			control('plus').onclick = () => step(0.1);
+			control('back').onclick = () => {
 				shiftDraft = null;
 				renderSubtitleProcessing();
-			});
-			offset.oninput = select.onchange = change;
-			box.append(heading, label, controls, summary, actions);
+				processHost.scrollTop = draft.scrollTop;
+			};
+			confirm.onclick = () => commitShift(draft);
+			offset.oninput = select.onchange = update;
+			for (const field of box.querySelectorAll('button, input, select')) field.disabled = busy;
+			update();
 			processHost.replaceChildren(box);
+			processHost.scrollTop = 0;
 		};
-		const renderShiftDraft = () =>
-			showShift(
-				(control, key) => {
-					control.dataset.subtitleFocus = key;
-				},
-				(box, label, key, click) => {
-					const button = document.createElement('button');
-					button.type = 'button';
-					button.textContent = label;
-					button.dataset.subtitleFocus = key;
-					button.disabled = busy;
-					button.onclick = click;
-					box.append(button);
-					return button;
-				}
-			);
 		ui.onSubtitleProcessView(() => (shiftDraft ? renderShiftDraft() : renderSubtitleProcessing()));
 		ui.onSubtitleProcessStart(async () => {
 			shiftDraft = null;
@@ -15857,7 +15876,8 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			const stop = ui.get('stopSubtitles');
 			stop.hidden = stop.disabled = !value || !stoppable;
 			ui.get('subtitleProcessStart').disabled = value;
-			for (const control of processHost.querySelectorAll('button, input, select')) control.disabled = value;
+			if (!value && shiftDraft && processHost.querySelector('.shift-editor')) renderShiftDraft();
+			else for (const control of processHost.querySelectorAll('button, input, select')) control.disabled = value;
 			flow.requestRender();
 		};
 		flow.controls.push(updateControls);
@@ -16732,34 +16752,26 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			check();
 			return { ...sub, ...current, parentId };
 		};
-		const reviewShift = (draft) =>
+		const commitShift = (draft) =>
 			flow.run(async () => {
-				draft.preview = null;
+				const { row, sub } = draft;
+				const report = (text) => {
+					status(text);
+					ui.get('subtitleProcessStatus').textContent = progressText.textContent;
+				};
 				try {
-					const input = draft.seconds.trim();
-					if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(input) || !Number(input))
-						throw new Error('请输入非零秒数，例如 -1.5 或 +0.5');
+					const seconds = shiftSeconds(draft);
+					report('正在核对网盘字幕…');
 					const original = await verifyShiftTarget(draft);
-					status('正在读取网盘字幕 · ' + original.name);
-					const bytes = await drive.read(original, status, check);
+					report('正在读取网盘字幕 · ' + original.name);
+					const bytes = await drive.read(original, report, check);
 					if (original.size !== bytes.length || (original.md5 && subtitleMd5(bytes) !== original.md5.toLowerCase()))
 						throw new Error('读取的字幕与目录记录不一致，请重新检查目录');
 					const ext = SUBTITLE_SHIFT_FORMAT.exec(original.name)[1].toLowerCase();
-					const adjusted = shiftSubtitleTime(bytes, ext, Number(input));
-					draft.preview = { bytes, adjusted };
-					status('时间预览已生成');
-				} catch (error) {
-					status('预览失败 · ' + error.message);
-				}
-			}, true);
-		const commitShift = (draft) =>
-			flow.run(async () => {
-				const { row, sub, preview } = draft;
-				if (!preview) return;
-				try {
-					const original = await verifyShiftTarget(draft);
+					const adjusted = shiftSubtitleTime(bytes, ext, seconds);
+					check();
 					const { subtitle, warning } = await enqueueByKey(subtitleWriteQueues, String(original.parentId), () =>
-						drive.replaceSubtitle(row, original, preview.bytes, preview.adjusted.bytes, status, check)
+						drive.replaceSubtitle(row, original, bytes, adjusted.bytes, report, check)
 					);
 					row.subtitles = row.subtitles.map((file) => (file === sub ? subtitle : file));
 					deleteSelection.delete(String(sub.id));
@@ -16769,27 +16781,36 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 					try {
 						const currentDrive = {
 							...drive,
-							read: (file, ...args) => (file.id === subtitle.id ? preview.adjusted.bytes : drive.read(file, ...args)),
+							read: (file, ...args) => (file.id === subtitle.id ? adjusted.bytes : drive.read(file, ...args)),
 						};
 						await inspectExistingSubtitles(row, currentDrive, settings().language, diag, check);
 					} catch (error) {
 						row.coverageUnconfirmed = true;
 						verificationWarning = '字幕状态待复查：' + error.message;
 					}
-					const message = ['已替换 · ' + subtitle.name, warning, verificationWarning].filter(Boolean).join(' · ');
-					status(message);
+					const message = [
+						'已替换 · ' + subtitle.name,
+						(seconds < 0 ? '提前 ' : '延后 ') + Math.abs(seconds) + ' 秒',
+						adjusted.clipped ? adjusted.clipped + ' 条从 0 秒开始' : '',
+						adjusted.removed ? adjusted.removed + ' 条移出时间轴' : '',
+						warning,
+						verificationWarning,
+					]
+						.filter(Boolean)
+						.join(' · ');
+					report(message);
 					diag('字幕时间调整', message);
 					renderSubtitleProcessing();
 					render();
 				} catch (error) {
-					draft.preview = null;
 					if (error.replacementPending) {
 						row.writeBlocked = true;
 						row.error = error.message;
 						shiftDraft = null;
 						flow.invalidate('字幕替换结果待核对');
 					}
-					status('替换未完成 · ' + error.message);
+					if (!shiftDraft) renderSubtitleProcessing();
+					report('替换未完成 · ' + error.message);
 					diag('字幕替换未完成', error.message);
 				}
 			});
