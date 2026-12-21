@@ -34,6 +34,8 @@ const MEDIA_RESOLUTION_EXACT = new RegExp('^(?:' + MEDIA_RESOLUTION_TOKEN + ')$'
 const MEDIA_RESOLUTION_BOUNDARY = '(?<![a-z0-9])(?:' + MEDIA_RESOLUTION_TOKEN + ')(?![a-z0-9])';
 const MEDIA_RESOLUTION_MATCH = new RegExp(MEDIA_RESOLUTION_BOUNDARY, 'gi');
 const MEDIA_ORDINAL_SEASON = /\b(\d{1,2})(?:st|nd|rd|th)[ ._-]+Season\b/i;
+const MEDIA_EDITION_TAG =
+    /导演剪辑|導演剪輯|加长版|加長版|未删减|未刪減|director['’]?s[ ._-]*cut|extended[ ._-]*cut/i;
 const MEDIA_RELEASE_START = new RegExp(
     String.raw`\bS\d{1,2}E\d|\bSeason[ ._-]*\d{1,2}|${MEDIA_ORDINAL_SEASON.source}|\bSE?\d{1,2}\b|\b\d{1,2}x\d|\b(?:EP?|Episode)[ ._-]*\d{1,3}(?=$|[. _-])|第\s*[0-9一二三四五六七八九十零〇两]+\s*[季集话]|${MEDIA_RESOLUTION_BOUNDARY}|\b(?:BluRay|WEB[ ._-]?DL|WEBRip|REMUX|HDR|DV|x26[45]|h[ ._-]?26[45]|HEVC|AVC|DTS|AAC|AC3)\b`,
     'i'
@@ -360,15 +362,13 @@ function parseMediaName(name, folders = []) {
         /剧场版|劇場版|特别篇|特別篇|特典|导演剪辑|導演剪輯|加长版|加長版|未删减|未刪減|\b(?:movie|special|OVA|OAD|SP|director['’]?s[ ._-]*cut|extended[ ._-]*cut)\b/i.test(
             stem
         );
-    const editionTag =
-        /导演剪辑|導演剪輯|加长版|加長版|未删减|未刪減|director['’]?s[ ._-]*cut|extended[ ._-]*cut/i;
     if (standalone && bracketTitle) {
         const parts = brackets.filter(
             (value) =>
                 value !== workBracket?.release &&
                 value !== bracketEpisode &&
                 !isReleaseTag(value) &&
-                !editionTag.test(value) &&
+                !MEDIA_EDITION_TAG.test(value) &&
                 !/^(?:剧场版|劇場版|特别篇|特別篇|特典|movie|special|OVA|OAD|SP)$/i.test(value)
         );
         const titles = [...new Set(parts.map(cut).filter(Boolean))];
@@ -906,6 +906,17 @@ function mediaReleaseTitleKey(title) {
         : normalized;
 }
 
+/** Match movie releases by the explicit year and title outside a translated prefix. */
+function mediaMovieReleaseKey(name) {
+    if (mediaBonusName(name) || subtitleFormatIssue(name) || MEDIA_EDITION_TAG.test(name)) return '';
+    const parsed = parseMediaName(name);
+    if (!parsed.year || parsed.tv || subtitleNetworkEditionMismatch(parsed, [name])) return '';
+    const plain = name.normalize('NFKC').replace(/^(?:[\[【][^\]】]+[\]】][. _-]*)+/u, '');
+    const outside = plain !== name ? parseMediaName(plain) : null;
+    const title = titleKey(outside?.year === parsed.year ? outside.query || parsed.query : parsed.query);
+    return title ? parsed.year + ':' + title : '';
+}
+
 function mediaSubtitleLinks(siblings, parentId, history) {
     const prefixLength = 24;
     const videos = siblings.filter((node) => !node.directory && MEDIA_VIDEO.test(node.name));
@@ -914,6 +925,7 @@ function mediaSubtitleLinks(siblings, parentId, history) {
         records = history?.load();
     const videosById = new Map(videos.map((video) => [String(video.id), video]));
     const episodeVideos = new Map();
+    let moviesByRelease;
     const videosBySubtitlePrefix = new Map();
     const shortVideoNames = [];
     for (const video of videos) {
@@ -1009,6 +1021,25 @@ function mediaSubtitleLinks(siblings, parentId, history) {
                 if (subtitleArchiveEpisodeMatch(sub.name, entry.target).matched) candidates.push(entry.video);
             }
             matchedLanguage = subtitleFileInfo(sub.name).language;
+        }
+        if (parentId != null && !saved?.videoId && !episode && !candidates.length) {
+            const key = mediaMovieReleaseKey(sub.name);
+            if (key) {
+                if (!moviesByRelease) {
+                    moviesByRelease = new Map();
+                    for (const video of videos) {
+                        const movieKey = mediaMovieReleaseKey(video.name);
+                        if (!movieKey || mediaRecords.get({ ...video, parentId })?.type === 'tv') continue;
+                        // A second release makes this key ambiguous, regardless of resolution.
+                        moviesByRelease.set(movieKey, moviesByRelease.has(movieKey) ? null : video);
+                    }
+                }
+                const movie = moviesByRelease.get(key);
+                if (movie) {
+                    candidates.push(movie);
+                    matchedLanguage = subtitleFileInfo(sub.name).language;
+                }
+            }
         }
         if (candidates.length !== 1 || (saved?.videoId && String(candidates[0].id) !== saved.videoId)) {
             unmatched.push(sub);

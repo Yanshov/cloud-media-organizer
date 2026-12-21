@@ -2917,6 +2917,42 @@ test('directory subtitle links preserve ambiguous basenames and match season, ep
     );
 });
 
+test('movie sidecars match a unique same-folder title and year across releases', () => {
+    const { mediaSubtitleLinks, mediaRecords } = loadMatcher();
+    const video = {
+        id: 'v',
+        parentId: '42',
+        name: 'Pegasus.2.2024.IMAX.2160p.YK.WEB-DL.H.265.HDR.HFR.HQ.DDP5.1.Atmos-PandaQT.mkv',
+    };
+    const sub = { id: 's', name: '[飞驰人生2].Pegasus.2.2024.WEB-DL.1080p.H264.DDP5.1-CMCTV.srt' };
+    const scan = (name, ...others) => mediaSubtitleLinks([video, ...others, { ...sub, name }], '42');
+    assert.equal(scan(sub.name).linked.get('v')?.[0].id, 's');
+    assert.equal(scan('Pegasus 2 (2024).1080p.chs.ass').linked.get('v')?.[0].suffix, '.zh-cn');
+    assert.equal(mediaSubtitleLinks([video, sub], undefined).linked.size, 0);
+    const duplicate = { id: 'v2', name: 'Pegasus.2.2024.1080p.mkv' };
+    assert.equal(scan(sub.name, duplicate).unmatched.length, 1);
+    assert.equal(scan('Pegasus.2.2024.1080p.srt', duplicate).linked.get('v2')?.[0].id, 's');
+    for (const name of [
+        'Pegasus.2024.1080p.srt',
+        'Pegasus.2.2023.1080p.srt',
+        'Pegasus.2.1080p.srt',
+        'Pegasus.2.2024.S01E01.srt',
+        'Pegasus.2.2024.Trailer.srt',
+        'Pegasus.2.2024.3D.srt',
+        'Pegasus.2.2024.Extended.Cut.srt',
+        'Pegasus.2.2024.弹幕.ass',
+    ])
+        assert.equal(scan(name).unmatched.length, 1, name);
+    const history = {
+        load: () => [],
+        get: (node) => (node === sub ? { videoId: 'other' } : undefined),
+        associated: () => false,
+    };
+    assert.equal(mediaSubtitleLinks([video, sub], '42', history).unmatched.length, 1);
+    mediaRecords.remember({ node: video, type: 'tv', match: 'tv:1', detail: {}, season: 1, episode: 2 });
+    assert.equal(scan(sub.name).unmatched.length, 1);
+});
+
 test('directory subtitle matching keeps short names and scales across large video folders', () => {
     const { mediaSubtitleLinks } = loadMatcher();
     const files = Array.from({ length: 600 }, (_, index) => {
