@@ -459,6 +459,49 @@ test('movie releases select the largest eligible MKV above the low-resolution cu
     assert.equal(selectMovieRelease([{ ...mp4, description: 'DV HDR10' }]), undefined);
 });
 
+test('movie and episode selection skip 8K and heights above 2160 before ranking or switching', () => {
+    const { selectMovieRelease } = loadMatcher();
+    const release = (tag, id, size, ext = 'mkv') => ({
+        infoHash: id.repeat(40),
+        behaviorHints: { filename: 'Example.S01E02.' + tag + '.' + ext },
+        title: '💾 ' + size + ' GB',
+    });
+    const regular = release('2160p', 'a', 60);
+    const fallback = release('1080p', 'b', 30, 'mp4');
+    const episode = { tv: true, season: 1, episode: 2 };
+    for (const tag of [
+        '4320p',
+        '4320I',
+        '4320p60',
+        '8K',
+        '8k60fps',
+        '８Ｋ',
+        '7680x4320',
+        '7680 × 4320',
+        '7680*3200',
+        '5120x2880',
+        '2880p',
+    ]) {
+        const large = release(tag, 'c', 120);
+        assert.equal(selectMovieRelease([large]), undefined, tag);
+        const streams = [large, regular, fallback];
+        assert.equal(selectMovieRelease(streams).hash, regular.infoHash, tag);
+        assert.equal(
+            selectMovieRelease(streams, new Set([regular.infoHash]), episode).hash,
+            fallback.infoHash,
+            tag
+        );
+    }
+    for (const field of ['name', 'title', 'description']) {
+        for (const tag of ['4320p', '8K', '7680x4320']) {
+            const tagged = { ...regular, [field]: (regular[field] || '') + ' ' + tag };
+            assert.equal(selectMovieRelease([tagged]), undefined, field + ' ' + tag);
+        }
+    }
+    for (const tag of ['4K', '2160p60', '3840x2160', '4096x2160', '1080p', '4320 MB', '8kbps', 'Release'])
+        assert.ok(selectMovieRelease([release(tag, 'd', 20)]), tag);
+});
+
 test('movie selection filters Dolby Vision tags while allowing HDR and Dolby audio', () => {
     const { selectMovieRelease } = loadMatcher();
     const regular = {

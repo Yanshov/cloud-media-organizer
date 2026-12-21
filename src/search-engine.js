@@ -375,9 +375,10 @@ async function deduplicateImportSeries(matches, client, check, log) {
     return matches.flatMap((match) => (replacements.has(match) ? replacements.get(match) || [] : match));
 }
 
-/** Reject explicit low video resolutions without mistaking episode numbers for heights. */
-function lowResolutionRelease(label) {
+/** Keep unknown resolutions, but exclude explicit SD, 720p and video above 2160p. */
+function excludedReleaseResolution(label) {
     if (/(?:^|[^a-z0-9])sd(?:tv|rip)?\b|标清/i.test(label)) return true;
+    if (/(?:^|[^a-z0-9])8[ .-]?k(?=$|[^a-z]|uhd|hdr|hevc)/i.test(label)) return true;
     if (
         /(?:^|[^\w])(?:720|576|540|480|360|240|144)(?!\s*(?:[kmgt]i?b|mbps|fps|kbps|分钟|集|[x×*]\s*\d))(?=$|[^\w])/i.test(
             label
@@ -385,9 +386,10 @@ function lowResolutionRelease(label) {
     )
         return true;
     for (const match of label.matchAll(
-        /(?:^|\D)(\d{3,5})\s*[x×*]\s*(?!26[45]\b)(\d{3,4})(?!\d)|(?:^|\D)(\d{3,4})\s*[pi](?![a-z])/gi
+        /(?:^|\D)(\d{3,5})\s*[x×*]\s*(?!26[45]\b)(\d{3,5})(?!\d)|(?:^|\D)(\d{3,5})\s*[pi](?=$|[^a-z]|uhd|hdr|hevc)/gi
     )) {
-        if (Number(match[2] || match[3]) <= 720) return true;
+        const height = Number(match[2] || match[3]);
+        if (height <= 720 || height > 2160 || Number(match[1]) >= 7680) return true;
     }
     return false;
 }
@@ -417,9 +419,9 @@ function selectMovieRelease(streams, excludedHashes = new Set(), episode, releas
             .filter((value) => typeof value === 'string')
             .join('\n');
         const size = details.match(/💾\s*(\d+(?:\.\d+)?)\s*(GB|MB|TB)\b/i);
-        const label = [entry.name, details, filename].join(' ').replace(/_/g, ' ');
+        const label = [entry.name, details, filename].join(' ').normalize('NFKC').replace(/_/g, ' ');
         if (/杜比视界|\b(?:dv\d*|dovi|dolby[ .-]*vision|dvhe|dvh1)\b/i.test(label)) continue;
-        if (lowResolutionRelease(label)) continue;
+        if (excludedReleaseResolution(label)) continue;
         const unit = size?.[2].toUpperCase();
         const bytes = size
             ? Number(size[1]) * { MB: 1024 ** 2, GB: 1024 ** 3, TB: 1024 ** 4 }[unit]
