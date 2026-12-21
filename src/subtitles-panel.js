@@ -718,6 +718,7 @@ function initSubtitles(flow) {
         searching = false,
         seasonView = null,
         shiftDraft = null,
+        styleDraft = null,
         importDraft = null,
         importPicker = null;
     flow.ui = ui;
@@ -1029,6 +1030,16 @@ function initSubtitles(flow) {
                   (sub) => SUBTITLE_SHIFT_FORMAT.test(sub.name) && !pendingDeletes.has(String(sub.id))
               )
             : [];
+    const styleable = (row) =>
+        checkedScope !== null &&
+        !awaitingCheck(row) &&
+        !row.writeBlocked &&
+        !row.organized &&
+        !row.organizePending
+            ? row.subtitles.filter(
+                  (sub) => SUBTITLE_STYLE_FORMAT.test(sub.name) && !pendingDeletes.has(String(sub.id))
+              )
+            : [];
     const results = ui.get('subtitleResults'),
         host = ui.get('subtitleRows'),
         processHost = ui.get('subtitleProcessContent');
@@ -1040,7 +1051,11 @@ function initSubtitles(flow) {
             );
             return;
         }
-        const supported = inventory.flatMap((row) => shiftable(row).map((sub) => ({ row, sub })));
+        const supported = inventory.flatMap((row) => {
+            const subtitles = new Map();
+            for (const sub of [...shiftable(row), ...styleable(row)]) subtitles.set(String(sub.id), sub);
+            return [...subtitles.values()].map((sub) => ({ row, sub }));
+        });
         if (!supported.length) {
             processHost.append(workspaceEmpty('journal', '没有可调整的字幕', '请检查选区，字幕需与视频匹配'));
             return;
@@ -1054,12 +1069,25 @@ function initSubtitles(flow) {
             const file = document.createElement('span');
             file.textContent = sub.name;
             file.title = row.path.slice(0, row.path.lastIndexOf('/') + 1) + sub.name;
-            const adjust = document.createElement('button');
-            adjust.type = 'button';
-            adjust.textContent = '调整时间';
-            adjust.disabled = busy;
-            adjust.onclick = () => openShift(row, sub);
-            item.append(video, file, adjust);
+            const actions = document.createElement('div');
+            actions.className = 'subtitle-process-actions';
+            if (shiftable(row).includes(sub)) {
+                const adjust = document.createElement('button');
+                adjust.type = 'button';
+                adjust.textContent = '调整时间';
+                adjust.disabled = busy;
+                adjust.onclick = () => openShift(row, sub);
+                actions.append(adjust);
+            }
+            if (styleable(row).includes(sub)) {
+                const reset = document.createElement('button');
+                reset.type = 'button';
+                reset.textContent = '恢复默认样式';
+                reset.disabled = busy;
+                reset.onclick = () => openStyle(row, sub);
+                actions.append(reset);
+            }
+            item.append(video, file, actions);
             processHost.append(item);
         }
     };
@@ -1077,6 +1105,20 @@ function initSubtitles(flow) {
         ui.showSubtitleProcessing();
         renderShiftDraft();
         processHost.querySelector('[data-subtitle-focus="shift-seconds"]').select();
+    };
+    const openStyle = (row, selectedSubtitle) => {
+        const files = styleable(row);
+        if (busy || !files.length) return;
+        clearDeletePreview();
+        styleDraft = {
+            row,
+            files,
+            sub: selectedSubtitle && files.includes(selectedSubtitle) ? selectedSubtitle : files[0],
+            options: { font: 'Microsoft YaHei', size: 20, outline: 2, shadow: 1, margin: 30 },
+            scrollTop: processHost.scrollTop,
+        };
+        ui.showSubtitleProcessing();
+        renderStyleDraft();
     };
     const shiftSeconds = (draft) => {
         const input = draft.seconds.trim();
@@ -1154,9 +1196,70 @@ function initSubtitles(flow) {
         processHost.replaceChildren(box);
         processHost.scrollTop = 0;
     };
-    ui.onSubtitleProcessView(() => (shiftDraft ? renderShiftDraft() : renderSubtitleProcessing()));
+    const renderStyleDraft = () => {
+        const draft = styleDraft;
+        const box = document.createElement('section');
+        box.className = 'shift-editor style-editor';
+        box.innerHTML = `
+            <header><h4></h4><button type="button" data-subtitle-focus="style-back">返回列表</button></header>
+            <div class="shift-fields style-fields">
+                <label>网盘字幕<select data-subtitle-focus="style-file"></select></label>
+                <label>字体<input data-subtitle-focus="style-font" maxlength="80"></label>
+                <label>字号<input data-subtitle-focus="style-size" type="number" min="8" max="96" step="1"></label>
+                <label>描边<input data-subtitle-focus="style-outline" type="number" min="0" max="8" step="0.5"></label>
+                <label>阴影<input data-subtitle-focus="style-shadow" type="number" min="0" max="8" step="0.5"></label>
+                <label>底部边距<input data-subtitle-focus="style-margin" type="number" min="0" max="300" step="1"></label>
+            </div>
+            <footer><p data-subtitle-focus="style-summary">白字、黑色描边、底部居中，清理逐行特效。</p><button type="button" data-subtitle-focus="style-confirm">确认替换网盘字幕</button></footer>`;
+        const control = (name) => box.querySelector('[data-subtitle-focus="style-' + name + '"]');
+        const heading = box.querySelector('h4');
+        heading.textContent = heading.title = draft.row.node.name;
+        heading.prepend(workspaceIcon('film'));
+        const select = control('file');
+        for (const sub of draft.files) select.add(new Option(sub.name, String(sub.id)));
+        select.value = String(draft.sub.id);
+        for (const key of ['font', 'size', 'outline', 'shadow', 'margin'])
+            control(key).value = draft.options[key];
+        const summary = control('summary');
+        const confirm = control('confirm');
+        const update = () => {
+            draft.sub = draft.files[select.selectedIndex];
+            draft.options = {
+                font: control('font').value,
+                size: Number(control('size').value),
+                outline: Number(control('outline').value),
+                shadow: Number(control('shadow').value),
+                margin: Number(control('margin').value),
+            };
+            select.title = draft.sub.name;
+            confirm.disabled = true;
+            const options = subtitleStyleOptions(draft.options);
+            if (!options.font || !Number.isFinite(Number(draft.options.size))) {
+                summary.textContent = '请输入有效的样式参数';
+                return;
+            }
+            summary.textContent = `白字、黑边 ${options.outline}、阴影 ${options.shadow}、底部边距 ${options.margin}`;
+            confirm.disabled = busy;
+        };
+        control('back').onclick = () => {
+            styleDraft = null;
+            renderSubtitleProcessing();
+            processHost.scrollTop = draft.scrollTop;
+        };
+        confirm.onclick = () => commitStyle(draft);
+        select.onchange = update;
+        for (const key of ['font', 'size', 'outline', 'shadow', 'margin']) control(key).oninput = update;
+        for (const field of box.querySelectorAll('button, input, select')) field.disabled = busy;
+        update();
+        processHost.replaceChildren(box);
+        processHost.scrollTop = 0;
+    };
+    ui.onSubtitleProcessView(() =>
+        shiftDraft ? renderShiftDraft() : styleDraft ? renderStyleDraft() : renderSubtitleProcessing()
+    );
     ui.onSubtitleProcessStart(async () => {
         shiftDraft = null;
+        styleDraft = null;
         const progress = ui.get('subtitleProcessStatus');
         progress.textContent = '正在扫描当前选区…';
         processHost.replaceChildren(workspaceEmpty('journal', '正在扫描字幕', '完成后将显示可以调整的字幕'));
@@ -3103,7 +3206,11 @@ function initSubtitles(flow) {
     const verifyShiftTarget = async (draft) => {
         const { row, sub } = draft;
         await requireCheckedSelection();
-        if (shiftDraft !== draft || !inventory.includes(row) || !shiftable(row).includes(sub))
+        if (
+            (shiftDraft !== draft && styleDraft !== draft) ||
+            !inventory.includes(row) ||
+            !shiftable(row).includes(sub)
+        )
             throw new Error('字幕选择已变化，请重新检查目录');
         const context = subtitleContext;
         const parentId = sub.parentId ?? row.node.parentId;
@@ -3193,6 +3300,72 @@ function initSubtitles(flow) {
                 if (!shiftDraft) renderSubtitleProcessing();
                 report('替换未完成 · ' + error.message);
                 diag('字幕替换未完成', error.message);
+            }
+        });
+    const commitStyle = (draft) =>
+        flow.run(async () => {
+            const { row, sub } = draft;
+            const report = (text) => {
+                status(text);
+                ui.get('subtitleProcessStatus').textContent = progressText.textContent;
+            };
+            try {
+                report('正在核对网盘字幕…');
+                const original = await verifyShiftTarget(draft);
+                report('正在读取网盘字幕 · ' + original.name);
+                const bytes = await drive.read(original, report, check);
+                if (
+                    original.size !== bytes.length ||
+                    (original.md5 && subtitleMd5(bytes) !== original.md5.toLowerCase())
+                )
+                    throw new Error('读取的字幕与目录记录不一致，请重新检查目录');
+                const ext = SUBTITLE_STYLE_FORMAT.exec(original.name)[1].toLowerCase();
+                const adjusted = resetSubtitleStyle(bytes, ext, draft.options);
+                check();
+                const { subtitle, warning } = await enqueueByKey(
+                    subtitleWriteQueues,
+                    String(original.parentId),
+                    () => drive.replaceSubtitle(row, original, bytes, adjusted.bytes, report, check)
+                );
+                row.subtitles = row.subtitles.map((file) => (file === sub ? subtitle : file));
+                styleDraft = null;
+                flow.invalidate('字幕样式已恢复，请重新生成整理预览');
+                let verificationWarning = '';
+                try {
+                    const currentDrive = {
+                        ...drive,
+                        read: (file, ...args) =>
+                            file.id === subtitle.id ? adjusted.bytes : drive.read(file, ...args),
+                    };
+                    await inspectExistingSubtitles(row, currentDrive, settings().language, diag, check);
+                } catch (error) {
+                    row.coverageUnconfirmed = true;
+                    verificationWarning = '字幕状态待复查：' + error.message;
+                }
+                const message = [
+                    '已恢复默认样式 · ' + subtitle.name,
+                    '统一 Default 样式',
+                    '处理对白 ' + adjusted.changed + ' 条',
+                    adjusted.drawingRemoved ? '移除绘图事件 ' + adjusted.drawingRemoved + ' 条' : '',
+                    warning,
+                    verificationWarning,
+                ]
+                    .filter(Boolean)
+                    .join(' · ');
+                report(message);
+                diag('字幕默认样式', message);
+                renderSubtitleProcessing();
+                render();
+            } catch (error) {
+                if (error.replacementPending) {
+                    row.writeBlocked = true;
+                    row.error = error.message;
+                    styleDraft = null;
+                    flow.invalidate('字幕替换结果待核对');
+                }
+                if (!styleDraft) renderSubtitleProcessing();
+                report('样式处理未完成 · ' + error.message);
+                diag('字幕默认样式未完成', error.message);
             }
         });
     const recheckWork = (rows) =>

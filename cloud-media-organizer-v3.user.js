@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v3.0
 // @namespace    local.cloud-media-organizer
-// @version      3.0.23
+// @version      3.0.24
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -182,7 +182,7 @@ SOFTWARE.
 */
 (() => {
 	'use strict';
-	const VERSION = '3.0.23';
+	const VERSION = '3.0.24';
 	const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
 	const nativeFetch = /* @__PURE__ */ page.fetch.bind(page);
 	const capture = { token: '' };
@@ -1075,6 +1075,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .subtitle-process-item{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;align-items:center;gap:8px;padding:10px 12px;background:var(--surface);border:1px solid var(--border);border-radius:9px}
 .subtitle-process-item+.subtitle-process-item{margin-top:7px}
 .subtitle-process-item strong,.subtitle-process-item span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.subtitle-process-actions{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.style-fields{grid-template-columns:minmax(0,1fr) repeat(5,minmax(90px,0.45fr))}
 .workspace-sidebar{display:flex;flex-direction:column;min-height:0;gap:5px;padding:var(--pad) 12px;background:var(--panel);border-right:1px solid var(--border);overflow:auto;scrollbar-width:thin}
 .workspace-sidebar small{font-size:12px;color:var(--muted);margin:0 11px 4px}
 .workspace-sidebar button:not(#subtitleImportDrop){display:flex;align-items:center;gap:10px;font-size:14px;background:transparent;border-color:transparent;padding:10px 11px;text-align:left}
@@ -1173,7 +1175,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .workspace-empty{gap:4px;padding:10px}
 .workspace-empty svg{width:36px;height:36px;margin-bottom:4px;padding:8px}
 .subtitle-process-item{grid-template-columns:minmax(0,1fr) auto;gap:4px 8px}
-.subtitle-process-item strong{grid-column:1}.subtitle-process-item span{grid-column:1}.subtitle-process-item button{grid-column:2;grid-row:1 / span 2}
+.subtitle-process-item strong{grid-column:1}.subtitle-process-item span{grid-column:1}.subtitle-process-actions{grid-column:2;grid-row:1 / span 2;flex-direction:column}
 }
         </style><button id="toggle" type="button" title="打开影视整理" aria-label="打开影视整理" aria-haspopup="dialog" aria-expanded="false" aria-controls="toolDialog"></button>
         <div class="workspace-overlay" hidden><div class="box" id="toolDialog" role="dialog" aria-modal="false" aria-labelledby="workspaceTitle" tabindex="-1">
@@ -1531,7 +1533,12 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 			processView.innerHTML =
 				'<div class="workspace-toolbar"><button id="subtitleProcessStart" type="button">扫描当前选区</button><p id="subtitleProcessStatus" role="status"></p></div><div id="subtitleProcessContent" class="workspace-results"></div>';
 			processView.querySelector('button').prepend(workspaceIcon('scan-search', 'command-icon'));
-			addWorkspacePageHeader(processView, 'subtitleProcessTitle', '字幕处理', '单选一份字幕，调整时间后可替换网盘原文件。');
+			addWorkspacePageHeader(
+				processView,
+				'subtitleProcessTitle',
+				'字幕处理',
+				'单选一份字幕，调整时间或恢复 ASS/SSA 默认样式后替换网盘原文件。'
+			);
 			addWorkspacePageHeader(
 				searchCard,
 				'movieSearchTitle',
@@ -10449,6 +10456,242 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 		if (result.length > SUBTITLE_LIMIT) throw new Error('调整后的字幕超过 16 MiB');
 		return { bytes: result, seconds: offset / 1e3, count, clipped, removed, first };
 	}
+	const SUBTITLE_STYLE_FORMAT = /\.(ass|ssa)$/i;
+	function subtitleStyleOptions(options = {}) {
+		const font = String(options.font || 'Microsoft YaHei')
+			.trim()
+			.replace(/[\r\n,]/g, ' ');
+		const size = Number(options.size);
+		const outline = Number(options.outline);
+		const shadow = Number(options.shadow);
+		const margin = Number(options.margin);
+		return {
+			font: font || 'Microsoft YaHei',
+			size: Number.isFinite(size) ? Math.min(96, Math.max(8, Math.round(size * 10) / 10)) : 20,
+			outline: Number.isFinite(outline) ? Math.min(8, Math.max(0, Math.round(outline * 10) / 10)) : 2,
+			shadow: Number.isFinite(shadow) ? Math.min(8, Math.max(0, Math.round(shadow * 10) / 10)) : 1,
+			margin: Number.isFinite(margin) ? Math.min(300, Math.max(0, Math.round(margin))) : 30,
+		};
+	}
+	function subtitleDefaultStyleLine(section, options = {}) {
+		const value = subtitleStyleOptions(options);
+		if (/^v4 styles$/i.test(section))
+			return (
+				'Style: Default,' +
+				[
+					value.font,
+					value.size,
+					16777215,
+					16777215,
+					0,
+					0,
+					0,
+					0,
+					1,
+					value.outline,
+					value.shadow,
+					2,
+					20,
+					20,
+					value.margin,
+					0,
+					1,
+				].join(',')
+			);
+		return (
+			'Style: Default,' +
+			[
+				value.font,
+				value.size,
+				'&H00FFFFFF',
+				'&H00FFFFFF',
+				'&H00000000',
+				'&H64000000',
+				0,
+				0,
+				0,
+				0,
+				100,
+				100,
+				0,
+				0,
+				1,
+				value.outline,
+				value.shadow,
+				2,
+				20,
+				20,
+				value.margin,
+				1,
+			].join(',')
+		);
+	}
+	function subtitleStyleFields(section) {
+		return /^v4 styles$/i.test(section)
+			? [
+					'name',
+					'fontname',
+					'fontsize',
+					'primarycolour',
+					'secondarycolour',
+					'tertiarycolour',
+					'bold',
+					'italic',
+					'borderstyle',
+					'outline',
+					'shadow',
+					'alignment',
+					'marginl',
+					'marginr',
+					'marginv',
+					'alphalevel',
+					'encoding',
+				]
+			: [
+					'name',
+					'fontname',
+					'fontsize',
+					'primarycolour',
+					'secondarycolour',
+					'outlinecolour',
+					'backcolour',
+					'bold',
+					'italic',
+					'underline',
+					'strikeout',
+					'scalex',
+					'scaley',
+					'spacing',
+					'angle',
+					'borderstyle',
+					'outline',
+					'shadow',
+					'alignment',
+					'marginl',
+					'marginr',
+					'marginv',
+					'encoding',
+				];
+	}
+	function subtitleStyleStripText(text) {
+		let drawing = false;
+		let output = '';
+		for (const part of String(text).match(/\{[^}]*\}|[^{}]+|[{}]/g) || []) {
+			if (/^\{[^}]*\}$/.test(part)) {
+				const draw = /\\p(\d+)(?=\D|$)/i.exec(part);
+				if (draw) drawing = Number(draw[1]) > 0;
+				continue;
+			}
+			if (!drawing) output += part;
+		}
+		return output.replace(/[ \t]+$/g, '');
+	}
+	function subtitleStyleNormalizeText(text) {
+		return subtitleStyleStripText(text).replace(/\{[^}]*\\[^}]*\}/g, '');
+	}
+	function resetSubtitleStyle(bytes, ext, options = {}) {
+		if (!SUBTITLE_STYLE_FORMAT.test('.' + ext)) throw new Error('默认样式目前只支持 ASS、SSA');
+		if (!bytes.length || bytes.length > SUBTITLE_LIMIT) throw new Error('字幕为空或超过 16 MiB');
+		const decoded = subtitleDecode(bytes);
+		const text = decoded.text;
+		const newline = text.match(/\r\n|\n|\r/)?.[0] || '\n';
+		const lines = text.replace(/^\uFEFF/, '').split(/\r\n|\n|\r/);
+		let section = '',
+			styleSection = '',
+			eventsSection = false,
+			styleWritten = false,
+			eventFields = null;
+		let changed = 0,
+			styleCount = 0,
+			drawingRemoved = 0;
+		const output = [];
+		const emitStyle = () => {
+			if (styleWritten || !styleSection) return;
+			output.push('Format: ' + subtitleStyleFields(styleSection).join(','));
+			output.push(subtitleDefaultStyleLine(styleSection, options));
+			styleWritten = true;
+		};
+		for (const line of lines) {
+			const heading = /^\s*\[([^\]]+)\]\s*$/.exec(line);
+			if (heading) {
+				if (styleSection && !styleWritten) emitStyle();
+				section = heading[1].trim();
+				styleSection = /^(?:v4\+? styles|v4 styles)$/i.test(section) ? section : '';
+				eventsSection = /^events$/i.test(section);
+				eventFields = null;
+				styleWritten = false;
+				output.push(line);
+				continue;
+			}
+			if (styleSection) {
+				if (/^\s*Format\s*:/i.test(line)) {
+					if (!styleWritten) emitStyle();
+					continue;
+				}
+				if (/^\s*Style\s*:/i.test(line)) {
+					styleCount++;
+					if (!styleWritten) emitStyle();
+					continue;
+				}
+			}
+			if (!eventsSection) {
+				output.push(line);
+				continue;
+			}
+			const record = /^(\s*)(Dialogue|Comment)\s*:\s*(.*)$/i.exec(line);
+			if (/^\s*Format\s*:/i.test(line)) {
+				eventFields = line
+					.replace(/^\s*Format\s*:\s*/i, '')
+					.split(',')
+					.map((value) => value.trim().toLowerCase());
+				output.push(line);
+				continue;
+			}
+			if (!record || !eventFields) {
+				output.push(line);
+				continue;
+			}
+			const values = record[3].split(','),
+				textIndex = eventFields.indexOf('text'),
+				styleIndex = eventFields.indexOf('style'),
+				effectIndex = eventFields.indexOf('effect');
+			if (textIndex < 0 || values.length < eventFields.length) {
+				output.push(line);
+				continue;
+			}
+			if (values.length > eventFields.length)
+				values.splice(textIndex, values.length - eventFields.length + 1, values.slice(textIndex).join(','));
+			const before = values[textIndex];
+			const beforeStyle = styleIndex >= 0 ? values[styleIndex] : '';
+			const normalized = subtitleStyleNormalizeText(before);
+			if (/\\p\s*[1-9]/i.test(before)) drawingRemoved++;
+			if (styleIndex >= 0) values[styleIndex] = 'Default';
+			if (effectIndex >= 0) values[effectIndex] = '';
+			values[textIndex] = normalized;
+			if (before !== normalized || (styleIndex >= 0 && beforeStyle !== 'Default')) changed++;
+			output.push(record[1] + record[2] + ': ' + values.join(','));
+		}
+		if (styleSection && !styleWritten) emitStyle();
+		if (!styleSection) {
+			const eventIndex = output.findIndex((line) => /^\s*\[events\]\s*$/i.test(line));
+			if (eventIndex >= 0) {
+				output.splice(
+					eventIndex,
+					0,
+					'[V4+ Styles]',
+					'Format: ' + subtitleStyleFields('V4+ Styles').join(','),
+					subtitleDefaultStyleLine('V4+ Styles', options),
+					''
+				);
+				styleSection = 'V4+ Styles';
+			}
+		}
+		if (!styleSection) throw new Error('ASS/SSA 缺少 Events 区段');
+		const bom = bytes[0] === 239 && bytes[1] === 187 && bytes[2] === 191;
+		const result = new TextEncoder().encode((bom ? '\uFEFF' : '') + output.join(newline));
+		if (result.length > SUBTITLE_LIMIT) throw new Error('处理后的字幕超过 16 MiB');
+		return { bytes: result, changed, styleCount, drawingRemoved, options: subtitleStyleOptions(options) };
+	}
 	function subtitleRemoteJson(url, options = {}) {
 		const timeout = options.timeout || 3e4;
 		const hostname = new URL(url).hostname;
@@ -14540,6 +14783,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			searching = false,
 			seasonView = null,
 			shiftDraft = null,
+			styleDraft = null,
 			importDraft = null,
 			importPicker = null;
 		flow.ui = ui;
@@ -14832,6 +15076,10 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			checkedScope !== null && !awaitingCheck(row) && !row.writeBlocked && !row.organized && !row.organizePending
 				? row.subtitles.filter((sub) => SUBTITLE_SHIFT_FORMAT.test(sub.name) && !pendingDeletes.has(String(sub.id)))
 				: [];
+		const styleable = (row) =>
+			checkedScope !== null && !awaitingCheck(row) && !row.writeBlocked && !row.organized && !row.organizePending
+				? row.subtitles.filter((sub) => SUBTITLE_STYLE_FORMAT.test(sub.name) && !pendingDeletes.has(String(sub.id)))
+				: [];
 		const results = ui.get('subtitleResults'),
 			host = ui.get('subtitleRows'),
 			processHost = ui.get('subtitleProcessContent');
@@ -14841,7 +15089,11 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				processHost.append(workspaceEmpty('journal', '尚未扫描字幕', '点击「扫描当前选区」查看可调整的字幕'));
 				return;
 			}
-			const supported = inventory.flatMap((row) => shiftable(row).map((sub) => ({ row, sub })));
+			const supported = inventory.flatMap((row) => {
+				const subtitles = /* @__PURE__ */ new Map();
+				for (const sub of [...shiftable(row), ...styleable(row)]) subtitles.set(String(sub.id), sub);
+				return [...subtitles.values()].map((sub) => ({ row, sub }));
+			});
 			if (!supported.length) {
 				processHost.append(workspaceEmpty('journal', '没有可调整的字幕', '请检查选区，字幕需与视频匹配'));
 				return;
@@ -14855,12 +15107,25 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 				const file = document.createElement('span');
 				file.textContent = sub.name;
 				file.title = row.path.slice(0, row.path.lastIndexOf('/') + 1) + sub.name;
-				const adjust = document.createElement('button');
-				adjust.type = 'button';
-				adjust.textContent = '调整时间';
-				adjust.disabled = busy;
-				adjust.onclick = () => openShift(row, sub);
-				item.append(video, file, adjust);
+				const actions = document.createElement('div');
+				actions.className = 'subtitle-process-actions';
+				if (shiftable(row).includes(sub)) {
+					const adjust = document.createElement('button');
+					adjust.type = 'button';
+					adjust.textContent = '调整时间';
+					adjust.disabled = busy;
+					adjust.onclick = () => openShift(row, sub);
+					actions.append(adjust);
+				}
+				if (styleable(row).includes(sub)) {
+					const reset = document.createElement('button');
+					reset.type = 'button';
+					reset.textContent = '恢复默认样式';
+					reset.disabled = busy;
+					reset.onclick = () => openStyle(row, sub);
+					actions.append(reset);
+				}
+				item.append(video, file, actions);
 				processHost.append(item);
 			}
 		};
@@ -14878,6 +15143,20 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			ui.showSubtitleProcessing();
 			renderShiftDraft();
 			processHost.querySelector('[data-subtitle-focus="shift-seconds"]').select();
+		};
+		const openStyle = (row, selectedSubtitle) => {
+			const files = styleable(row);
+			if (busy || !files.length) return;
+			clearDeletePreview();
+			styleDraft = {
+				row,
+				files,
+				sub: selectedSubtitle && files.includes(selectedSubtitle) ? selectedSubtitle : files[0],
+				options: { font: 'Microsoft YaHei', size: 20, outline: 2, shadow: 1, margin: 30 },
+				scrollTop: processHost.scrollTop,
+			};
+			ui.showSubtitleProcessing();
+			renderStyleDraft();
 		};
 		const shiftSeconds = (draft) => {
 			const input = draft.seconds.trim();
@@ -14955,9 +15234,69 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			processHost.replaceChildren(box);
 			processHost.scrollTop = 0;
 		};
-		ui.onSubtitleProcessView(() => (shiftDraft ? renderShiftDraft() : renderSubtitleProcessing()));
+		const renderStyleDraft = () => {
+			const draft = styleDraft;
+			const box = document.createElement('section');
+			box.className = 'shift-editor style-editor';
+			box.innerHTML = `
+            <header><h4></h4><button type="button" data-subtitle-focus="style-back">返回列表</button></header>
+            <div class="shift-fields style-fields">
+                <label>网盘字幕<select data-subtitle-focus="style-file"></select></label>
+                <label>字体<input data-subtitle-focus="style-font" maxlength="80"></label>
+                <label>字号<input data-subtitle-focus="style-size" type="number" min="8" max="96" step="1"></label>
+                <label>描边<input data-subtitle-focus="style-outline" type="number" min="0" max="8" step="0.5"></label>
+                <label>阴影<input data-subtitle-focus="style-shadow" type="number" min="0" max="8" step="0.5"></label>
+                <label>底部边距<input data-subtitle-focus="style-margin" type="number" min="0" max="300" step="1"></label>
+            </div>
+            <footer><p data-subtitle-focus="style-summary">白字、黑色描边、底部居中，清理逐行特效。</p><button type="button" data-subtitle-focus="style-confirm">确认替换网盘字幕</button></footer>`;
+			const control = (name) => box.querySelector('[data-subtitle-focus="style-' + name + '"]');
+			const heading = box.querySelector('h4');
+			heading.textContent = heading.title = draft.row.node.name;
+			heading.prepend(workspaceIcon('film'));
+			const select = control('file');
+			for (const sub of draft.files) select.add(new Option(sub.name, String(sub.id)));
+			select.value = String(draft.sub.id);
+			for (const key of ['font', 'size', 'outline', 'shadow', 'margin']) control(key).value = draft.options[key];
+			const summary = control('summary');
+			const confirm = control('confirm');
+			const update = () => {
+				draft.sub = draft.files[select.selectedIndex];
+				draft.options = {
+					font: control('font').value,
+					size: Number(control('size').value),
+					outline: Number(control('outline').value),
+					shadow: Number(control('shadow').value),
+					margin: Number(control('margin').value),
+				};
+				select.title = draft.sub.name;
+				confirm.disabled = true;
+				const options = subtitleStyleOptions(draft.options);
+				if (!options.font || !Number.isFinite(Number(draft.options.size))) {
+					summary.textContent = '请输入有效的样式参数';
+					return;
+				}
+				summary.textContent = `白字、黑边 ${options.outline}、阴影 ${options.shadow}、底部边距 ${options.margin}`;
+				confirm.disabled = busy;
+			};
+			control('back').onclick = () => {
+				styleDraft = null;
+				renderSubtitleProcessing();
+				processHost.scrollTop = draft.scrollTop;
+			};
+			confirm.onclick = () => commitStyle(draft);
+			select.onchange = update;
+			for (const key of ['font', 'size', 'outline', 'shadow', 'margin']) control(key).oninput = update;
+			for (const field of box.querySelectorAll('button, input, select')) field.disabled = busy;
+			update();
+			processHost.replaceChildren(box);
+			processHost.scrollTop = 0;
+		};
+		ui.onSubtitleProcessView(() =>
+			shiftDraft ? renderShiftDraft() : styleDraft ? renderStyleDraft() : renderSubtitleProcessing()
+		);
 		ui.onSubtitleProcessStart(async () => {
 			shiftDraft = null;
+			styleDraft = null;
 			const progress = ui.get('subtitleProcessStatus');
 			progress.textContent = '正在扫描当前选区…';
 			processHost.replaceChildren(workspaceEmpty('journal', '正在扫描字幕', '完成后将显示可以调整的字幕'));
@@ -16728,7 +17067,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 		const verifyShiftTarget = async (draft) => {
 			const { row, sub } = draft;
 			await requireCheckedSelection();
-			if (shiftDraft !== draft || !inventory.includes(row) || !shiftable(row).includes(sub))
+			if ((shiftDraft !== draft && styleDraft !== draft) || !inventory.includes(row) || !shiftable(row).includes(sub))
 				throw new Error('字幕选择已变化，请重新检查目录');
 			const context = subtitleContext;
 			const parentId = sub.parentId ?? row.node.parentId;
@@ -16812,6 +17151,66 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 					if (!shiftDraft) renderSubtitleProcessing();
 					report('替换未完成 · ' + error.message);
 					diag('字幕替换未完成', error.message);
+				}
+			});
+		const commitStyle = (draft) =>
+			flow.run(async () => {
+				const { row, sub } = draft;
+				const report = (text) => {
+					status(text);
+					ui.get('subtitleProcessStatus').textContent = progressText.textContent;
+				};
+				try {
+					report('正在核对网盘字幕…');
+					const original = await verifyShiftTarget(draft);
+					report('正在读取网盘字幕 · ' + original.name);
+					const bytes = await drive.read(original, report, check);
+					if (original.size !== bytes.length || (original.md5 && subtitleMd5(bytes) !== original.md5.toLowerCase()))
+						throw new Error('读取的字幕与目录记录不一致，请重新检查目录');
+					const ext = SUBTITLE_STYLE_FORMAT.exec(original.name)[1].toLowerCase();
+					const adjusted = resetSubtitleStyle(bytes, ext, draft.options);
+					check();
+					const { subtitle, warning } = await enqueueByKey(subtitleWriteQueues, String(original.parentId), () =>
+						drive.replaceSubtitle(row, original, bytes, adjusted.bytes, report, check)
+					);
+					row.subtitles = row.subtitles.map((file) => (file === sub ? subtitle : file));
+					styleDraft = null;
+					flow.invalidate('字幕样式已恢复，请重新生成整理预览');
+					let verificationWarning = '';
+					try {
+						const currentDrive = {
+							...drive,
+							read: (file, ...args) => (file.id === subtitle.id ? adjusted.bytes : drive.read(file, ...args)),
+						};
+						await inspectExistingSubtitles(row, currentDrive, settings().language, diag, check);
+					} catch (error) {
+						row.coverageUnconfirmed = true;
+						verificationWarning = '字幕状态待复查：' + error.message;
+					}
+					const message = [
+						'已恢复默认样式 · ' + subtitle.name,
+						'统一 Default 样式',
+						'处理对白 ' + adjusted.changed + ' 条',
+						adjusted.drawingRemoved ? '移除绘图事件 ' + adjusted.drawingRemoved + ' 条' : '',
+						warning,
+						verificationWarning,
+					]
+						.filter(Boolean)
+						.join(' · ');
+					report(message);
+					diag('字幕默认样式', message);
+					renderSubtitleProcessing();
+					render();
+				} catch (error) {
+					if (error.replacementPending) {
+						row.writeBlocked = true;
+						row.error = error.message;
+						styleDraft = null;
+						flow.invalidate('字幕替换结果待核对');
+					}
+					if (!styleDraft) renderSubtitleProcessing();
+					report('样式处理未完成 · ' + error.message);
+					diag('字幕默认样式未完成', error.message);
 				}
 			});
 		const recheckWork = (rows) =>

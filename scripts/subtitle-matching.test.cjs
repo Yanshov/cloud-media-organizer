@@ -16,7 +16,7 @@ function loadMatcher(storage = new Map(), fetchRequest = fetch, binaryRequest, e
     const matcher = vm.runInNewContext(
         '(() => {\n' +
             body +
-            '\nreturn { englishSummary,subtitleSearchState,subtitleVideoCid,createSubtitleService,readableLog, selectableSubtitleIds, shiftSubtitleTime,subtitleMd5,subtitleValidateContent,subtitleFileInfo,createSearchClient,subtitleRequestPool,subtitleCandidateArchive,subtitleScore,seasonSubtitleTeam,downloadPanelSubtitle,searchSubtitleSources,subtitleImportPreference, createMovieImportQueue, createMovieImportProcessor,  subtitle3dIssue, subtitleCandidateFilter, subtitleAICandidate, subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaCoversSelectedSeason, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, cachedDriveChildren, sharePendingDirectoryReads, mediaClassificationRoot, mediaDestinationConflict, prepareSeasonSubtitleWrites, mediaOrganizerWriter, executeMediaRenameWave, mediaSubtitleLinks, mediaFileHistory, mediaRecords, inspectExistingSubtitles, subtitleCoverageState, subtitleCoveredForLanguage, subtitleCanSupplement, subtitleOrganizeHints, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, inferMediaTrailingEpisodes, mediaShorterTitles, searchImportWorks, initMovieSearch, selectMovieRelease, importMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
+            '\nreturn { englishSummary,subtitleSearchState,subtitleVideoCid,createSubtitleService,readableLog, selectableSubtitleIds, shiftSubtitleTime,resetSubtitleStyle,subtitleMd5,subtitleValidateContent,subtitleFileInfo,createSearchClient,subtitleRequestPool,subtitleCandidateArchive,subtitleScore,seasonSubtitleTeam,downloadPanelSubtitle,searchSubtitleSources,subtitleImportPreference, createMovieImportQueue, createMovieImportProcessor,  subtitle3dIssue, subtitleCandidateFilter, subtitleAICandidate, subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaCoversSelectedSeason, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, cachedDriveChildren, sharePendingDirectoryReads, mediaClassificationRoot, mediaDestinationConflict, prepareSeasonSubtitleWrites, mediaOrganizerWriter, executeMediaRenameWave, mediaSubtitleLinks, mediaFileHistory, mediaRecords, inspectExistingSubtitles, subtitleCoverageState, subtitleCoveredForLanguage, subtitleCanSupplement, subtitleOrganizeHints, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, inferMediaTrailingEpisodes, mediaShorterTitles, searchImportWorks, initMovieSearch, selectMovieRelease, importMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
         {
             window: { fetch: fetchRequest },
             AbortController,
@@ -5193,6 +5193,24 @@ test('subtitle offsets preserve the text and handle SRT, ASS, SSA and VTT timing
     assert.equal(output(shiftSubtitleTime(legacy, 'srt', -1.25)), output(earlier));
 });
 
+test('ASS style reset keeps timing, text, and line breaks while removing overrides', () => {
+    const { resetSubtitleStyle } = loadMatcher();
+    const ass = `[Script Info]
+Title: example
+[V4+ Styles]
+Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding
+Style: Fancy,Arial,48,&H00FF00FF,&H00FFFFFF,&H00000000,&H64000000,0,0,0,0,100,100,0,0,1,5,3,7,10,10,10,1
+[Events]
+Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
+Dialogue: 0,0:00:01.00,0:00:03.00,Fancy,,0,0,0,,{\\pos(100,200)\\fnArial}第一行\\N第二行
+`;
+    const result = resetSubtitleStyle(new TextEncoder().encode(ass), 'ass', { font: 'Arial', size: 22 });
+    const output = new TextDecoder().decode(result.bytes);
+    assert.match(output, /Style: Default,Arial,22/);
+    assert.match(output, /Dialogue: 0,0:00:01\.00,0:00:03\.00,Default,,0,0,0,,第一行\\N第二行/);
+    assert.doesNotMatch(output, /\\pos|\\fnArial|Style: Fancy/);
+    assert.equal(result.changed, 1);
+});
 test('drive subtitle replacement verifies new bytes and recovers the original after rename failure', async () => {
     for (const scenario of [
         'success',

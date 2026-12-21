@@ -533,6 +533,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .subtitle-process-item{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;align-items:center;gap:8px;padding:10px 12px;background:var(--surface);border:1px solid var(--border);border-radius:9px}
 .subtitle-process-item+.subtitle-process-item{margin-top:7px}
 .subtitle-process-item strong,.subtitle-process-item span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.subtitle-process-actions{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.style-fields{grid-template-columns:minmax(0,1fr) repeat(5,minmax(90px,0.45fr))}
 .workspace-sidebar{display:flex;flex-direction:column;min-height:0;gap:5px;padding:var(--pad) 12px;background:var(--panel);border-right:1px solid var(--border);overflow:auto;scrollbar-width:thin}
 .workspace-sidebar small{font-size:12px;color:var(--muted);margin:0 11px 4px}
 .workspace-sidebar button:not(#subtitleImportDrop){display:flex;align-items:center;gap:10px;font-size:14px;background:transparent;border-color:transparent;padding:10px 11px;text-align:left}
@@ -631,7 +633,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .workspace-empty{gap:4px;padding:10px}
 .workspace-empty svg{width:36px;height:36px;margin-bottom:4px;padding:8px}
 .subtitle-process-item{grid-template-columns:minmax(0,1fr) auto;gap:4px 8px}
-.subtitle-process-item strong{grid-column:1}.subtitle-process-item span{grid-column:1}.subtitle-process-item button{grid-column:2;grid-row:1 / span 2}
+.subtitle-process-item strong{grid-column:1}.subtitle-process-item span{grid-column:1}.subtitle-process-actions{grid-column:2;grid-row:1 / span 2;flex-direction:column}
 }
         </style><button id="toggle" type="button" title="打开影视整理" aria-label="打开影视整理" aria-haspopup="dialog" aria-expanded="false" aria-controls="toolDialog"></button>
         <div class="workspace-overlay" hidden><div class="box" id="toolDialog" role="dialog" aria-modal="false" aria-labelledby="workspaceTitle" tabindex="-1">
@@ -1017,7 +1019,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             processView,
             'subtitleProcessTitle',
             '字幕处理',
-            '单选一份字幕，调整时间后可替换网盘原文件。'
+            '单选一份字幕，调整时间或恢复 ASS/SSA 默认样式后替换网盘原文件。'
         );
 
         addWorkspacePageHeader(
