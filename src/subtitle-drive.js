@@ -588,7 +588,49 @@ function subtitleDrive(context, wait = sleep) {
                 };
             }
         },
-        async replaceSubtitle(row, original, before, after, progress, check) {
+        async prepareSubtitleReplacement(row, original, before, after, progress, check, initialNodes) {
+            const parentId = original.parentId ?? row.node.parentId;
+            const anchor = { node: { ...original, parentId } };
+            const oldHash = subtitleMd5(before),
+                newHash = subtitleMd5(after);
+            if (!SUBTITLE_SHIFT_FORMAT.test(original.name) || oldHash === newHash)
+                throw new Error('没有可替换的字幕内容');
+            const temporary = `cmo-shift-${original.id}-${newHash.slice(0, 16)}.tmp`;
+            const backup = `cmo-original-${original.id}-${oldHash.slice(0, 16)}.tmp`;
+            const readFolder = () => list(anchor, progress, check);
+            const sameFile = async (nodes, id, name, bytes, hash) => {
+                const node = uniqueName(nodes, name);
+                return node && node.id === id && (await sameContent(node, bytes, hash, progress, check))
+                    ? node
+                    : null;
+            };
+            const hasName = (nodes, name) =>
+                nodes.some((node) => mediaDestinationKey(node.name) === mediaDestinationKey(name));
+            const verifyOriginal = async (nodes) => {
+                const siblings =
+                    String(parentId) === String(row.node.parentId) ? nodes : await list(row, progress, check);
+                validateVideo(row, siblings);
+                if (
+                    !(await sameFile(nodes, original.id, original.name, before, oldHash)) ||
+                    hasName(nodes, backup)
+                )
+                    throw new Error('原字幕已变化或已有替换备份，请重新检查目录');
+            };
+            const initial = initialNodes || (await readFolder());
+            await verifyOriginal(initial);
+            progress('上传临时字幕 · ' + original.name);
+            let firstRead = true;
+            const staged = await this.save(anchor, temporary, after, progress, check, {
+                readDirectory: (read) => {
+                    if (!firstRead) return read();
+                    firstRead = false;
+                    return initial;
+                },
+            });
+            if (!staged?.id || staged.name !== temporary) throw new Error('临时字幕尚未通过网盘核验');
+            return { staged, parentId, temporary, backup, oldHash, newHash };
+        },
+        async replaceSubtitle(row, original, before, after, progress, check, prepared) {
             const parentId = original.parentId ?? row.node.parentId;
             const anchor = { node: { ...original, parentId } };
             const oldHash = subtitleMd5(before);
@@ -632,18 +674,17 @@ function subtitleDrive(context, wait = sleep) {
                 }
                 throw error || new Error('未能确认网盘重命名结果：' + to);
             };
-            const initial = await readFolder();
-            await verifyOriginal(initial);
-            progress('上传并核验调整后的字幕');
-            // Reuse only the pre-upload listing. Every check after upload must see live data.
-            let firstRead = true;
-            const staged = await this.save(anchor, temporary, after, progress, check, {
-                readDirectory: (read) => {
-                    if (!firstRead) return read();
-                    firstRead = false;
-                    return initial;
-                },
-            });
+            const ready =
+                prepared ||
+                (await this.prepareSubtitleReplacement(row, original, before, after, progress, check));
+            if (
+                ready.parentId !== parentId ||
+                ready.temporary !== temporary ||
+                ready.oldHash !== oldHash ||
+                ready.newHash !== newHash
+            )
+                throw new Error('暂存字幕与原文件不一致，请重新检查目录');
+            const { staged } = ready;
             const stagedNodes = await readFolder();
             await verifyOriginal(stagedNodes);
             if (!(await sameFile(stagedNodes, staged.id, temporary, after, newHash)))

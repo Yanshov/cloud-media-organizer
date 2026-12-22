@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v3.0
 // @namespace    local.cloud-media-organizer
-// @version      3.0.27
+// @version      3.0.28
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -182,7 +182,7 @@ SOFTWARE.
 */
 (() => {
 	'use strict';
-	const VERSION = '3.0.27';
+	const VERSION = '3.0.28';
 	const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
 	const nativeFetch = /* @__PURE__ */ page.fetch.bind(page);
 	const capture = { token: '' };
@@ -13054,7 +13054,41 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 					};
 				}
 			},
-			async replaceSubtitle(row, original, before, after, progress, check) {
+			async prepareSubtitleReplacement(row, original, before, after, progress, check, initialNodes) {
+				const parentId = original.parentId ?? row.node.parentId;
+				const anchor = { node: { ...original, parentId } };
+				const oldHash = subtitleMd5(before),
+					newHash = subtitleMd5(after);
+				if (!SUBTITLE_SHIFT_FORMAT.test(original.name) || oldHash === newHash) throw new Error('没有可替换的字幕内容');
+				const temporary = `cmo-shift-${original.id}-${newHash.slice(0, 16)}.tmp`;
+				const backup = `cmo-original-${original.id}-${oldHash.slice(0, 16)}.tmp`;
+				const readFolder = () => list(anchor, progress, check);
+				const sameFile = async (nodes, id, name, bytes, hash) => {
+					const node = uniqueName(nodes, name);
+					return node && node.id === id && (await sameContent(node, bytes, hash, progress, check)) ? node : null;
+				};
+				const hasName = (nodes, name) => nodes.some((node) => mediaDestinationKey(node.name) === mediaDestinationKey(name));
+				const verifyOriginal = async (nodes) => {
+					const siblings = String(parentId) === String(row.node.parentId) ? nodes : await list(row, progress, check);
+					validateVideo(row, siblings);
+					if (!(await sameFile(nodes, original.id, original.name, before, oldHash)) || hasName(nodes, backup))
+						throw new Error('原字幕已变化或已有替换备份，请重新检查目录');
+				};
+				const initial = initialNodes || (await readFolder());
+				await verifyOriginal(initial);
+				progress('上传临时字幕 · ' + original.name);
+				let firstRead = true;
+				const staged = await this.save(anchor, temporary, after, progress, check, {
+					readDirectory: (read2) => {
+						if (!firstRead) return read2();
+						firstRead = false;
+						return initial;
+					},
+				});
+				if (!staged?.id || staged.name !== temporary) throw new Error('临时字幕尚未通过网盘核验');
+				return { staged, parentId, temporary, backup, oldHash, newHash };
+			},
+			async replaceSubtitle(row, original, before, after, progress, check, prepared) {
 				const parentId = original.parentId ?? row.node.parentId;
 				const anchor = { node: { ...original, parentId } };
 				const oldHash = subtitleMd5(before);
@@ -13090,17 +13124,15 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 					}
 					throw error || new Error('未能确认网盘重命名结果：' + to);
 				};
-				const initial = await readFolder();
-				await verifyOriginal(initial);
-				progress('上传并核验调整后的字幕');
-				let firstRead = true;
-				const staged = await this.save(anchor, temporary, after, progress, check, {
-					readDirectory: (read2) => {
-						if (!firstRead) return read2();
-						firstRead = false;
-						return initial;
-					},
-				});
+				const ready2 = prepared || (await this.prepareSubtitleReplacement(row, original, before, after, progress, check));
+				if (
+					ready2.parentId !== parentId ||
+					ready2.temporary !== temporary ||
+					ready2.oldHash !== oldHash ||
+					ready2.newHash !== newHash
+				)
+					throw new Error('暂存字幕与原文件不一致，请重新检查目录');
+				const { staged } = ready2;
 				const stagedNodes = await readFolder();
 				await verifyOriginal(stagedNodes);
 				if (!(await sameFile(stagedNodes, staged.id, temporary, after, newHash)))
@@ -13766,47 +13798,77 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			if (!links?.linked.get(String(row.node.id))?.some((file) => String(file.id) === String(sub.id)))
 				throw new Error('字幕与视频的关联已变化，请重新检查目录');
 			check();
-			return { ...sub, ...current, parentId };
+			return { ...sub, ...current, parentId, directoryNodes: folder.nodes };
 		};
 	}
 	async function applySubtitleEdits(targets, { context, drive, seconds, options, check, report, done, inspect, stopped }) {
-		const groups = /* @__PURE__ */ new Map(),
-			ids = /* @__PURE__ */ new Set();
+		const ids = /* @__PURE__ */ new Set();
 		for (const { row, sub } of targets) {
 			const id = String(sub.id);
 			if (ids.has(id)) throw new Error('字幕重复关联，请重新检查目录');
 			ids.add(id);
-			if (!groups.has(row)) groups.set(row, []);
-			groups.get(row).push(sub);
 		}
 		const verify = subtitleEditTargets(context, check);
+		const staged = /* @__PURE__ */ new Map(),
+			directories = /* @__PURE__ */ new Map();
 		let fatal;
-		const halted = () => fatal || stopped();
-		await forEachConcurrent([...groups], 4, async ([row, files]) => {
+		await forEachConcurrent(targets, 3, async ({ row, sub }) => {
+			if (stopped() || fatal || row.writeBlocked) return;
+			try {
+				const original = await verify(row, sub);
+				const { directoryNodes, ...sourceOriginal } = original;
+				report('读取 ' + original.name);
+				const bytes = await drive.read(original, report, check);
+				check();
+				if (original.size !== bytes.length || (original.md5 && subtitleMd5(bytes) !== original.md5.toLowerCase()))
+					throw new Error('读取的字幕与目录记录不一致，请重新检查目录');
+				const ext = original.name.split('.').pop().toLowerCase();
+				const adjusted = options ? resetSubtitleStyle(bytes, ext, options) : shiftSubtitleTime(bytes, ext, seconds);
+				const prepared = await drive.prepareSubtitleReplacement(
+					row,
+					sourceOriginal,
+					bytes,
+					adjusted.bytes,
+					report,
+					check,
+					directoryNodes
+				);
+				staged.set(String(sub.id), { row, sub, original: sourceOriginal, bytes, adjusted, prepared });
+			} catch (error) {
+				if (error.replacementPending || error.pendingUpload) {
+					row.writeBlocked = true;
+					row.error = error.message;
+				}
+				if (isFatalDriveError(error) || error.accountChanged || error.selectionChanged) fatal ?? (fatal = error);
+				done({ row, sub, error });
+			}
+		});
+		for (const item of staged.values()) {
+			const key = String(item.original.parentId);
+			if (!directories.has(key)) directories.set(key, []);
+			directories.get(key).push(item);
+		}
+		if (fatal) {
+			for (const item of staged.values())
+				done({
+					row: item.row,
+					sub: item.sub,
+					error: new Error('账号或网盘状态变化，暂存文件待核对'),
+				});
+			throw fatal;
+		}
+		await forEachConcurrent([...directories.values()], 4, async (files) => {
+			const changed = /* @__PURE__ */ new Map();
 			const updated = /* @__PURE__ */ new Map();
-			let retained = 0;
-			for (const sub of files) {
-				if (halted() || row.writeBlocked) break;
+			for (const { row, sub, original, bytes, adjusted, prepared } of files) {
+				if (row.writeBlocked) continue;
 				try {
-					const original = await verify(row, sub);
-					if (halted()) break;
-					report('读取 ' + original.name);
-					const bytes = await drive.read(original, report, check);
 					check();
-					if (halted()) break;
-					if (original.size !== bytes.length || (original.md5 && subtitleMd5(bytes) !== original.md5.toLowerCase()))
-						throw new Error('读取的字幕与目录记录不一致，请重新检查目录');
-					const ext = original.name.split('.').pop().toLowerCase();
-					const adjusted = options ? resetSubtitleStyle(bytes, ext, options) : shiftSubtitleTime(bytes, ext, seconds);
-					const result = await enqueueByKey(subtitleWriteQueues, String(original.parentId), () => {
-						check();
-						if (!halted()) return drive.replaceSubtitle(row, original, bytes, adjusted.bytes, report, check);
-					});
-					if (!result) break;
+					const result = await drive.replaceSubtitle(row, original, bytes, adjusted.bytes, report, check, prepared);
 					const { subtitle, warning } = result;
 					row.subtitles = row.subtitles.map((file) => (file === sub ? subtitle : file));
-					retained += adjusted.bytes.length;
-					if (retained <= SUBTITLE_LIMIT) updated.set(subtitle.id, adjusted.bytes);
+					changed.set(row, (changed.get(row) || 0) + adjusted.bytes.length);
+					if (changed.get(row) <= SUBTITLE_LIMIT) updated.set(subtitle.id, adjusted.bytes);
 					done({ row, sub, subtitle, adjusted, warning });
 				} catch (error) {
 					if (error.replacementPending || error.pendingUpload) {
@@ -13817,14 +13879,14 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 					done({ row, sub, error });
 				}
 			}
-			if (updated.size && !row.writeBlocked) {
-				await inspect(row, {
-					...drive,
-					read: (file, ...args) => updated.get(file.id) ?? drive.read(file, ...args),
-				});
-			}
+			const rows = new Set(files.map((item) => item.row));
+			for (const row of rows)
+				if (changed.has(row) && !row.writeBlocked)
+					await inspect(row, {
+						...drive,
+						read: (file, ...args) => updated.get(file.id) ?? drive.read(file, ...args),
+					});
 		});
-		if (fatal) throw fatal;
 	}
 	async function savePanelSubtitle(
 		drive,

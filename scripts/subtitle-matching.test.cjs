@@ -16,7 +16,7 @@ function loadMatcher(storage = new Map(), fetchRequest = fetch, binaryRequest, e
     const matcher = vm.runInNewContext(
         '(() => {\n' +
             body +
-            '\nreturn { applySubtitleEdits,englishSummary,subtitleSearchState,subtitleVideoCid,createSubtitleService,readableLog, selectableSubtitleIds, shiftSubtitleTime,resetSubtitleStyle,subtitleMd5,subtitleValidateContent,subtitleFileInfo,createSearchClient,subtitleRequestPool,subtitleCandidateArchive,subtitleScore,seasonSubtitleTeam,downloadPanelSubtitle,searchSubtitleSources,subtitleImportPreference, createMovieImportQueue, createMovieImportProcessor,  subtitle3dIssue, subtitleCandidateFilter, subtitleAICandidate, subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaCoversSelectedSeason, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, cachedDriveChildren, sharePendingDirectoryReads, mediaClassificationRoot, mediaDestinationConflict, prepareSeasonSubtitleWrites, mediaOrganizerWriter, executeMediaRenameWave, mediaSubtitleLinks, mediaFileHistory, mediaRecords, inspectExistingSubtitles, subtitleCoverageState, subtitleCoveredForLanguage, subtitleCanSupplement, subtitleOrganizeHints, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, inferMediaTrailingEpisodes, mediaShorterTitles, searchImportWorks, initMovieSearch, selectMovieRelease, importMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
+            '\nreturn { applySubtitleEdits,subtitleMd5,englishSummary,subtitleSearchState,subtitleVideoCid,createSubtitleService,readableLog, selectableSubtitleIds, shiftSubtitleTime,resetSubtitleStyle,subtitleMd5,subtitleValidateContent,subtitleFileInfo,createSearchClient,subtitleRequestPool,subtitleCandidateArchive,subtitleScore,seasonSubtitleTeam,downloadPanelSubtitle,searchSubtitleSources,subtitleImportPreference, createMovieImportQueue, createMovieImportProcessor,  subtitle3dIssue, subtitleCandidateFilter, subtitleAICandidate, subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaCoversSelectedSeason, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, cachedDriveChildren, sharePendingDirectoryReads, mediaClassificationRoot, mediaDestinationConflict, prepareSeasonSubtitleWrites, mediaOrganizerWriter, executeMediaRenameWave, mediaSubtitleLinks, mediaFileHistory, mediaRecords, inspectExistingSubtitles, subtitleCoverageState, subtitleCoveredForLanguage, subtitleCanSupplement, subtitleOrganizeHints, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, inferMediaTrailingEpisodes, mediaShorterTitles, searchImportWorks, initMovieSearch, selectMovieRelease, importMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
         {
             window: { fetch: fetchRequest },
             AbortController,
@@ -5233,13 +5233,23 @@ test('same folder supports copied language suffix, repeated extensions and uniqu
 
 function editFixture(count) {
     const matcher = loadMatcher();
+    const { subtitleMd5 } = matcher;
     const bytes = new TextEncoder().encode('1\n00:00:03,000 --> 00:00:05,000\n你好\n');
     const files = [],
         targets = [],
         results = [],
         inspections = [],
         writes = [];
-    const stats = { dirs: 0, reads: 0, active: 0, peak: 0, writing: 0, maxWrites: 0 };
+    const stats = {
+        dirs: 0,
+        reads: 0,
+        active: 0,
+        peak: 0,
+        writing: 0,
+        maxWrites: 0,
+        preparing: 0,
+        maxPreparing: 0,
+    };
     for (let n = 0; n < count; n++) {
         const stem = 'Movie' + n;
         const node = { id: 'v' + n, name: stem + '.mkv', parentId: '42' };
@@ -5264,7 +5274,14 @@ function editFixture(count) {
                 stats.active--;
                 return bytes;
             },
-            replaceSubtitle: async (row, original, before, after) => {
+            prepareSubtitleReplacement: async (row, original, before, after) => {
+                stats.maxPreparing = Math.max(stats.maxPreparing, ++stats.preparing);
+                await new Promise((resolve) => setImmediate(resolve));
+                stats.preparing--;
+                return { parentId: original.parentId, newHash: subtitleMd5(after) };
+            },
+            replaceSubtitle: async (row, original, before, after, progress, check, prepared) => {
+                assert.equal(prepared?.newHash, subtitleMd5(after));
                 stats.maxWrites = Math.max(stats.maxWrites, ++stats.writing);
                 await new Promise((resolve) => setImmediate(resolve));
                 stats.writing--;
@@ -5305,8 +5322,9 @@ test('batch subtitle edits share directory reads, bound parallelism and recheck 
     files.push({ ...extra });
     await run();
     assert.equal(stats.dirs, 1);
-    assert.equal(stats.peak, 4);
+    assert.equal(stats.peak, 3);
     assert.equal(stats.maxWrites, 1);
+    assert.equal(stats.maxPreparing, 3);
     assert.equal(stats.reads, 13);
     assert.equal(new Set(writes).size, 13);
     assert.equal(inspections.length, 12);
@@ -5318,17 +5336,24 @@ test('batch subtitle edits skip changed files, reject duplicate targets and stop
     changed.files[1].size++;
     changed.files[3].name = 'Unrelated.srt';
     await changed.run();
-    assert.deepEqual(changed.writes, ['s2']);
+    assert.deepEqual(changed.writes, ['s2'], changed.results.map(({ error }) => error?.message).join(';'));
     assert.equal(changed.results.filter((result) => result.error).length, 2);
     const dup = editFixture(1);
     dup.targets.push(dup.targets[0]);
     await assert.rejects(dup.run(), /重复关联/);
     assert.equal(dup.stats.reads, 0);
     const stop = editFixture(8);
-    stop.options.stopped = () => stop.writes.length > 0;
+    const stopState = { value: false };
+    stop.options.stopped = () => stopState.value;
+    const prepare = stop.options.drive.prepareSubtitleReplacement;
+    stop.options.drive.prepareSubtitleReplacement = async (...args) => {
+        const staged = await prepare(...args);
+        stopState.value = true;
+        return staged;
+    };
     await stop.run();
-    assert.equal(stop.writes.length, 1);
-    assert.equal(stop.results.length, 1);
+    assert.equal(stop.writes.length, 3);
+    assert.equal(stop.results.length, 3);
     const stale = editFixture(3);
     stale.options.drive.read = async () => {
         throw Object.assign(new Error('账号变化'), { accountChanged: true });
@@ -5399,6 +5424,7 @@ Dialogue: 0,0:00:01.00,0:00:03.00,Fancy,,0,0,0,,{\\pos(100,200)\\fnArial}第一�
 test('drive subtitle replacement verifies new bytes and recovers the original after rename failure', async () => {
     for (const scenario of [
         'success',
+        'pre-staged',
         'upload-failure',
         'rename-failure',
         'lost-response',
@@ -5464,6 +5490,17 @@ test('drive subtitle replacement verifies new bytes and recovers the original af
             },
             async () => {}
         );
+        const prepared =
+            scenario === 'pre-staged'
+                ? await drive.prepareSubtitleReplacement(
+                      { node: video },
+                      original,
+                      bytes,
+                      adjusted,
+                      () => {},
+                      () => {}
+                  )
+                : undefined;
         const replace = () =>
             drive.replaceSubtitle(
                 { node: video },
@@ -5471,7 +5508,8 @@ test('drive subtitle replacement verifies new bytes and recovers the original af
                 bytes,
                 adjusted,
                 () => {},
-                () => {}
+                () => {},
+                prepared
             );
         if (scenario === 'upload-failure' || scenario === 'rename-failure') {
             await assert.rejects(replace(), scenario === 'upload-failure' ? /413/ : /原字幕仍在原位置/);
