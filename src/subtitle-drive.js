@@ -632,9 +632,18 @@ function subtitleDrive(context, wait = sleep) {
                 }
                 throw error || new Error('未能确认网盘重命名结果：' + to);
             };
-            await verifyOriginal(await readFolder());
+            const initial = await readFolder();
+            await verifyOriginal(initial);
             progress('上传并核验调整后的字幕');
-            const staged = await this.save(anchor, temporary, after, progress, check);
+            // Reuse only the pre-upload listing. Every check after upload must see live data.
+            let firstRead = true;
+            const staged = await this.save(anchor, temporary, after, progress, check, {
+                readDirectory: (read) => {
+                    if (!firstRead) return read();
+                    firstRead = false;
+                    return initial;
+                },
+            });
             const stagedNodes = await readFolder();
             await verifyOriginal(stagedNodes);
             if (!(await sameFile(stagedNodes, staged.id, temporary, after, newHash)))

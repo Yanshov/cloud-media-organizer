@@ -527,14 +527,27 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
     .shift-editor footer{flex-wrap:wrap;gap:8px}
     .shift-editor footer button{margin-left:auto}
 }
-#subtitleProcessStatus{flex:1 1 200px;margin:0;font-size:13px;color:var(--muted);line-height:1.5}
+#subtitleProcessStatus{flex:1 1 200px;min-width:0;margin:0;font-size:13px;color:var(--muted);line-height:1.5;overflow-wrap:anywhere}
 #subtitleProcessStatus:empty{display:none}
 
-.subtitle-process-item{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;align-items:center;gap:8px;padding:10px 12px;background:var(--surface);border:1px solid var(--border);border-radius:9px}
+.subtitle-batch{position:sticky;top:calc(-1 * var(--result-pad));z-index:1;display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:var(--result-pad) 13px;margin-top:calc(-1 * var(--result-pad));background:var(--field);font-size:13px}
+.subtitle-batch label:has(input){align-items:center;margin:0}
+.subtitle-batch span{margin-right:auto;color:var(--muted);font-variant-numeric:tabular-nums}
+.subtitle-batch button,.subtitle-process-actions button{padding:6px 10px;font-size:13px}
+.subtitle-batch button:first-of-type:enabled{background:var(--button);border-color:var(--button);color:var(--button-text)}
+#subtitleProcessContent input[type=checkbox]{margin:0;cursor:pointer}
+.subtitle-targets{min-width:0;align-self:center;max-height:150px;overflow:auto;overflow-wrap:anywhere;font-size:13px}
+.subtitle-targets summary{cursor:pointer;font-weight:600;padding:6px 0}
+.subtitle-targets div{color:var(--muted);padding:3px 0}
+.subtitle-process-item{display:grid;grid-template-columns:18px minmax(0,1fr) minmax(0,1fr) auto;align-items:center;gap:10px;padding:10px 12px;background:var(--surface);border:1px solid var(--border);border-radius:9px}
+.subtitle-process-item:has(input:checked){background:var(--tint);border-color:var(--accent)}
+.subtitle-process-item b{font-size:12px;margin-right:8px;color:var(--accent)}
 .subtitle-process-item+.subtitle-process-item{margin-top:7px}
 .subtitle-process-item strong,.subtitle-process-item span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .subtitle-process-actions{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
-.style-fields{grid-template-columns:minmax(0,1fr) repeat(5,minmax(90px,0.45fr))}
+.style-fields{grid-template-columns:minmax(150px,1.5fr) repeat(4,minmax(72px,1fr))}
+.style-fields>:first-child{grid-column:1/-1}
+@container shift (max-width:600px){.style-fields{grid-template-columns:repeat(2,minmax(0,1fr))}.style-fields>:nth-child(2){grid-column:1/-1}}
 .workspace-sidebar{display:flex;flex-direction:column;min-height:0;gap:5px;padding:var(--pad) 12px;background:var(--panel);border-right:1px solid var(--border);overflow:auto;scrollbar-width:thin}
 .workspace-sidebar small{font-size:12px;color:var(--muted);margin:0 11px 4px}
 .workspace-sidebar button:not(#subtitleImportDrop){display:flex;align-items:center;gap:10px;font-size:14px;background:transparent;border-color:transparent;padding:10px 11px;text-align:left}
@@ -632,8 +645,9 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .search-tabs button{padding-inline:8px}
 .workspace-empty{gap:4px;padding:10px}
 .workspace-empty svg{width:36px;height:36px;margin-bottom:4px;padding:8px}
-.subtitle-process-item{grid-template-columns:minmax(0,1fr) auto;gap:4px 8px}
-.subtitle-process-item strong{grid-column:1}.subtitle-process-item span{grid-column:1}.subtitle-process-actions{grid-column:2;grid-row:1 / span 2;flex-direction:column}
+.subtitle-process-item{grid-template-columns:18px minmax(0,1fr) auto;gap:4px 8px}
+.subtitle-process-item input{grid-row:1/span 2}.subtitle-process-item strong,.subtitle-process-item span{grid-column:2}.subtitle-process-actions{grid-column:3;grid-row:1 / span 2;flex-direction:column}
+.subtitle-batch{padding-inline:4px;gap:6px}
 }
         </style><button id="toggle" type="button" title="打开影视整理" aria-label="打开影视整理" aria-haspopup="dialog" aria-expanded="false" aria-controls="toolDialog"></button>
         <div class="workspace-overlay" hidden><div class="box" id="toolDialog" role="dialog" aria-modal="false" aria-labelledby="workspaceTitle" tabindex="-1">
@@ -1012,6 +1026,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         processView.hidden = true;
         processView.innerHTML =
             '<div class="workspace-toolbar"><button id="subtitleProcessStart" type="button">扫描当前选区</button>' +
+            '<button id="subtitleProcessStop" type="button" hidden>停止批量处理</button>' +
             '<p id="subtitleProcessStatus" role="status"></p></div>' +
             '<div id="subtitleProcessContent" class="workspace-results"></div>';
         processView.querySelector('button').prepend(workspaceIcon('scan-search', 'command-icon'));
@@ -1019,7 +1034,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             processView,
             'subtitleProcessTitle',
             '字幕处理',
-            '单选一份字幕，调整时间或恢复 ASS/SSA 默认样式后替换网盘原文件。'
+            '勾选字幕可批量调整时间或恢复 ASS/SSA 默认样式，确认后替换网盘原文件。'
         );
 
         addWorkspacePageHeader(

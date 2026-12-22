@@ -504,6 +504,113 @@ async function downloadPanelSubtitle(
 }
 const subtitleWriteQueues = new Map();
 
+/** Check a selection once per directory. The drive still verifies live files at each replacement. */
+function subtitleEditTargets(context, check) {
+    const children = cachedDriveChildren(context.source, new Map(), check);
+    const directories = new Map();
+    let across;
+    return async (row, sub) => {
+        const parentId = sub.parentId ?? row.node.parentId;
+        if (!directories.has(parentId)) {
+            directories.set(
+                parentId,
+                children(parentId).then((nodes) => ({
+                    nodes,
+                    files: new Map(nodes.map((node) => [String(node.id), node])),
+                }))
+            );
+        }
+        const folder = await directories.get(parentId);
+        const current = folder.files.get(String(sub.id));
+        if (
+            !current ||
+            current.directory ||
+            current.name !== sub.name ||
+            current.size !== sub.size ||
+            (sub.md5 && current.md5 && sub.md5.toLowerCase() !== current.md5.toLowerCase())
+        )
+            throw new Error('网盘字幕已变化，请重新检查目录');
+        const links =
+            String(parentId) === String(row.node.parentId)
+                ? (folder.links ??= mediaSubtitleLinks(folder.nodes, parentId, context.history))
+                : await (across ??= context.readSubtitleLinks?.(children));
+        if (!links?.linked.get(String(row.node.id))?.some((file) => String(file.id) === String(sub.id)))
+            throw new Error('字幕与视频的关联已变化，请重新检查目录');
+        check();
+        return { ...sub, ...current, parentId };
+    };
+}
+
+/** Overlap downloads across videos, serialize writes per directory, and inspect each video once. */
+async function applySubtitleEdits(
+    targets,
+    { context, drive, seconds, options, check, report, done, inspect, stopped }
+) {
+    const groups = new Map(),
+        ids = new Set();
+    for (const { row, sub } of targets) {
+        const id = String(sub.id);
+        if (ids.has(id)) throw new Error('字幕重复关联，请重新检查目录');
+        ids.add(id);
+        if (!groups.has(row)) groups.set(row, []);
+        groups.get(row).push(sub);
+    }
+    const verify = subtitleEditTargets(context, check);
+    let fatal;
+    const halted = () => fatal || stopped();
+    await forEachConcurrent([...groups], 4, async ([row, files]) => {
+        const updated = new Map();
+        let retained = 0;
+        for (const sub of files) {
+            if (halted() || row.writeBlocked) break;
+            try {
+                const original = await verify(row, sub);
+                if (halted()) break;
+                report('读取 ' + original.name);
+                const bytes = await drive.read(original, report, check);
+                check();
+                if (halted()) break;
+                if (
+                    original.size !== bytes.length ||
+                    (original.md5 && subtitleMd5(bytes) !== original.md5.toLowerCase())
+                )
+                    throw new Error('读取的字幕与目录记录不一致，请重新检查目录');
+                const ext = original.name.split('.').pop().toLowerCase();
+                const adjusted = options
+                    ? resetSubtitleStyle(bytes, ext, options)
+                    : shiftSubtitleTime(bytes, ext, seconds);
+                const result = await enqueueByKey(subtitleWriteQueues, String(original.parentId), () => {
+                    check();
+                    // Finish an active backup/rename sequence even if the user stops dispatch.
+                    if (!halted())
+                        return drive.replaceSubtitle(row, original, bytes, adjusted.bytes, report, check);
+                });
+                if (!result) break;
+                const { subtitle, warning } = result;
+                row.subtitles = row.subtitles.map((file) => (file === sub ? subtitle : file));
+                retained += adjusted.bytes.length;
+                if (retained <= SUBTITLE_LIMIT) updated.set(subtitle.id, adjusted.bytes);
+                done({ row, sub, subtitle, adjusted, warning });
+            } catch (error) {
+                if (error.replacementPending || error.pendingUpload) {
+                    row.writeBlocked = true;
+                    row.error = error.message;
+                }
+                if (isFatalDriveError(error) || error.accountChanged || error.selectionChanged)
+                    fatal ??= error;
+                done({ row, sub, error });
+            }
+        }
+        if (updated.size && !row.writeBlocked) {
+            await inspect(row, {
+                ...drive,
+                read: (file, ...args) => updated.get(file.id) ?? drive.read(file, ...args),
+            });
+        }
+    });
+    if (fatal) throw fatal;
+}
+
 async function savePanelSubtitle(
     drive,
     row,

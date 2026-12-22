@@ -16,7 +16,7 @@ function loadMatcher(storage = new Map(), fetchRequest = fetch, binaryRequest, e
     const matcher = vm.runInNewContext(
         '(() => {\n' +
             body +
-            '\nreturn { englishSummary,subtitleSearchState,subtitleVideoCid,createSubtitleService,readableLog, selectableSubtitleIds, shiftSubtitleTime,resetSubtitleStyle,subtitleMd5,subtitleValidateContent,subtitleFileInfo,createSearchClient,subtitleRequestPool,subtitleCandidateArchive,subtitleScore,seasonSubtitleTeam,downloadPanelSubtitle,searchSubtitleSources,subtitleImportPreference, createMovieImportQueue, createMovieImportProcessor,  subtitle3dIssue, subtitleCandidateFilter, subtitleAICandidate, subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaCoversSelectedSeason, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, cachedDriveChildren, sharePendingDirectoryReads, mediaClassificationRoot, mediaDestinationConflict, prepareSeasonSubtitleWrites, mediaOrganizerWriter, executeMediaRenameWave, mediaSubtitleLinks, mediaFileHistory, mediaRecords, inspectExistingSubtitles, subtitleCoverageState, subtitleCoveredForLanguage, subtitleCanSupplement, subtitleOrganizeHints, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, inferMediaTrailingEpisodes, mediaShorterTitles, searchImportWorks, initMovieSearch, selectMovieRelease, importMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
+            '\nreturn { applySubtitleEdits,englishSummary,subtitleSearchState,subtitleVideoCid,createSubtitleService,readableLog, selectableSubtitleIds, shiftSubtitleTime,resetSubtitleStyle,subtitleMd5,subtitleValidateContent,subtitleFileInfo,createSearchClient,subtitleRequestPool,subtitleCandidateArchive,subtitleScore,seasonSubtitleTeam,downloadPanelSubtitle,searchSubtitleSources,subtitleImportPreference, createMovieImportQueue, createMovieImportProcessor,  subtitle3dIssue, subtitleCandidateFilter, subtitleAICandidate, subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaCoversSelectedSeason, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, cachedDriveChildren, sharePendingDirectoryReads, mediaClassificationRoot, mediaDestinationConflict, prepareSeasonSubtitleWrites, mediaOrganizerWriter, executeMediaRenameWave, mediaSubtitleLinks, mediaFileHistory, mediaRecords, inspectExistingSubtitles, subtitleCoverageState, subtitleCoveredForLanguage, subtitleCanSupplement, subtitleOrganizeHints, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, inferMediaTrailingEpisodes, mediaShorterTitles, searchImportWorks, initMovieSearch, selectMovieRelease, importMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
         {
             window: { fetch: fetchRequest },
             AbortController,
@@ -5229,6 +5229,112 @@ test('same folder supports copied language suffix, repeated extensions and uniqu
         m.mediaSubtitleLinks([video, { id: '2', name: '其他作品.S04E01.mkv' }, subs[2]], '42').linked.size,
         0
     );
+});
+
+function editFixture(count) {
+    const matcher = loadMatcher();
+    const bytes = new TextEncoder().encode('1\n00:00:03,000 --> 00:00:05,000\n你好\n');
+    const files = [],
+        targets = [],
+        results = [],
+        inspections = [],
+        writes = [];
+    const stats = { dirs: 0, reads: 0, active: 0, peak: 0, writing: 0, maxWrites: 0 };
+    for (let n = 0; n < count; n++) {
+        const stem = 'Movie' + n;
+        const node = { id: 'v' + n, name: stem + '.mkv', parentId: '42' };
+        const sub = { id: 's' + n, name: stem + '.zh-cn.srt', size: bytes.length, parentId: '42' };
+        files.push(node, { ...sub });
+        targets.push({ row: { node, subtitles: [sub] }, sub });
+    }
+    const options = {
+        context: {
+            source: {
+                children: async () => {
+                    stats.dirs++;
+                    return files;
+                },
+            },
+        },
+        drive: {
+            read: async () => {
+                stats.reads++;
+                stats.peak = Math.max(stats.peak, ++stats.active);
+                await new Promise((resolve) => setImmediate(resolve));
+                stats.active--;
+                return bytes;
+            },
+            replaceSubtitle: async (row, original, before, after) => {
+                stats.maxWrites = Math.max(stats.maxWrites, ++stats.writing);
+                await new Promise((resolve) => setImmediate(resolve));
+                stats.writing--;
+                writes.push(original.id);
+                return { subtitle: { ...original, id: original.id + '-new', size: after.length } };
+            },
+        },
+        seconds: -1.5,
+        check: () => {},
+        report: () => {},
+        stopped: () => false,
+        done: (result) => results.push(result),
+        inspect: async (row, drive) => {
+            inspections.push(row);
+            for (const sub of row.subtitles)
+                if (sub.id.endsWith('-new'))
+                    assert.match(new TextDecoder().decode(await drive.read(sub)), /00:00:01,500/);
+        },
+    };
+    return {
+        run: () => matcher.applySubtitleEdits(targets, options),
+        targets,
+        options,
+        files,
+        stats,
+        writes,
+        inspections,
+        results,
+    };
+}
+
+test('batch subtitle edits share directory reads, bound parallelism and recheck each video once', async () => {
+    const { run, targets, files, stats, writes, inspections, results } = editFixture(12);
+    const { row, sub } = targets[0];
+    const extra = { ...sub, id: 'extra', name: 'Movie0.zh-tw.srt' };
+    row.subtitles.push(extra);
+    targets.push({ row, sub: extra });
+    files.push({ ...extra });
+    await run();
+    assert.equal(stats.dirs, 1);
+    assert.equal(stats.peak, 4);
+    assert.equal(stats.maxWrites, 1);
+    assert.equal(stats.reads, 13);
+    assert.equal(new Set(writes).size, 13);
+    assert.equal(inspections.length, 12);
+    assert.ok(results.every((result) => result.subtitle && !result.error));
+});
+
+test('batch subtitle edits skip changed files, reject duplicate targets and stop queued writes', async () => {
+    const changed = editFixture(3);
+    changed.files[1].size++;
+    changed.files[3].name = 'Unrelated.srt';
+    await changed.run();
+    assert.deepEqual(changed.writes, ['s2']);
+    assert.equal(changed.results.filter((result) => result.error).length, 2);
+    const dup = editFixture(1);
+    dup.targets.push(dup.targets[0]);
+    await assert.rejects(dup.run(), /重复关联/);
+    assert.equal(dup.stats.reads, 0);
+    const stop = editFixture(8);
+    stop.options.stopped = () => stop.writes.length > 0;
+    await stop.run();
+    assert.equal(stop.writes.length, 1);
+    assert.equal(stop.results.length, 1);
+    const stale = editFixture(3);
+    stale.options.drive.read = async () => {
+        throw Object.assign(new Error('账号变化'), { accountChanged: true });
+    };
+    await assert.rejects(stale.run(), /账号变化/);
+    assert.equal(stale.writes.length, 0);
 });
 
 test('subtitle offsets preserve the text and handle SRT, ASS, SSA and VTT timing', () => {
