@@ -280,7 +280,9 @@ function guangyaSource(session) {
 }
 async function waitGuangyaDelete(taskId, post, wait = sleep, stage = '删除') {
     for (let attempt = 0; attempt < 30; attempt++) {
-        if (attempt) await wait(1000);
+        // Most move tasks finish within a few hundred milliseconds. Poll quickly
+        // at first, then fall back to the previous one-second cadence.
+        if (attempt) await wait(Math.min(1000, 250 * 2 ** (attempt - 1)));
         const response = await post(GUANGYA_API.task, { taskId });
         if (guangyaCode(response) !== 0) throw apiError('查询' + stage + '任务', response);
         const status = nonNegativeInteger(response.data?.status),

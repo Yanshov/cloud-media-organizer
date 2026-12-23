@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v3.0
 // @namespace    local.cloud-media-organizer
-// @version      3.0.29
+// @version      3.0.30
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -182,7 +182,7 @@ SOFTWARE.
 */
 (() => {
 	'use strict';
-	const VERSION = '3.0.29';
+	const VERSION = '3.0.30';
 	const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
 	const nativeFetch = /* @__PURE__ */ page.fetch.bind(page);
 	const capture = { token: '' };
@@ -2030,7 +2030,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 	}
 	async function waitGuangyaDelete(taskId, post, wait = sleep, stage = '删除') {
 		for (let attempt = 0; attempt < 30; attempt++) {
-			if (attempt) await wait(1e3);
+			if (attempt) await wait(Math.min(1e3, 250 * 2 ** (attempt - 1)));
 			const response = await post(GUANGYA_API.task, { taskId });
 			if (guangyaCode(response) !== 0) throw apiError('查询' + stage + '任务', response);
 			const status = nonNegativeInteger(response.data?.status),
@@ -3625,7 +3625,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 					history.link({ node: video }, subtitle, subtitle.language, subtitle.suffix);
 			}
 		}
-		async function executeRenameBatch(items, parentId, verify, report, progress = () => {}, beforeMove = false) {
+		async function executeRenameBatch(items, parentId, verify, report, progress = () => {}, beforeMove = false, initialNodes) {
 			verify();
 			const nameKey = mediaDestinationKey;
 			const targets = items.map((item) => ({
@@ -3638,7 +3638,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 			try {
 				const path = relativeParts(items[0].destination).slice(0, -1).join('/');
 				if (!beforeMove && (await ensure(path, verify)) !== parentId) return false;
-				nodes = await source.children({ id: parentId });
+				nodes = initialNodes ?? (await source.children({ id: parentId }));
 			} catch (error) {
 				verify();
 				if (isFatalDriveError(error)) throw error;
@@ -3789,7 +3789,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 						}
 					},
 					void 0,
-					true
+					true,
+					originals
 				);
 				if (!submitted) throw new Error('批量改名未能核对来源目录，请重新识别');
 			};

@@ -1744,7 +1744,8 @@ function mediaOrganizerWriter(session, source, readSubtitleLinks) {
         verify,
         report,
         progress = () => {},
-        beforeMove = false
+        beforeMove = false,
+        initialNodes
     ) {
         verify();
         const nameKey = mediaDestinationKey;
@@ -1760,7 +1761,7 @@ function mediaOrganizerWriter(session, source, readSubtitleLinks) {
         try {
             const path = relativeParts(items[0].destination).slice(0, -1).join('/');
             if (!beforeMove && (await ensure(path, verify)) !== parentId) return false;
-            nodes = await source.children({ id: parentId });
+            nodes = initialNodes ?? (await source.children({ id: parentId }));
         } catch (error) {
             verify();
             if (isFatalDriveError(error)) throw error;
@@ -1922,7 +1923,8 @@ function mediaOrganizerWriter(session, source, readSubtitleLinks) {
                     }
                 },
                 undefined,
-                true
+                true,
+                originals
             );
             if (!submitted) throw new Error('批量改名未能核对来源目录，请重新识别');
         };
