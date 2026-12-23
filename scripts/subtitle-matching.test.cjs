@@ -5322,9 +5322,9 @@ test('batch subtitle edits share directory reads, bound parallelism and recheck 
     files.push({ ...extra });
     await run();
     assert.equal(stats.dirs, 1);
-    assert.equal(stats.peak, 3);
+    assert.equal(stats.peak, 4);
     assert.equal(stats.maxWrites, 1);
-    assert.equal(stats.maxPreparing, 3);
+    assert.equal(stats.maxPreparing, 4);
     assert.equal(stats.reads, 13);
     assert.equal(new Set(writes).size, 13);
     assert.equal(inspections.length, 12);
@@ -5352,8 +5352,8 @@ test('batch subtitle edits skip changed files, reject duplicate targets and stop
         return staged;
     };
     await stop.run();
-    assert.equal(stop.writes.length, 3);
-    assert.equal(stop.results.length, 3);
+    assert.equal(stop.writes.length, 4);
+    assert.equal(stop.results.length, 4);
     const stale = editFixture(3);
     stale.options.drive.read = async () => {
         throw Object.assign(new Error('账号变化'), { accountChanged: true });

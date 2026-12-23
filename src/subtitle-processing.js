@@ -557,7 +557,7 @@ async function applySubtitleEdits(
         directories = new Map();
     let fatal;
     // Upload and verify temporary files concurrently. The originals remain untouched in this phase.
-    await forEachConcurrent(targets, 3, async ({ row, sub }) => {
+    await forEachConcurrent(targets, 4, async ({ row, sub }) => {
         if (stopped() || fatal || row.writeBlocked) return;
         try {
             const original = await verify(row, sub);
@@ -611,7 +611,7 @@ async function applySubtitleEdits(
         const changed = new Map();
         const updated = new Map();
         for (const { row, sub, original, bytes, adjusted, prepared } of files) {
-            if (row.writeBlocked) continue;
+            if (fatal || row.writeBlocked) continue;
             try {
                 check();
                 const result = await drive.replaceSubtitle(

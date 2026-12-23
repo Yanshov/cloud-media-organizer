@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v3.0
 // @namespace    local.cloud-media-organizer
-// @version      3.0.28
+// @version      3.0.29
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -182,7 +182,7 @@ SOFTWARE.
 */
 (() => {
 	'use strict';
-	const VERSION = '3.0.28';
+	const VERSION = '3.0.29';
 	const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
 	const nativeFetch = /* @__PURE__ */ page.fetch.bind(page);
 	const capture = { token: '' };
@@ -13812,7 +13812,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 		const staged = /* @__PURE__ */ new Map(),
 			directories = /* @__PURE__ */ new Map();
 		let fatal;
-		await forEachConcurrent(targets, 3, async ({ row, sub }) => {
+		await forEachConcurrent(targets, 4, async ({ row, sub }) => {
 			if (stopped() || fatal || row.writeBlocked) return;
 			try {
 				const original = await verify(row, sub);
@@ -13861,7 +13861,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			const changed = /* @__PURE__ */ new Map();
 			const updated = /* @__PURE__ */ new Map();
 			for (const { row, sub, original, bytes, adjusted, prepared } of files) {
-				if (row.writeBlocked) continue;
+				if (fatal || row.writeBlocked) continue;
 				try {
 					check();
 					const result = await drive.replaceSubtitle(row, original, bytes, adjusted.bytes, report, check, prepared);
