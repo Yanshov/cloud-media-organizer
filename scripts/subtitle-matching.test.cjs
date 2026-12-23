@@ -3056,6 +3056,144 @@ test('organization shares directory reads during preview and checks fresh conten
     assert.equal(reads, 2);
 });
 
+/** Builds one movable work folder with enough independent subfolders to exercise scope reads. */
+function organizationScopeFixture() {
+    const folder = { id: '10', parentId: '0', name: 'Old work', directory: true, path: 'Old work' };
+    const node = { id: '100', parentId: folder.id, name: 'Film.2024.mkv', size: 12, ancestors: [folder] };
+    const directories = new Map([
+        ['0', [folder]],
+        [folder.id, [node]],
+    ]);
+    for (let index = 0; index < 12; index++) {
+        const id = String(index + 20);
+        directories.get(folder.id).push({ id, name: 'Extras ' + index, directory: true });
+        directories.set(id, [{ id: String(index + 200), name: 'note.txt', size: index }]);
+    }
+    directories.get('20').push({ id: '40', name: 'Nested', directory: true });
+    directories.set('40', [{ id: '400', name: 'details.txt', size: 3 }]);
+    return { directories, item: { node, videoId: node.id, destination: 'Movies/New work/Film.2024.mkv' } };
+}
+
+test('organization snapshots overlap up to four folder reads and validate all fresh contents', async () => {
+    const { mediaOrganizerWriter } = loadMatcher();
+    const { directories, item } = organizationScopeFixture();
+    const reads = new Map();
+    let active = 0,
+        peak = 0;
+    const writer = mediaOrganizerWriter(
+        { parent: '0' },
+        {
+            async children({ id }) {
+                reads.set(id, (reads.get(id) || 0) + 1);
+                active++;
+                peak = Math.max(peak, active);
+                try {
+                    await new Promise((resolve) => setTimeout(resolve, (Number(id) % 3) + 1));
+                    return directories.get(id).map((node) => ({ ...node }));
+                } finally {
+                    active--;
+                }
+            },
+        }
+    );
+    const plan = await writer.prepare([item]);
+    assert.equal(plan.length, 1);
+    assert.equal(plan[0].destination, 'Movies/New work');
+    assert.equal(plan[0].contents.length, 27);
+    assert.equal(peak, 4);
+    assert.equal(active, 0);
+    assert.ok([...reads.values()].every((count) => count === 1));
+    assert.deepEqual(
+        Array.from(plan[0].contents, ({ id }) => id),
+        [
+            '100',
+            ...Array.from({ length: 12 }, (_, index) => String(index + 20)),
+            '200',
+            '40',
+            ...Array.from({ length: 11 }, (_, index) => String(index + 201)),
+            '400',
+        ]
+    );
+    const nested = plan[0].contents.find(({ id }) => id === '400');
+    assert.equal(nested.path, 'Extras 0/Nested/details.txt');
+    assert.equal(nested.parentId, '40');
+    await writer.validate();
+    assert.ok([...reads.values()].every((count) => count === 2));
+    directories.get('40')[0].size++;
+    await assert.rejects(writer.validate(), /文件夹或内容在预览后发生变化/);
+    assert.equal(active, 0);
+});
+
+test('organization scope failures drain active reads and do not launch later folders', async () => {
+    const { mediaOrganizerWriter } = loadMatcher();
+    const { directories, item } = organizationScopeFixture();
+    const started = [];
+    let active = 0;
+    const writer = mediaOrganizerWriter(
+        { parent: '0' },
+        {
+            async children({ id }) {
+                if (Number(id) >= 20) {
+                    started.push(id);
+                    active++;
+                    try {
+                        await new Promise((resolve) => setTimeout(resolve, id === '20' ? 1 : 15));
+                        if (id === '20') throw new Error('读取子目录失败');
+                    } finally {
+                        active--;
+                    }
+                }
+                return directories.get(id).map((node) => ({ ...node }));
+            },
+        }
+    );
+    await assert.rejects(writer.prepare([item]), /读取子目录失败/);
+    assert.deepEqual(started, ['20', '21', '22', '23']);
+    assert.equal(active, 0);
+});
+
+test('organization scope cancellation drains started reads before returning', async () => {
+    const { mediaOrganizerWriter } = loadMatcher();
+    const { directories, item } = organizationScopeFixture();
+    let stopped = false,
+        active = 0;
+    const started = [];
+    const writer = mediaOrganizerWriter(
+        { parent: '0' },
+        {
+            async children({ id }) {
+                if (Number(id) >= 20) {
+                    started.push(id);
+                    active++;
+                    await new Promise((resolve) => setTimeout(resolve, 2));
+                    stopped = true;
+                    active--;
+                }
+                return directories.get(id).map((node) => ({ ...node }));
+            },
+        }
+    );
+    const check = () => {
+        if (stopped) throw Object.assign(new Error('已停止'), { stop: true });
+    };
+    await assert.rejects(writer.prepare([item], check), /已停止/);
+    assert.deepEqual(started, ['20', '21', '22', '23']);
+    assert.equal(active, 0);
+});
+
+test('organization scope validation rejects cycles and repeated folder references', async () => {
+    for (const repeatedId of ['10', '20']) {
+        const { mediaOrganizerWriter } = loadMatcher();
+        const { directories, item } = organizationScopeFixture();
+        directories.get('40').push({ id: repeatedId, name: 'Repeated', directory: true });
+        const writer = mediaOrganizerWriter(
+            { parent: '0' },
+            { children: async ({ id }) => directories.get(id).map((node) => ({ ...node })) }
+        );
+        await assert.rejects(writer.prepare([item]), /目录存在循环或重复引用/);
+    }
+});
+
 test('upload reconciliation shares only concurrent reads of the same directory', async () => {
     const { sharePendingDirectoryReads } = loadMatcher();
     const shared = sharePendingDirectoryReads();

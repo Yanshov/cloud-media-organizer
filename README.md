@@ -2,7 +2,7 @@
 
 在光鸭网盘的桌面网页中搜索影视、整理网盘文件和管理字幕。
 
-**当前版本 v3.0.10** · [安装完整脚本](https://raw.githubusercontent.com/Yanshov/cloud-media-organizer/main/cloud-media-organizer-v3.user.js) · [版本记录](https://github.com/Yanshov/cloud-media-organizer/releases)
+**当前版本 v3.0.31** · [安装完整脚本](https://raw.githubusercontent.com/Yanshov/cloud-media-organizer/main/cloud-media-organizer-v3.user.js) · [版本记录](https://github.com/Yanshov/cloud-media-organizer/releases)
 
 ## 安装
 
@@ -29,6 +29,8 @@
 3. 核对原路径与目标路径后点击「确认执行」。需要整理缺字幕的项目时，可以勾选「允许无字幕整理」。
 
 剧集按 `剧名.年份/Season 01` 归档。光鸭根目录有「影视」文件夹时，分类放入该文件夹，否则分类直接放在根目录。
+
+整理预览、执行前复核和整体文件夹移动前的目录快照，同层子目录最多并发读取 4 路，保留完整内容比对和循环目录检测。所有目录请求仍沿用网盘的自适应限流，文件改名、移动和字幕替换的写入顺序保持不变。
 
 ## 字幕
 

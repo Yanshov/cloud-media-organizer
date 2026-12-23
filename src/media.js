@@ -1356,24 +1356,50 @@ function mediaOrganizerWriter(session, source, readSubtitleLinks) {
         }
         return JSON.stringify(found);
     };
-    const scanScope = async (id, children, path = '', seen = new Set()) => {
+    /** Reads sibling folders concurrently while retaining all entries for later scope validation. */
+    const scanScope = async (id, children) => {
         checkPlan();
-        if (seen.has(String(id))) throw new Error('目录存在循环或重复引用，无法确认整理范围');
-        seen.add(String(id));
+        const folderKey = String(id),
+            seen = new Set([folderKey]);
         const result = [];
-        for (const node of await children(id)) {
+        let pending = (await children(id)).map((node) => ({ node, parentId: folderKey, path: '' }));
+        while (pending.length) {
             checkPlan();
-            const entry = {
-                id: String(node.id),
-                parentId: String(id),
-                name: node.name,
-                directory: !!node.directory,
-                size: node.size ?? null,
-                md5: node.md5 || '',
-                path: [path, node.name].filter(Boolean).join('/'),
-            };
-            result.push(entry);
-            if (node.directory) result.push(...(await scanScope(node.id, children, entry.path, seen)));
+            const folders = [];
+            for (const { node, parentId, path: parentPath } of pending) {
+                checkPlan();
+                const entry = {
+                    id: String(node.id),
+                    parentId,
+                    name: node.name,
+                    directory: !!node.directory,
+                    size: node.size ?? null,
+                    md5: node.md5 || '',
+                    path: [parentPath, node.name].filter(Boolean).join('/'),
+                };
+                result.push(entry);
+                if (!node.directory) continue;
+                const childKey = String(node.id);
+                if (seen.has(childKey)) throw new Error('目录存在循环或重复引用，无法确认整理范围');
+                seen.add(childKey);
+                folders.push({ id: node.id, path: entry.path });
+            }
+            const next = Array(folders.length);
+            await forEachConcurrent(
+                folders,
+                4,
+                async ({ id: childId, path: childPath }, verify, index) => {
+                    const entries = await children(childId);
+                    verify();
+                    next[index] = entries.map((node) => ({
+                        node,
+                        parentId: String(childId),
+                        path: childPath,
+                    }));
+                },
+                checkPlan
+            );
+            pending = next.flat();
         }
         return result;
     };
@@ -1517,7 +1543,7 @@ function mediaOrganizerWriter(session, source, readSubtitleLinks) {
             },
             check,
             8,
-            '同一目录内按顺序读子树，绑定按原顺序合并'
+            '同层子目录最多并发 4 路读取，绑定按原顺序合并，网盘读取沿用自适应限流'
         );
         for (const { folder, path, contents } of proposed.filter(Boolean)) {
             // Multiple source folders for one work share one destination; files keep their IDs.

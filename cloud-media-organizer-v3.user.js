@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v3.0
 // @namespace    local.cloud-media-organizer
-// @version      3.0.30
+// @version      3.0.31
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -182,7 +182,7 @@ SOFTWARE.
 */
 (() => {
 	'use strict';
-	const VERSION = '3.0.30';
+	const VERSION = '3.0.31';
 	const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
 	const nativeFetch = /* @__PURE__ */ page.fetch.bind(page);
 	const capture = { token: '' };
@@ -3288,24 +3288,49 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 			}
 			return JSON.stringify(found);
 		};
-		const scanScope = async (id, children, path = '', seen = /* @__PURE__ */ new Set()) => {
+		const scanScope = async (id, children) => {
 			checkPlan();
-			if (seen.has(String(id))) throw new Error('目录存在循环或重复引用，无法确认整理范围');
-			seen.add(String(id));
+			const folderKey = String(id),
+				seen = /* @__PURE__ */ new Set([folderKey]);
 			const result = [];
-			for (const node of await children(id)) {
+			let pending = (await children(id)).map((node) => ({ node, parentId: folderKey, path: '' }));
+			while (pending.length) {
 				checkPlan();
-				const entry = {
-					id: String(node.id),
-					parentId: String(id),
-					name: node.name,
-					directory: !!node.directory,
-					size: node.size ?? null,
-					md5: node.md5 || '',
-					path: [path, node.name].filter(Boolean).join('/'),
-				};
-				result.push(entry);
-				if (node.directory) result.push(...(await scanScope(node.id, children, entry.path, seen)));
+				const folders = [];
+				for (const { node, parentId, path: parentPath } of pending) {
+					checkPlan();
+					const entry = {
+						id: String(node.id),
+						parentId,
+						name: node.name,
+						directory: !!node.directory,
+						size: node.size ?? null,
+						md5: node.md5 || '',
+						path: [parentPath, node.name].filter(Boolean).join('/'),
+					};
+					result.push(entry);
+					if (!node.directory) continue;
+					const childKey = String(node.id);
+					if (seen.has(childKey)) throw new Error('目录存在循环或重复引用，无法确认整理范围');
+					seen.add(childKey);
+					folders.push({ id: node.id, path: entry.path });
+				}
+				const next = Array(folders.length);
+				await forEachConcurrent(
+					folders,
+					4,
+					async ({ id: childId, path: childPath }, verify, index) => {
+						const entries = await children(childId);
+						verify();
+						next[index] = entries.map((node) => ({
+							node,
+							parentId: String(childId),
+							path: childPath,
+						}));
+					},
+					checkPlan
+				);
+				pending = next.flat();
 			}
 			return result;
 		};
@@ -3430,7 +3455,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 				},
 				check,
 				8,
-				'同一目录内按顺序读子树，绑定按原顺序合并'
+				'同层子目录最多并发 4 路读取，绑定按原顺序合并，网盘读取沿用自适应限流'
 			);
 			for (const { folder, path, contents } of proposed.filter(Boolean)) {
 				const previous = bindings.get(path),
