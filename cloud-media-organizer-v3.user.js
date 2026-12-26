@@ -7024,7 +7024,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 			box.append(context);
 			if (item.include) {
 				const primary = textElement('div', '', 'media-correction-options');
-				if (!item.detail) renderWorkSearch(primary, item);
+				if (included.length > 1) renderWorkSearch(primary, reference || item, included);
+				else if (!item.detail) renderWorkSearch(primary, item);
 				else if (item.type === 'tv') {
 					const seasonTargets = included.filter((row) => row.type === 'tv' && row.detail && row.match === item.match);
 					const selectors = textElement('div', '', 'media-correction-fields');
@@ -7066,7 +7067,6 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 			}
 			if (reference && included.length > 1) {
 				const controls = correctionDetails(box, 'group', '整组作品与命名');
-				renderWorkSearch(controls, reference, included);
 				if (reference.detail) {
 					const naming = textElement('div', '', 'media-correction-fields');
 					field(naming, '整组标准片名', reference.title, (value) =>
@@ -16341,7 +16341,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 						);
 						if (pendingRows.length > 1)
 							addButton(footer, '手动识别这一组', JSON.stringify(['work-group', first.groupKey]), () =>
-								flow.openWork(pendingRows.map((row) => row.media))
+								flow.openWork(rows.filter((row) => row.media?.include).map((row) => row.media))
 							);
 					} else if (edit.length && !flow.recognizing)
 						addButton(footer, season ? '修正作品信息' : '修正片名', JSON.stringify(['work', key]), () => flow.openWork(edit));

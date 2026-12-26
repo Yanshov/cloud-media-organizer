@@ -2134,7 +2134,10 @@ function initSubtitles(flow) {
                             footer,
                             '手动识别这一组',
                             JSON.stringify(['work-group', first.groupKey]),
-                            () => flow.openWork(pendingRows.map((row) => row.media))
+                            () =>
+                                flow.openWork(
+                                    rows.filter((row) => row.media?.include).map((row) => row.media)
+                                )
                         );
                 } else if (edit.length && !flow.recognizing)
                     addButton(
