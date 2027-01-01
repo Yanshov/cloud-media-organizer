@@ -544,7 +544,18 @@ function subtitleEditTargets(context, check) {
 /** Overlap cloud uploads, serialize final swaps per directory, and inspect each video once. */
 async function applySubtitleEdits(
     targets,
-    { context, drive, seconds, options, check, report, done, inspect, stopped }
+    {
+        context,
+        drive,
+        seconds,
+        options,
+        traditionalToSimplified = false,
+        check,
+        report,
+        done,
+        inspect,
+        stopped,
+    }
 ) {
     const ids = new Set();
     for (const { row, sub } of targets) {
@@ -573,7 +584,9 @@ async function applySubtitleEdits(
             const ext = original.name.split('.').pop().toLowerCase();
             const adjusted = options
                 ? resetSubtitleStyle(bytes, ext, options)
-                : shiftSubtitleTime(bytes, ext, seconds);
+                : traditionalToSimplified
+                  ? convertTraditionalSubtitle(bytes, ext)
+                  : shiftSubtitleTime(bytes, ext, seconds);
             const prepared = await drive.prepareSubtitleReplacement(
                 row,
                 sourceOriginal,

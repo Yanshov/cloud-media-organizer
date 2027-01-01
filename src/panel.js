@@ -1034,7 +1034,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             processView,
             'subtitleProcessTitle',
             '字幕处理',
-            '勾选字幕可批量调整时间或恢复 ASS/SSA 默认样式，确认后替换网盘原文件。'
+            '勾选字幕可批量调整时间、繁体转简体或恢复 ASS/SSA 默认样式，确认后替换网盘原文件。'
         );
 
         addWorkspacePageHeader(

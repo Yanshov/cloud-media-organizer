@@ -1054,10 +1054,10 @@ function initSubtitles(flow) {
         const bar = document.createElement('div');
         bar.className = 'subtitle-batch';
         bar.innerHTML =
-            '<label><input type="checkbox">全选</label><span></span><button type="button">批量调整时间</button><button type="button">批量恢复样式</button>';
+            '<label><input type="checkbox">全选</label><span></span><button type="button">批量调整时间</button><button type="button">批量恢复样式</button><button type="button">批量繁转简</button>';
         const all = bar.querySelector('input'),
             count = bar.querySelector('span');
-        const [shift, style] = bar.querySelectorAll('button');
+        const [shift, style, simplify] = bar.querySelectorAll('button');
         const chosen = () => supported.filter(({ sub }) => editSelection.has(String(sub.id)));
         const canStyle = ({ sub }) => SUBTITLE_STYLE_FORMAT.test(sub.name);
         const boxes = [];
@@ -1069,6 +1069,7 @@ function initSubtitles(flow) {
             all.indeterminate = !!selected.length && !all.checked;
             shift.disabled = busy || !selected.length;
             style.disabled = busy || !styles;
+            simplify.disabled = busy || !selected.length;
             style.textContent = '批量恢复样式' + (selected.length ? '（' + styles + '）' : '');
             style.title = '只处理勾选的 ASS 和 SSA 字幕';
         };
@@ -1082,6 +1083,7 @@ function initSubtitles(flow) {
         };
         shift.onclick = () => openEdit('shift', chosen());
         style.onclick = () => openEdit('style', chosen().filter(canStyle));
+        simplify.onclick = () => openEdit('simplify', chosen());
         list.append(bar);
         for (const target of supported) {
             const { row, sub } = target;
@@ -1122,6 +1124,7 @@ function initSubtitles(flow) {
             };
             action('shift', '调整时间');
             if (canStyle(target)) action('style', '恢复默认样式');
+            action('simplify', '繁体转简体');
             item.append(box, video, file, actions);
             list.append(item);
         }
@@ -1154,10 +1157,16 @@ function initSubtitles(flow) {
         if (offsets.size > 1) throw new Error('混合格式请使用 0.01 秒的整数倍');
         return [...offsets][0] / 1000;
     };
-    const renderEditDraft = () => (editDraft.kind === 'shift' ? renderShiftDraft() : renderStyleDraft());
+    const renderEditDraft = () =>
+        editDraft.kind === 'shift'
+            ? renderShiftDraft()
+            : editDraft.kind === 'style'
+              ? renderStyleDraft()
+              : renderSimplifyDraft();
     const setupEditFiles = (box, control, draft) => {
         const heading = box.querySelector('h4');
         const style = draft.kind === 'style';
+        const simplify = draft.kind === 'simplify';
         const select = control('file');
         if (draft.row) {
             heading.textContent = heading.title = draft.row.node.name;
@@ -1175,7 +1184,11 @@ function initSubtitles(flow) {
             };
         } else {
             const n = draft.targets.length;
-            heading.textContent = style ? '批量恢复默认样式 · 仅 ASS / SSA' : '批量调整时间';
+            heading.textContent = style
+                ? '批量恢复默认样式 · 仅 ASS / SSA'
+                : simplify
+                  ? '批量繁体转简体'
+                  : '批量调整时间';
             const files = document.createElement('details');
             files.className = 'subtitle-targets';
             const summary = document.createElement('summary');
@@ -1296,6 +1309,20 @@ function initSubtitles(flow) {
         for (const key of ['font', 'size', 'outline', 'shadow', 'margin']) control(key).oninput = update;
         for (const field of box.querySelectorAll('button, input, select')) field.disabled = busy;
         update();
+        processHost.replaceChildren(box);
+        processHost.scrollTop = 0;
+    };
+    const renderSimplifyDraft = () => {
+        const draft = editDraft;
+        const box = document.createElement('section');
+        box.className = 'shift-editor';
+        box.innerHTML = `
+            <header><h4></h4><button type="button" data-subtitle-focus="simplify-back">返回列表</button></header>
+            <p>只转换字幕对白文字，保留时间轴、格式标签和未转换内容。支持 SRT、ASS、SSA、VTT。</p>
+            <footer><button type="button" data-subtitle-focus="simplify-confirm">确认转换并替换网盘字幕</button></footer>`;
+        const control = (name) => box.querySelector('[data-subtitle-focus="simplify-' + name + '"]');
+        setupEditFiles(box, control, draft);
+        for (const field of box.querySelectorAll('button, input, select')) field.disabled = busy;
         processHost.replaceChildren(box);
         processHost.scrollTop = 0;
     };
@@ -3254,8 +3281,9 @@ function initSubtitles(flow) {
     const commitEdit = (draft) =>
         flow.run(async () => {
             const style = draft.kind === 'style',
+                simplify = draft.kind === 'simplify',
                 total = draft.targets.length;
-            const event = style ? '字幕默认样式' : '字幕时间调整';
+            const event = style ? '字幕默认样式' : simplify ? '字幕繁转简' : '字幕时间调整';
             let success = 0,
                 failed = 0,
                 warnings = 0,
@@ -3293,7 +3321,9 @@ function initSubtitles(flow) {
                     editResults.delete(String(sub.id));
                     const action = style
                         ? '已恢复默认样式'
-                        : (adjusted.seconds < 0 ? '提前 ' : '延后 ') + Math.abs(adjusted.seconds) + ' 秒';
+                        : simplify
+                          ? '已繁转简 ' + adjusted.count + ' 行'
+                          : (adjusted.seconds < 0 ? '提前 ' : '延后 ') + Math.abs(adjusted.seconds) + ' 秒';
                     last = [
                         action,
                         subtitle.name,
@@ -3319,7 +3349,7 @@ function initSubtitles(flow) {
             };
             let reason = '';
             try {
-                const seconds = style ? undefined : shiftSeconds(draft);
+                const seconds = style || simplify ? undefined : shiftSeconds(draft);
                 report('正在核对网盘字幕…');
                 await requireCheckedSelection();
                 const rows = new Set(inventory);
@@ -3339,6 +3369,7 @@ function initSubtitles(flow) {
                     drive,
                     seconds,
                     options: style ? draft.options : null,
+                    traditionalToSimplified: simplify,
                     check,
                     done,
                     report: (text) => {

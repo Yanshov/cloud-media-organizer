@@ -1,5 +1,6 @@
 [
   "core.js",
+  "opencc.js",
   "panel.js",
   "media-guangya.js",
   "media.js",
@@ -10,6 +11,7 @@
   "subtitle-matching.js",
   "subtitle-content.js",
   "subtitle-time.js",
+  "subtitle-convert.js",
   "subtitle-style.js",
   "subtitle-sources.js",
   "subtitle-mkv.js",

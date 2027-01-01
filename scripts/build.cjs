@@ -18,6 +18,8 @@ const inflatePath = path.join(root, 'src', 'vendor', 'tiny-inflate');
 const licenses = [
     fs.readFileSync(path.join(rarVendor, 'LICENSE.txt'), 'utf8'),
     fs.readFileSync(path.join(inflatePath, 'LICENSE.txt'), 'utf8'),
+    fs.readFileSync(path.join(root, 'src', 'vendor', 'opencc-js', 'LICENSE'), 'utf8'),
+    fs.readFileSync(path.join(root, 'src', 'vendor', 'opencc-js', 'NOTICE-Apache-2.0.txt'), 'utf8'),
 ].join('\n\n');
 const rarDecoder = fs.readFileSync(path.join(rarVendor, 'unrar.js'), 'utf8');
 const inflateScript = read('vendor/tiny-inflate/index.js');

@@ -16,7 +16,7 @@ function loadMatcher(storage = new Map(), fetchRequest = fetch, binaryRequest, e
     const matcher = vm.runInNewContext(
         '(() => {\n' +
             body +
-            '\nreturn { applySubtitleEdits,subtitleMd5,englishSummary,subtitleSearchState,subtitleVideoCid,createSubtitleService,readableLog, selectableSubtitleIds, shiftSubtitleTime,resetSubtitleStyle,subtitleMd5,subtitleValidateContent,subtitleFileInfo,createSearchClient,subtitleRequestPool,subtitleCandidateArchive,subtitleScore,seasonSubtitleTeam,downloadPanelSubtitle,searchSubtitleSources,subtitleImportPreference, createMovieImportQueue, createMovieImportProcessor,  subtitle3dIssue, subtitleCandidateFilter, subtitleAICandidate, subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaCoversSelectedSeason, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, cachedDriveChildren, sharePendingDirectoryReads, mediaClassificationRoot, mediaDestinationConflict, prepareSeasonSubtitleWrites, mediaOrganizerWriter, executeMediaRenameWave, mediaSubtitleLinks, mediaFileHistory, mediaRecords, inspectExistingSubtitles, subtitleCoverageState, subtitleCoveredForLanguage, subtitleCanSupplement, subtitleOrganizeHints, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, inferMediaTrailingEpisodes, mediaShorterTitles, searchImportWorks, initMovieSearch, selectMovieRelease, importMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
+            '\nreturn { applySubtitleEdits,convertTraditionalSubtitle,subtitleMd5,englishSummary,subtitleSearchState,subtitleVideoCid,createSubtitleService,readableLog, selectableSubtitleIds, shiftSubtitleTime,resetSubtitleStyle,subtitleMd5,subtitleValidateContent,subtitleFileInfo,createSearchClient,subtitleRequestPool,subtitleCandidateArchive,subtitleScore,seasonSubtitleTeam,downloadPanelSubtitle,searchSubtitleSources,subtitleImportPreference, createMovieImportQueue, createMovieImportProcessor,  subtitle3dIssue, subtitleCandidateFilter, subtitleAICandidate, subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaCoversSelectedSeason, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, cachedDriveChildren, sharePendingDirectoryReads, mediaClassificationRoot, mediaDestinationConflict, prepareSeasonSubtitleWrites, mediaOrganizerWriter, executeMediaRenameWave, mediaSubtitleLinks, mediaFileHistory, mediaRecords, inspectExistingSubtitles, subtitleCoverageState, subtitleCoveredForLanguage, subtitleCanSupplement, subtitleOrganizeHints, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, inferMediaTrailingEpisodes, mediaShorterTitles, searchImportWorks, initMovieSearch, selectMovieRelease, importMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
         {
             window: { fetch: fetchRequest },
             AbortController,
@@ -5500,6 +5500,27 @@ test('batch subtitle edits skip changed files, reject duplicate targets and stop
     assert.equal(stale.writes.length, 0);
 });
 
+test('batch subtitle replacement converts traditional dialogue before uploading', async () => {
+    const fixture = editFixture(1);
+    const bytes = new TextEncoder().encode('1\n00:00:03,000 --> 00:00:05,000\n這個問題\n');
+    fixture.options.traditionalToSimplified = true;
+    fixture.options.drive.read = async () => bytes;
+    fixture.options.inspect = async () => {};
+    fixture.targets[0].sub.size = bytes.length;
+    fixture.targets[0].row.subtitles[0].size = bytes.length;
+    for (const file of fixture.files) if (file.id === fixture.targets[0].sub.id) file.size = bytes.length;
+    const replace = fixture.options.drive.replaceSubtitle;
+    let uploaded;
+    fixture.options.drive.replaceSubtitle = async (...args) => {
+        uploaded = new TextDecoder().decode(args[3]);
+        return replace(...args);
+    };
+    await fixture.run();
+    assert.equal(fixture.results[0].error, undefined, fixture.results[0].error?.message);
+    assert.match(uploaded, /00:00:03,000 --> 00:00:05,000/);
+    assert.match(uploaded, /这个问题/);
+});
+
 test('subtitle offsets preserve the text and handle SRT, ASS, SSA and VTT timing', () => {
     const { shiftSubtitleTime } = loadMatcher();
     const shift = (text, ext, seconds) => shiftSubtitleTime(new TextEncoder().encode(text), ext, seconds);
@@ -5988,4 +6009,36 @@ test('Chinese import rejects Japanese Han dialogue and identifies mislabeled Chi
         'zh-cn,zh-tw,zh'
     );
     assert.equal(bilingual.script, 'zh-cn');
+});
+
+test('traditional subtitle conversion keeps timestamps, markup, ASS overrides, and VTT metadata', () => {
+    const { convertTraditionalSubtitle } = loadMatcher();
+    const decode = (result) => new TextDecoder().decode(result.bytes);
+    const srt = convertTraditionalSubtitle(
+        new TextEncoder().encode('1\r\n00:00:01,000 --> 00:00:02,000\r\n<i>這個問題</i>，請過來。\r\n'),
+        'srt'
+    );
+    assert.match(decode(srt), /00:00:01,000 --> 00:00:02,000/);
+    assert.match(decode(srt), /<i>这个问题<\/i>，请过来。/);
+    assert.equal(srt.count, 1);
+
+    const assText =
+        '[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n' +
+        'Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\i1}這個問題\\N請過來。\n' +
+        'Comment: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,這段註釋不變\n';
+    const ass = decode(convertTraditionalSubtitle(new TextEncoder().encode(assText), 'ass'));
+    assert.match(ass, /Dialogue: 0,0:00:01\.00,0:00:02\.00,Default,,0,0,0,,\{\\i1\}这个问题\\N请过来。/);
+    assert.match(ass, /Comment: .*這段註釋不變/);
+
+    const vtt = decode(
+        convertTraditionalSubtitle(
+            new TextEncoder().encode(
+                'WEBVTT\n\nNOTE 這段說明不變\n不要轉換\n\n00:01.000 --> 00:02.000\n這個問題\n'
+            ),
+            'vtt'
+        )
+    );
+    assert.match(vtt, /NOTE 這段說明不變\n不要轉換/);
+    assert.match(vtt, /00:01\.000 --> 00:02\.000\n这个问题/);
+    assert.throws(() => convertTraditionalSubtitle(new TextEncoder().encode('English only'), 'srt'));
 });
