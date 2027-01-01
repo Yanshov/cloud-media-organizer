@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v3.0
 // @namespace    local.cloud-media-organizer
-// @version      3.0.32
+// @version      3.0.33
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -259,11 +259,10 @@ You may add Your own copyright statement to Your modifications and may provide a
 
 END OF TERMS AND CONDITIONS
 
-
 */
 (() => {
 	'use strict';
-	const VERSION = '3.0.32';
+	const VERSION = '3.0.33';
 	const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
 	const nativeFetch = /* @__PURE__ */ page.fetch.bind(page);
 	const capture = { token: '' };
@@ -1760,6 +1759,12 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 				['1600x1000', [1600, 1e3]],
 			]);
 			let windowSize = sizes.has(saved?.size) ? saved.size : '1280x800';
+			const device = page.navigator;
+			const compactDevice =
+				device?.userAgentData?.mobile ||
+				/Android|iPhone|iPad|iPod|Mobile/i.test(device?.userAgent || '') ||
+				(device?.platform === 'MacIntel' && device.maxTouchPoints > 1) ||
+				(device?.maxTouchPoints > 0 && Math.min(page.screen?.width || Infinity, page.innerWidth) <= 900);
 			let position = Number.isFinite(saved?.left) && Number.isFinite(saved?.top) ? { left: saved.left, top: saved.top } : null;
 			let pinned = saved?.pinned === true,
 				drag = null;
@@ -1772,6 +1777,20 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 				const ratio = Number.isFinite(page.devicePixelRatio) && page.devicePixelRatio > 0 ? page.devicePixelRatio : 1;
 				const margin = 24 / ratio;
 				const [baseWidth, baseHeight] = sizes.get(windowSize);
+				if (compactDevice || width <= 680) {
+					const compactMargin = 8;
+					dialog.style.transform = 'none';
+					dialog.style.maxWidth = dialog.style.maxHeight = 'none';
+					dialog.style.width = Math.max(1, width - compactMargin * 2) + 'px';
+					dialog.style.height = Math.max(1, height - compactMargin * 2) + 'px';
+					const rect2 = dialog.getBoundingClientRect();
+					const left2 = Math.max(compactMargin, Math.min(point?.left ?? compactMargin, width - rect2.width - compactMargin));
+					const top2 = Math.max(compactMargin, Math.min(point?.top ?? compactMargin, height - rect2.height - compactMargin));
+					dialog.style.left = left2 + 'px';
+					dialog.style.top = top2 + 'px';
+					sizeSelect.title = `手机布局：${Math.round(rect2.width)} × ${Math.round(rect2.height)} CSS 像素`;
+					return { left: left2, top: top2 };
+				}
 				const scale = Math.max(
 					0,
 					Math.min(1, ((width - margin * 2) * ratio) / baseWidth, ((height - margin * 2) * ratio) / baseHeight)
@@ -19498,14 +19517,7 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 		"\n{type:\"error\",error:Z.get(x.reason)||\"RAR 解压失败：\"+String(x.message||x).slice(0,180)})}};\n"
 	].join('');
 	if (['www.guangyapan.com', 'guangyapan.com'].includes(location.hostname)) {
-		const device = page.navigator;
-		const mobile =
-			device?.userAgentData?.mobile ||
-			/Android|iPhone|iPad|iPod|Mobile/i.test(device?.userAgent || '') ||
-			(device?.platform === 'MacIntel' && device.maxTouchPoints > 1);
-		if (!mobile) {
-			installHooks();
-			ready(() => initMergedMedia());
-		}
+		installHooks();
+		ready(() => initMergedMedia());
 	}
 })();

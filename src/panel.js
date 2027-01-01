@@ -790,6 +790,12 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             ['1600x1000', [1600, 1000]],
         ]);
         let windowSize = sizes.has(saved?.size) ? saved.size : '1280x800';
+        const device = page.navigator;
+        const compactDevice =
+            device?.userAgentData?.mobile ||
+            /Android|iPhone|iPad|iPod|Mobile/i.test(device?.userAgent || '') ||
+            (device?.platform === 'MacIntel' && device.maxTouchPoints > 1) ||
+            (device?.maxTouchPoints > 0 && Math.min(page.screen?.width || Infinity, page.innerWidth) <= 900);
         let position =
             Number.isFinite(saved?.left) && Number.isFinite(saved?.top)
                 ? { left: saved.left, top: saved.top }
@@ -809,6 +815,26 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                     : 1;
             const margin = 24 / ratio;
             const [baseWidth, baseHeight] = sizes.get(windowSize);
+            if (compactDevice || width <= 680) {
+                const compactMargin = 8;
+                dialog.style.transform = 'none';
+                dialog.style.maxWidth = dialog.style.maxHeight = 'none';
+                dialog.style.width = Math.max(1, width - compactMargin * 2) + 'px';
+                dialog.style.height = Math.max(1, height - compactMargin * 2) + 'px';
+                const rect = dialog.getBoundingClientRect();
+                const left = Math.max(
+                    compactMargin,
+                    Math.min(point?.left ?? compactMargin, width - rect.width - compactMargin)
+                );
+                const top = Math.max(
+                    compactMargin,
+                    Math.min(point?.top ?? compactMargin, height - rect.height - compactMargin)
+                );
+                dialog.style.left = left + 'px';
+                dialog.style.top = top + 'px';
+                sizeSelect.title = `手机布局：${Math.round(rect.width)} × ${Math.round(rect.height)} CSS 像素`;
+                return { left, top };
+            }
             const scale = Math.max(
                 0,
                 Math.min(

@@ -237,7 +237,7 @@ test('a base film title includes numbered sequels without broadening full-title 
     assert.deepEqual(await list('博物馆奇妙夜3：墓葬秘密'), [3]);
 });
 
-test('the userscript initializes on desktop Guangya and skips recognized mobile browsers', () => {
+test('the userscript initializes on desktop and mobile Guangya browsers', () => {
     const bootstrap = new vm.Script(fs.readFileSync(path.join(source, 'bootstrap.js'), 'utf8'));
     const start = (navigator, hostname = 'www.guangyapan.com') => {
         const calls = [];
@@ -259,10 +259,10 @@ test('the userscript initializes on desktop Guangya and skips recognized mobile 
         'workspace',
     ]);
     assert.deepEqual(start({}, 'example.com'), []);
-    assert.deepEqual(start({ userAgentData: { mobile: true } }), []);
-    assert.deepEqual(start({ userAgent: 'Mozilla/5.0 (Linux; Android 14)' }), []);
-    assert.deepEqual(start({ userAgent: 'Mozilla/5.0 (iPhone)' }), []);
-    assert.deepEqual(start({ platform: 'MacIntel', maxTouchPoints: 5 }), []);
+    assert.deepEqual(start({ userAgentData: { mobile: true } }), ['hooks', 'workspace']);
+    assert.deepEqual(start({ userAgent: 'Mozilla/5.0 (Linux; Android 14)' }), ['hooks', 'workspace']);
+    assert.deepEqual(start({ userAgent: 'Mozilla/5.0 (iPhone)' }), ['hooks', 'workspace']);
+    assert.deepEqual(start({ platform: 'MacIntel', maxTouchPoints: 5 }), ['hooks', 'workspace']);
 });
 
 test('AI identification sends compact deduplicated file context with the required identity rules', async () => {
