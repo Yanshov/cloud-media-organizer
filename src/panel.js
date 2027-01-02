@@ -191,6 +191,31 @@ function arrangeToolPane(pane) {
     pane.append(organizer);
     return organizer;
 }
+// Mobile desktop pages can have a 980px layout viewport scaled down to the screen.
+// Keep our own controls readable without changing the host page's viewport meta tag.
+function workspaceViewport(target) {
+    const device = target.navigator;
+    const touch = device?.maxTouchPoints > 0;
+    const compact = !!(
+        device?.userAgentData?.mobile ||
+        /Android|iPhone|iPad|iPod|Mobile/i.test(device?.userAgent || '') ||
+        (device?.platform === 'MacIntel' && touch) ||
+        (touch && Math.min(target.screen?.width || Infinity, target.innerWidth) <= 900) ||
+        target.innerWidth <= 680
+    );
+    const viewport = compact ? target.visualViewport : null;
+    const positive = (value, fallback) => (Number.isFinite(value) && value > 0 ? value : fallback);
+    // Compensate only automatic zoom-out. User zoom-in remains available.
+    const scale = compact ? 1 / Math.min(1, positive(viewport?.scale, 1)) : 1;
+    return {
+        compact,
+        scale,
+        width: positive(viewport?.width, target.innerWidth) / scale,
+        height: positive(viewport?.height, target.innerHeight) / scale,
+        left: Number.isFinite(viewport?.offsetLeft) ? viewport.offsetLeft : 0,
+        top: Number.isFinite(viewport?.offsetTop) ? viewport.offsetTop : 0,
+    };
+}
 let toolWorkspace = null;
 function makePanel(html) {
     if (!toolWorkspace) {
@@ -649,6 +674,35 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .subtitle-process-item input{grid-row:1/span 2}.subtitle-process-item strong,.subtitle-process-item span{grid-column:2}.subtitle-process-actions{grid-column:3;grid-row:1 / span 2;flex-direction:column}
 .subtitle-batch{padding-inline:4px;gap:6px}
 }
+.box[data-compact]{--header-height:54px;--episode-min-height:44px;border-radius:12px}
+.box[data-compact] .workspace-header{cursor:default}
+.box[data-compact] :is(button,input:not([type=checkbox]):not([type=radio]),select){min-height:40px}
+.box[data-compact] :is(input:not([type=checkbox]):not([type=radio]),select,textarea){font-size:16px!important}
+.box[data-compact] .workspace-page-header p{line-height:1.5}
+.box[data-compact] .workspace-sidebar{overscroll-behavior:contain}
+@container(max-width:680px){
+#workspaceSettings{display:flex;flex-direction:column}
+.settings-nav{flex:none;flex-direction:row;align-items:center;gap:4px;overflow-x:auto;border-right:0;border-bottom:1px solid var(--border);padding:6px}
+.settings-nav :is(h3,small){display:none}
+#workspaceSettings .settings-nav button{flex:none;white-space:nowrap;padding:6px 8px;font-size:13px}
+.settings-main{flex:1;min-height:0;padding:14px}
+.workspace-sidebar{flex-wrap:nowrap;overflow-x:auto;border-right:0;border-bottom:1px solid var(--border)}
+.workspace-sidebar>button,.workspace-sidebar .search-nav{flex:none;white-space:nowrap}
+#subtitlePane>.workspace-page{--pad:10px}
+.workspace-toolbar .subtitle-import-area{margin-left:0}
+.episode-line{grid-template-columns:16px 50px minmax(0,1fr) 58px 62px;gap:5px;padding-inline:4px}
+.episode-line .state{font-size:12px}
+.episode-line .state:before{display:none}
+.episode-line>strong{font-size:12px}
+.box[data-compact] .episode-line{min-height:44px}
+.box[data-compact] .workspace-page-header h3{font-size:18px}
+.box[data-compact] #subtitlePane .tool-commandbar>.panel-actions{flex:1 1 100%;flex-wrap:wrap;overflow:visible}
+.box[data-compact] .workspace-header-main{min-width:0;gap:2px}
+.box[data-compact] #closeWorkspace{width:40px}
+.box[data-compact] .subtitle-process-item{grid-template-columns:20px minmax(0,1fr)}
+.box[data-compact] .subtitle-process-actions{grid-column:2;grid-row:auto;flex-direction:row;justify-content:flex-start}
+.box[data-compact] #subtitleDiagnostics{right:8px;width:calc(100% - 16px);height:calc(100% - var(--header-height) - 8px)}
+}
         </style><button id="toggle" type="button" title="打开影视整理" aria-label="打开影视整理" aria-haspopup="dialog" aria-expanded="false" aria-controls="toolDialog"></button>
         <div class="workspace-overlay" hidden><div class="box" id="toolDialog" role="dialog" aria-modal="false" aria-labelledby="workspaceTitle" tabindex="-1">
         <header class="workspace-header">
@@ -790,12 +844,6 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             ['1600x1000', [1600, 1000]],
         ]);
         let windowSize = sizes.has(saved?.size) ? saved.size : '1280x800';
-        const device = page.navigator;
-        const compactDevice =
-            device?.userAgentData?.mobile ||
-            /Android|iPhone|iPad|iPod|Mobile/i.test(device?.userAgent || '') ||
-            (device?.platform === 'MacIntel' && device.maxTouchPoints > 1) ||
-            (device?.maxTouchPoints > 0 && Math.min(page.screen?.width || Infinity, page.innerWidth) <= 900);
         let position =
             Number.isFinite(saved?.left) && Number.isFinite(saved?.top)
                 ? { left: saved.left, top: saved.top }
@@ -806,6 +854,10 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             movieSearch = root.querySelector('#movieSearch'),
             pin = root.querySelector('#pinWorkspace');
         const place = (point) => {
+            const viewport = workspaceViewport(page);
+            dialog.toggleAttribute('data-compact', viewport.compact);
+            sizeSelect.disabled = viewport.compact;
+            pin.hidden = viewport.compact;
             const width = page.innerWidth,
                 height = page.innerHeight;
             // Size presets describe screenshot/device pixels, including OS scaling and browser zoom.
@@ -815,24 +867,18 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                     : 1;
             const margin = 24 / ratio;
             const [baseWidth, baseHeight] = sizes.get(windowSize);
-            if (compactDevice || width <= 680) {
+            if (viewport.compact) {
                 const compactMargin = 8;
-                dialog.style.transform = 'none';
+                dialog.style.transformOrigin = 'top left';
+                dialog.style.transform = `scale(${viewport.scale})`;
                 dialog.style.maxWidth = dialog.style.maxHeight = 'none';
-                dialog.style.width = Math.max(1, width - compactMargin * 2) + 'px';
-                dialog.style.height = Math.max(1, height - compactMargin * 2) + 'px';
-                const rect = dialog.getBoundingClientRect();
-                const left = Math.max(
-                    compactMargin,
-                    Math.min(point?.left ?? compactMargin, width - rect.width - compactMargin)
-                );
-                const top = Math.max(
-                    compactMargin,
-                    Math.min(point?.top ?? compactMargin, height - rect.height - compactMargin)
-                );
+                dialog.style.width = Math.max(1, viewport.width - compactMargin * 2) + 'px';
+                dialog.style.height = Math.max(1, viewport.height - compactMargin * 2) + 'px';
+                const left = viewport.left + compactMargin * viewport.scale;
+                const top = viewport.top + compactMargin * viewport.scale;
                 dialog.style.left = left + 'px';
                 dialog.style.top = top + 'px';
-                sizeSelect.title = `手机布局：${Math.round(rect.width)} × ${Math.round(rect.height)} CSS 像素`;
+                sizeSelect.title = '手机自动适应可视区域，桌面窗口尺寸设置会保留';
                 return { left, top };
             }
             const scale = Math.max(
@@ -891,7 +937,12 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             renderPin();
         };
         header.onpointerdown = (event) => {
-            if (pinned || event.button !== 0 || event.target.closest('button, .workspace-movie-search'))
+            if (
+                workspaceViewport(page).compact ||
+                pinned ||
+                event.button !== 0 ||
+                event.target.closest('button, .workspace-movie-search')
+            )
                 return;
             event.preventDefault();
             const rect = dialog.getBoundingClientRect();
@@ -922,9 +973,40 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         header.onpointerup = finishDrag;
         header.onpointercancel = finishDrag;
         header.onlostpointercapture = finishDrag;
-        page.addEventListener('resize', () => {
-            if (!overlay.hidden) place(position);
-        });
+        let viewportFrame = null;
+        const refreshViewport = () => {
+            const viewport = workspaceViewport(page);
+            if (viewport.compact) {
+                toggle.style.position = 'fixed';
+                toggle.style.transformOrigin = 'top left';
+                toggle.style.transform = `scale(${viewport.scale})`;
+                toggle.style.left = viewport.left + Math.max(8, viewport.width - 66) * viewport.scale + 'px';
+                toggle.style.top = viewport.top + Math.max(8, viewport.height - 66) * viewport.scale + 'px';
+            } else toggle.removeAttribute('style');
+            if (!overlay.hidden) {
+                place(position);
+                const focused = root.activeElement;
+                if (viewport.compact && focused?.matches('input,textarea,select') && !focused.readOnly) {
+                    const rect = focused.getBoundingClientRect();
+                    if (
+                        rect.bottom > viewport.top + viewport.height * viewport.scale ||
+                        rect.top < viewport.top
+                    )
+                        focused.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+                }
+            }
+        };
+        const queueViewport = () => {
+            if (viewportFrame !== null) return;
+            viewportFrame = page.requestAnimationFrame(() => {
+                viewportFrame = null;
+                refreshViewport();
+            });
+        };
+        page.addEventListener('resize', queueViewport, { passive: true });
+        page.visualViewport?.addEventListener('resize', queueViewport, { passive: true });
+        page.visualViewport?.addEventListener('scroll', queueViewport, { passive: true });
+        refreshViewport();
         renderPin();
         let openUtility = null;
         const closeUtility = () => {

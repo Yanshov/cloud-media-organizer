@@ -1621,11 +1621,18 @@ function initSubtitles(flow) {
         );
         episodeMenu.showPopover();
         const rect = button.getBoundingClientRect();
-        episodeMenu.style.left = Math.max(0, rect.right - episodeMenu.offsetWidth) + 'px';
+        const viewport = workspaceViewport(page);
+        const menuWidth = episodeMenu.offsetWidth * viewport.scale;
+        const menuHeight = episodeMenu.offsetHeight * viewport.scale;
+        const right = viewport.left + viewport.width * viewport.scale;
+        const bottom = viewport.top + viewport.height * viewport.scale;
+        episodeMenu.style.transformOrigin = 'top left';
+        episodeMenu.style.transform = `scale(${viewport.scale})`;
+        episodeMenu.style.left =
+            Math.max(viewport.left, Math.min(rect.right - menuWidth, right - menuWidth)) + 'px';
         episodeMenu.style.top =
-            (rect.bottom + episodeMenu.offsetHeight > window.innerHeight
-                ? rect.top - episodeMenu.offsetHeight
-                : rect.bottom) + 'px';
+            Math.max(viewport.top, rect.bottom + menuHeight > bottom ? rect.top - menuHeight : rect.bottom) +
+            'px';
     };
     const seasonFilters = new Map();
     const episodeNodes = new Map();
@@ -1633,11 +1640,12 @@ function initSubtitles(flow) {
     const refreshEpisodes = () => {
         if (!episodeWindows.size || !results.clientHeight) return;
         const viewport = results.getBoundingClientRect();
+        const scale = results.clientHeight ? viewport.height / results.clientHeight : 1;
         const positions = Array.from(episodeWindows, ([list, paint]) => [
             paint,
-            viewport.top - list.getBoundingClientRect().top,
+            (viewport.top - list.getBoundingClientRect().top) / scale,
         ]);
-        for (const [paint, offset] of positions) paint(offset, viewport.height);
+        for (const [paint, offset] of positions) paint(offset, results.clientHeight);
     };
     results.addEventListener('scroll', refreshEpisodes, { passive: true });
     if (typeof ResizeObserver === 'function') new ResizeObserver(refreshEpisodes).observe(results);
@@ -1827,7 +1835,10 @@ function initSubtitles(flow) {
                     to = -1,
                     previousSize = 0;
                 const paint = (offset, height) => {
-                    const size = height < 520 ? 34 : 44;
+                    const size = Math.max(
+                        height < 520 ? 34 : 44,
+                        parseFloat(page.getComputedStyle(list).getPropertyValue('--episode-min-height')) || 0
+                    );
                     const first = Math.min(filtered.length, Math.max(0, Math.floor(offset / size) - 6));
                     const last = Math.max(
                         first,

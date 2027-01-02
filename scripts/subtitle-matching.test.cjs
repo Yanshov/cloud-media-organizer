@@ -16,7 +16,7 @@ function loadMatcher(storage = new Map(), fetchRequest = fetch, binaryRequest, e
     const matcher = vm.runInNewContext(
         '(() => {\n' +
             body +
-            '\nreturn { applySubtitleEdits,convertTraditionalSubtitle,subtitleMd5,englishSummary,subtitleSearchState,subtitleVideoCid,createSubtitleService,readableLog, selectableSubtitleIds, shiftSubtitleTime,resetSubtitleStyle,subtitleMd5,subtitleValidateContent,subtitleFileInfo,createSearchClient,subtitleRequestPool,subtitleCandidateArchive,subtitleScore,seasonSubtitleTeam,downloadPanelSubtitle,searchSubtitleSources,subtitleImportPreference, createMovieImportQueue, createMovieImportProcessor,  subtitle3dIssue, subtitleCandidateFilter, subtitleAICandidate, subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaCoversSelectedSeason, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, cachedDriveChildren, sharePendingDirectoryReads, mediaClassificationRoot, mediaDestinationConflict, prepareSeasonSubtitleWrites, mediaOrganizerWriter, executeMediaRenameWave, mediaSubtitleLinks, mediaFileHistory, mediaRecords, inspectExistingSubtitles, subtitleCoverageState, subtitleCoveredForLanguage, subtitleCanSupplement, subtitleOrganizeHints, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, inferMediaTrailingEpisodes, mediaShorterTitles, searchImportWorks, initMovieSearch, selectMovieRelease, importMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
+            '\nreturn { workspaceViewport, applySubtitleEdits,convertTraditionalSubtitle,subtitleMd5,englishSummary,subtitleSearchState,subtitleVideoCid,createSubtitleService,readableLog, selectableSubtitleIds, shiftSubtitleTime,resetSubtitleStyle,subtitleMd5,subtitleValidateContent,subtitleFileInfo,createSearchClient,subtitleRequestPool,subtitleCandidateArchive,subtitleScore,seasonSubtitleTeam,downloadPanelSubtitle,searchSubtitleSources,subtitleImportPreference, createMovieImportQueue, createMovieImportProcessor,  subtitle3dIssue, subtitleCandidateFilter, subtitleAICandidate, subtitleEpisodeIdentity, subtitleArchiveChoices, matchSubtitleImport, rememberSubtitleEpisodeMapping, planSubtitleImport, prepareOnlineSubtitle, subtitleCandidateNameIssue, selectSubtitleCandidate, capture, createGuangyaSession, requestGuangya, subtitleDrive, narrowMediaCandidatesByEpisodes, mediaCoversSelectedSeason, mediaSeasonPackageRange, mediaMapSeasonPackageEpisode, cachedDriveChildren, sharePendingDirectoryReads, mediaClassificationRoot, mediaDestinationConflict, prepareSeasonSubtitleWrites, mediaOrganizerWriter, executeMediaRenameWave, mediaSubtitleLinks, mediaFileHistory, mediaRecords, inspectExistingSubtitles, subtitleCoverageState, subtitleCoveredForLanguage, subtitleCanSupplement, subtitleOrganizeHints, parseMediaName, mediaCandidatePreference, mediaRecognitionGroup, inferMediaTrailingEpisodes, mediaShorterTitles, searchImportWorks, initMovieSearch, selectMovieRelease, importMovieRelease, rememberMovieImport, matchImportedMovies, createMediaAI, identifyMediaAIFiles };\n})()',
         {
             window: { fetch: fetchRequest },
             AbortController,
@@ -263,6 +263,41 @@ test('the userscript initializes on desktop and mobile Guangya browsers', () => 
     assert.deepEqual(start({ userAgent: 'Mozilla/5.0 (Linux; Android 14)' }), ['hooks', 'workspace']);
     assert.deepEqual(start({ userAgent: 'Mozilla/5.0 (iPhone)' }), ['hooks', 'workspace']);
     assert.deepEqual(start({ platform: 'MacIntel', maxTouchPoints: 5 }), ['hooks', 'workspace']);
+});
+
+test('workspace viewport compensates mobile desktop zoom-out and follows keyboard offsets', () => {
+    const { workspaceViewport } = loadMatcher();
+    const desktop = { innerWidth: 1440, innerHeight: 900, navigator: { maxTouchPoints: 10 } };
+    assert.equal(workspaceViewport(desktop).compact, false);
+    const mobile = {
+        innerWidth: 980,
+        innerHeight: 2100,
+        navigator: { userAgent: 'Desktop UA', maxTouchPoints: 5 },
+        screen: { width: 390 },
+        visualViewport: { width: 980, height: 2000, scale: 390 / 980, offsetLeft: 0, offsetTop: 0 },
+    };
+    const result = workspaceViewport(mobile);
+    assert.equal(result.compact, true);
+    assert.equal(result.width, 390);
+    assert.equal(result.scale, 980 / 390);
+    const keyboard = workspaceViewport({
+        ...mobile,
+        visualViewport: { width: 390, height: 320, scale: 1, offsetLeft: 7, offsetTop: 130 },
+    });
+    assert.equal(keyboard.height, 320);
+    assert.equal(keyboard.top, 130);
+    assert.equal(keyboard.left, 7);
+    const zoomIn = workspaceViewport({ ...mobile, visualViewport: { width: 195, height: 300, scale: 2 } });
+    assert.equal(zoomIn.scale, 1);
+    assert.equal(zoomIn.width, 195);
+    const fallback = workspaceViewport({ innerWidth: 640, innerHeight: 480 });
+    assert.equal(fallback.compact, true);
+    assert.equal(fallback.width, 640);
+    assert.equal(fallback.scale, 1);
+    assert.equal(
+        workspaceViewport({ ...desktop, navigator: { platform: 'MacIntel', maxTouchPoints: 5 } }).compact,
+        true
+    );
 });
 
 test('AI identification sends compact deduplicated file context with the required identity rules', async () => {

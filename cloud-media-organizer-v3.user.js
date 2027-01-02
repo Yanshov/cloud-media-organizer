@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v3.0
 // @namespace    local.cloud-media-organizer
-// @version      3.0.33
+// @version      3.0.34
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -262,7 +262,7 @@ END OF TERMS AND CONDITIONS
 */
 (() => {
 	'use strict';
-	const VERSION = '3.0.33';
+	const VERSION = '3.0.34';
 	const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
 	const nativeFetch = /* @__PURE__ */ page.fetch.bind(page);
 	const capture = { token: '' };
@@ -1163,6 +1163,28 @@ END OF TERMS AND CONDITIONS
 		pane.append(organizer);
 		return organizer;
 	}
+	function workspaceViewport(target) {
+		const device = target.navigator;
+		const touch = device?.maxTouchPoints > 0;
+		const compact = !!(
+			device?.userAgentData?.mobile ||
+			/Android|iPhone|iPad|iPod|Mobile/i.test(device?.userAgent || '') ||
+			(device?.platform === 'MacIntel' && touch) ||
+			(touch && Math.min(target.screen?.width || Infinity, target.innerWidth) <= 900) ||
+			target.innerWidth <= 680
+		);
+		const viewport = compact ? target.visualViewport : null;
+		const positive = (value, fallback) => (Number.isFinite(value) && value > 0 ? value : fallback);
+		const scale = compact ? 1 / Math.min(1, positive(viewport?.scale, 1)) : 1;
+		return {
+			compact,
+			scale,
+			width: positive(viewport?.width, target.innerWidth) / scale,
+			height: positive(viewport?.height, target.innerHeight) / scale,
+			left: Number.isFinite(viewport?.offsetLeft) ? viewport.offsetLeft : 0,
+			top: Number.isFinite(viewport?.offsetTop) ? viewport.offsetTop : 0,
+		};
+	}
 	let toolWorkspace = null;
 	function makePanel(html) {
 		if (!toolWorkspace) {
@@ -1620,6 +1642,35 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .subtitle-process-item input{grid-row:1/span 2}.subtitle-process-item strong,.subtitle-process-item span{grid-column:2}.subtitle-process-actions{grid-column:3;grid-row:1 / span 2;flex-direction:column}
 .subtitle-batch{padding-inline:4px;gap:6px}
 }
+.box[data-compact]{--header-height:54px;--episode-min-height:44px;border-radius:12px}
+.box[data-compact] .workspace-header{cursor:default}
+.box[data-compact] :is(button,input:not([type=checkbox]):not([type=radio]),select){min-height:40px}
+.box[data-compact] :is(input:not([type=checkbox]):not([type=radio]),select,textarea){font-size:16px!important}
+.box[data-compact] .workspace-page-header p{line-height:1.5}
+.box[data-compact] .workspace-sidebar{overscroll-behavior:contain}
+@container(max-width:680px){
+#workspaceSettings{display:flex;flex-direction:column}
+.settings-nav{flex:none;flex-direction:row;align-items:center;gap:4px;overflow-x:auto;border-right:0;border-bottom:1px solid var(--border);padding:6px}
+.settings-nav :is(h3,small){display:none}
+#workspaceSettings .settings-nav button{flex:none;white-space:nowrap;padding:6px 8px;font-size:13px}
+.settings-main{flex:1;min-height:0;padding:14px}
+.workspace-sidebar{flex-wrap:nowrap;overflow-x:auto;border-right:0;border-bottom:1px solid var(--border)}
+.workspace-sidebar>button,.workspace-sidebar .search-nav{flex:none;white-space:nowrap}
+#subtitlePane>.workspace-page{--pad:10px}
+.workspace-toolbar .subtitle-import-area{margin-left:0}
+.episode-line{grid-template-columns:16px 50px minmax(0,1fr) 58px 62px;gap:5px;padding-inline:4px}
+.episode-line .state{font-size:12px}
+.episode-line .state:before{display:none}
+.episode-line>strong{font-size:12px}
+.box[data-compact] .episode-line{min-height:44px}
+.box[data-compact] .workspace-page-header h3{font-size:18px}
+.box[data-compact] #subtitlePane .tool-commandbar>.panel-actions{flex:1 1 100%;flex-wrap:wrap;overflow:visible}
+.box[data-compact] .workspace-header-main{min-width:0;gap:2px}
+.box[data-compact] #closeWorkspace{width:40px}
+.box[data-compact] .subtitle-process-item{grid-template-columns:20px minmax(0,1fr)}
+.box[data-compact] .subtitle-process-actions{grid-column:2;grid-row:auto;flex-direction:row;justify-content:flex-start}
+.box[data-compact] #subtitleDiagnostics{right:8px;width:calc(100% - 16px);height:calc(100% - var(--header-height) - 8px)}
+}
         </style><button id="toggle" type="button" title="打开影视整理" aria-label="打开影视整理" aria-haspopup="dialog" aria-expanded="false" aria-controls="toolDialog"></button>
         <div class="workspace-overlay" hidden><div class="box" id="toolDialog" role="dialog" aria-modal="false" aria-labelledby="workspaceTitle" tabindex="-1">
         <header class="workspace-header">
@@ -1759,12 +1810,6 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 				['1600x1000', [1600, 1e3]],
 			]);
 			let windowSize = sizes.has(saved?.size) ? saved.size : '1280x800';
-			const device = page.navigator;
-			const compactDevice =
-				device?.userAgentData?.mobile ||
-				/Android|iPhone|iPad|iPod|Mobile/i.test(device?.userAgent || '') ||
-				(device?.platform === 'MacIntel' && device.maxTouchPoints > 1) ||
-				(device?.maxTouchPoints > 0 && Math.min(page.screen?.width || Infinity, page.innerWidth) <= 900);
 			let position = Number.isFinite(saved?.left) && Number.isFinite(saved?.top) ? { left: saved.left, top: saved.top } : null;
 			let pinned = saved?.pinned === true,
 				drag = null;
@@ -1772,23 +1817,27 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 				movieSearch = root.querySelector('#movieSearch'),
 				pin = root.querySelector('#pinWorkspace');
 			const place = (point) => {
+				const viewport = workspaceViewport(page);
+				dialog.toggleAttribute('data-compact', viewport.compact);
+				sizeSelect.disabled = viewport.compact;
+				pin.hidden = viewport.compact;
 				const width = page.innerWidth,
 					height = page.innerHeight;
 				const ratio = Number.isFinite(page.devicePixelRatio) && page.devicePixelRatio > 0 ? page.devicePixelRatio : 1;
 				const margin = 24 / ratio;
 				const [baseWidth, baseHeight] = sizes.get(windowSize);
-				if (compactDevice || width <= 680) {
+				if (viewport.compact) {
 					const compactMargin = 8;
-					dialog.style.transform = 'none';
+					dialog.style.transformOrigin = 'top left';
+					dialog.style.transform = `scale(${viewport.scale})`;
 					dialog.style.maxWidth = dialog.style.maxHeight = 'none';
-					dialog.style.width = Math.max(1, width - compactMargin * 2) + 'px';
-					dialog.style.height = Math.max(1, height - compactMargin * 2) + 'px';
-					const rect2 = dialog.getBoundingClientRect();
-					const left2 = Math.max(compactMargin, Math.min(point?.left ?? compactMargin, width - rect2.width - compactMargin));
-					const top2 = Math.max(compactMargin, Math.min(point?.top ?? compactMargin, height - rect2.height - compactMargin));
+					dialog.style.width = Math.max(1, viewport.width - compactMargin * 2) + 'px';
+					dialog.style.height = Math.max(1, viewport.height - compactMargin * 2) + 'px';
+					const left2 = viewport.left + compactMargin * viewport.scale;
+					const top2 = viewport.top + compactMargin * viewport.scale;
 					dialog.style.left = left2 + 'px';
 					dialog.style.top = top2 + 'px';
-					sizeSelect.title = `手机布局：${Math.round(rect2.width)} × ${Math.round(rect2.height)} CSS 像素`;
+					sizeSelect.title = '手机自动适应可视区域，桌面窗口尺寸设置会保留';
 					return { left: left2, top: top2 };
 				}
 				const scale = Math.max(
@@ -1843,7 +1892,13 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 				renderPin();
 			};
 			header.onpointerdown = (event) => {
-				if (pinned || event.button !== 0 || event.target.closest('button, .workspace-movie-search')) return;
+				if (
+					workspaceViewport(page).compact ||
+					pinned ||
+					event.button !== 0 ||
+					event.target.closest('button, .workspace-movie-search')
+				)
+					return;
 				event.preventDefault();
 				const rect = dialog.getBoundingClientRect();
 				drag = {
@@ -1873,9 +1928,37 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 			header.onpointerup = finishDrag;
 			header.onpointercancel = finishDrag;
 			header.onlostpointercapture = finishDrag;
-			page.addEventListener('resize', () => {
-				if (!overlay.hidden) place(position);
-			});
+			let viewportFrame = null;
+			const refreshViewport = () => {
+				const viewport = workspaceViewport(page);
+				if (viewport.compact) {
+					toggle.style.position = 'fixed';
+					toggle.style.transformOrigin = 'top left';
+					toggle.style.transform = `scale(${viewport.scale})`;
+					toggle.style.left = viewport.left + Math.max(8, viewport.width - 66) * viewport.scale + 'px';
+					toggle.style.top = viewport.top + Math.max(8, viewport.height - 66) * viewport.scale + 'px';
+				} else toggle.removeAttribute('style');
+				if (!overlay.hidden) {
+					place(position);
+					const focused = root.activeElement;
+					if (viewport.compact && focused?.matches('input,textarea,select') && !focused.readOnly) {
+						const rect = focused.getBoundingClientRect();
+						if (rect.bottom > viewport.top + viewport.height * viewport.scale || rect.top < viewport.top)
+							focused.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+					}
+				}
+			};
+			const queueViewport = () => {
+				if (viewportFrame !== null) return;
+				viewportFrame = page.requestAnimationFrame(() => {
+					viewportFrame = null;
+					refreshViewport();
+				});
+			};
+			page.addEventListener('resize', queueViewport, { passive: true });
+			page.visualViewport?.addEventListener('resize', queueViewport, { passive: true });
+			page.visualViewport?.addEventListener('scroll', queueViewport, { passive: true });
+			refreshViewport();
 			renderPin();
 			let openUtility = null;
 			const closeUtility = () => {
@@ -16391,10 +16474,16 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 			);
 			episodeMenu.showPopover();
 			const rect = button.getBoundingClientRect();
-			episodeMenu.style.left = Math.max(0, rect.right - episodeMenu.offsetWidth) + 'px';
+			const viewport = workspaceViewport(page);
+			const menuWidth = episodeMenu.offsetWidth * viewport.scale;
+			const menuHeight = episodeMenu.offsetHeight * viewport.scale;
+			const right = viewport.left + viewport.width * viewport.scale;
+			const bottom = viewport.top + viewport.height * viewport.scale;
+			episodeMenu.style.transformOrigin = 'top left';
+			episodeMenu.style.transform = `scale(${viewport.scale})`;
+			episodeMenu.style.left = Math.max(viewport.left, Math.min(rect.right - menuWidth, right - menuWidth)) + 'px';
 			episodeMenu.style.top =
-				(rect.bottom + episodeMenu.offsetHeight > window.innerHeight ? rect.top - episodeMenu.offsetHeight : rect.bottom) +
-				'px';
+				Math.max(viewport.top, rect.bottom + menuHeight > bottom ? rect.top - menuHeight : rect.bottom) + 'px';
 		};
 		const seasonFilters = /* @__PURE__ */ new Map();
 		const episodeNodes = /* @__PURE__ */ new Map();
@@ -16402,8 +16491,12 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 		const refreshEpisodes = () => {
 			if (!episodeWindows.size || !results.clientHeight) return;
 			const viewport = results.getBoundingClientRect();
-			const positions = Array.from(episodeWindows, ([list, paint]) => [paint, viewport.top - list.getBoundingClientRect().top]);
-			for (const [paint, offset] of positions) paint(offset, viewport.height);
+			const scale = results.clientHeight ? viewport.height / results.clientHeight : 1;
+			const positions = Array.from(episodeWindows, ([list, paint]) => [
+				paint,
+				(viewport.top - list.getBoundingClientRect().top) / scale,
+			]);
+			for (const [paint, offset] of positions) paint(offset, results.clientHeight);
 		};
 		results.addEventListener('scroll', refreshEpisodes, { passive: true });
 		if (typeof ResizeObserver === 'function') new ResizeObserver(refreshEpisodes).observe(results);
@@ -16575,7 +16668,10 @@ ${plan.contents.map((node) => '  ' + node.path + (node.directory ? '/' : '')).jo
 						to = -1,
 						previousSize = 0;
 					const paint = (offset, height) => {
-						const size = height < 520 ? 34 : 44;
+						const size = Math.max(
+							height < 520 ? 34 : 44,
+							parseFloat(page.getComputedStyle(list).getPropertyValue('--episode-min-height')) || 0
+						);
 						const first = Math.min(filtered.length, Math.max(0, Math.floor(offset / size) - 6));
 						const last = Math.max(first, Math.min(filtered.length, Math.ceil((offset + height) / size) + 5));
 						if (from === first && to === last && size === previousSize) return;
