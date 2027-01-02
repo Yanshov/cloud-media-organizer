@@ -216,6 +216,21 @@ function workspaceViewport(target) {
         top: Number.isFinite(viewport?.offsetTop) ? viewport.offsetTop : 0,
     };
 }
+// Limit keyboard focus correction to scrollable content inside the workspace.
+// Native scrollIntoView can also scroll clipped shells and the host document.
+function revealWorkspaceInput(element, dialog) {
+    for (let parent = element.parentElement; parent && parent !== dialog; parent = parent.parentElement) {
+        if (!/^(auto|scroll)$/.test(page.getComputedStyle(parent).overflowY)) continue;
+        const bounds = parent.getBoundingClientRect();
+        if (!parent.clientHeight || !bounds.height) continue;
+        const scale = bounds.height / parent.offsetHeight;
+        const top = bounds.top + (parent.clientTop + 8) * scale;
+        const bottom = bounds.top + (parent.clientTop + parent.clientHeight - 8) * scale;
+        const rect = element.getBoundingClientRect();
+        const delta = rect.bottom > bottom ? rect.bottom - bottom : rect.top < top ? rect.top - top : 0;
+        if (delta) parent.scrollTop += delta / scale;
+    }
+}
 let toolWorkspace = null;
 function makePanel(html) {
     if (!toolWorkspace) {
@@ -674,7 +689,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 .subtitle-process-item input{grid-row:1/span 2}.subtitle-process-item strong,.subtitle-process-item span{grid-column:2}.subtitle-process-actions{grid-column:3;grid-row:1 / span 2;flex-direction:column}
 .subtitle-batch{padding-inline:4px;gap:6px}
 }
-.box[data-compact]{--header-height:54px;--episode-min-height:44px;border-radius:12px}
+.box[data-compact]{--header-height:54px;--episode-min-height:44px;border-radius:12px;overflow:clip}
+.box[data-compact] :is(.workspace-body,.tool-pane){overflow:clip}
 .box[data-compact] .workspace-header{cursor:default}
 .box[data-compact] :is(button,input:not([type=checkbox]):not([type=radio]),select){min-height:40px}
 .box[data-compact] :is(input:not([type=checkbox]):not([type=radio]),select,textarea){font-size:16px!important}
@@ -986,14 +1002,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
             if (!overlay.hidden) {
                 place(position);
                 const focused = root.activeElement;
-                if (viewport.compact && focused?.matches('input,textarea,select') && !focused.readOnly) {
-                    const rect = focused.getBoundingClientRect();
-                    if (
-                        rect.bottom > viewport.top + viewport.height * viewport.scale ||
-                        rect.top < viewport.top
-                    )
-                        focused.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-                }
+                if (viewport.compact && focused?.matches('input,textarea,select') && !focused.readOnly)
+                    revealWorkspaceInput(focused, dialog);
             }
         };
         const queueViewport = () => {
@@ -1006,6 +1016,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         page.addEventListener('resize', queueViewport, { passive: true });
         page.visualViewport?.addEventListener('resize', queueViewport, { passive: true });
         page.visualViewport?.addEventListener('scroll', queueViewport, { passive: true });
+        root.addEventListener('focusin', queueViewport);
         refreshViewport();
         renderPin();
         let openUtility = null;

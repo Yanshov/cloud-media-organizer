@@ -10,6 +10,7 @@ const subtitleSource = read('subtitles-panel.js');
 const extraMarkup = subtitleSource.split('mediaOrganizerMarkup() +')[1].split('`,')[0].trim() + '`';
 const scenarios = [
     { name: 'phone', width: 390, height: 844, touch: true },
+    { name: 'phone-keyboard', width: 390, height: 844, touch: true, scale: 1 },
     { name: 'mobile-desktop-viewport', width: 390, height: 844, touch: true, mobile: true },
     { name: 'small-phone', width: 320, height: 568, touch: true },
     { name: 'landscape', width: 844, height: 390, touch: true },
@@ -38,12 +39,20 @@ const scenarios = [
             page.setDefaultTimeout(8000);
             const errors = [];
             page.on('pageerror', (error) => errors.push(error.message));
-            await page.setContent('<html><body style="margin:0"></body></html>');
+            await page.setContent(
+                '<html><body style="margin:0"><div style="height:6000px"></div></body></html>'
+            );
             await page.evaluate((scenario) => {
                 window.page = window;
                 window.VERSION = 'test';
                 window.GM_getValue = (_, fallback) => fallback;
                 window.GM_setValue = () => {};
+                window.fixtureScrollIntoViewCalls = 0;
+                const scrollIntoView = Element.prototype.scrollIntoView;
+                Element.prototype.scrollIntoView = function (...args) {
+                    window.fixtureScrollIntoViewCalls++;
+                    return scrollIntoView.apply(this, args);
+                };
                 const attachShadow = Element.prototype.attachShadow;
                 Element.prototype.attachShadow = function (options) {
                     const shadow = attachShadow.call(this, { ...options, mode: 'open' });
@@ -116,7 +125,76 @@ const scenarios = [
                 assert.ok(
                     result.bottom <= result.viewport.top + result.viewport.height * result.viewport.scale + 1
                 );
+                if (result.viewport.compact) {
+                    const margin = 8 * result.viewport.scale;
+                    assert.ok(Math.abs(result.top - result.viewport.top - margin) < 1, 'top margin');
+                    assert.ok(
+                        Math.abs(
+                            result.viewport.top +
+                                result.viewport.height * result.viewport.scale -
+                                result.bottom -
+                                margin
+                        ) < 1,
+                        scenario.name + ' bottom must fill available area without a blank strip'
+                    );
+                }
                 assert.deepEqual(result.overflows, [], scenario.name + ' controls overflow');
+            };
+            const keyboardCycle = async (selector) => {
+                await page.evaluate(() => window.scrollTo(0, 180));
+                await control(selector).focus();
+                const initial = await page.evaluate(() => {
+                    fixtureScrollIntoViewCalls = 0;
+                    return { height: visualViewport.height, scale: visualViewport.scale, scrollY };
+                });
+                for (const change of [
+                    { height: initial.height * 0.45, offsetTop: 0 },
+                    { height: initial.height * 0.4, offsetTop: 120 },
+                    { height: initial.height * 0.42, offsetTop: 70 },
+                    { height: initial.height, offsetTop: 0 },
+                ]) {
+                    await page.evaluate((change) => {
+                        Object.assign(visualViewport, change);
+                        visualViewport.dispatchEvent(new Event('resize'));
+                        visualViewport.dispatchEvent(new Event('scroll'));
+                    }, change);
+                    await page.waitForTimeout(60);
+                    await inspect();
+                    const state = await page.evaluate(() => {
+                        const dialog = fixtureRoot.querySelector('#toolDialog');
+                        const focused = fixtureRoot.activeElement;
+                        const parent = focused.closest('.settings-main,.workspace-page');
+                        const bounds = parent.getBoundingClientRect();
+                        const input = focused.getBoundingClientRect();
+                        const shell = fixtureRoot.querySelector('.workspace-header').getBoundingClientRect();
+                        return {
+                            calls: fixtureScrollIntoViewCalls,
+                            scrollY,
+                            inputVisible: input.top >= bounds.top - 1 && input.bottom <= bounds.bottom + 1,
+                            headerTop: shell.top,
+                            dialogTop: dialog.getBoundingClientRect().top,
+                            shellScroll: [
+                                ...dialog.querySelectorAll('.workspace-body,.tool-pane'),
+                                dialog,
+                            ].map((el) => el.scrollTop),
+                        };
+                    });
+                    assert.equal(
+                        state.calls,
+                        0,
+                        'keyboard must not scroll the host document through scrollIntoView'
+                    );
+                    assert.equal(state.scrollY, initial.scrollY, 'host page scroll is preserved');
+                    assert.equal(state.inputVisible, true, 'focused input stays inside its content pane');
+                    assert.ok(
+                        Math.abs(state.headerTop - state.dialogTop - 1 / Math.min(1, initial.scale)) < 1,
+                        'header stays attached to dialog'
+                    );
+                    assert.ok(
+                        state.shellScroll.every((value) => value === 0),
+                        'only content panes scroll'
+                    );
+                }
             };
             await inspect();
             if (scenario.mobile) {
@@ -137,6 +215,9 @@ const scenarios = [
             });
             await inspect();
             await control('.shift-stepper input').fill('-1.5');
+            if (scenario.scale) {
+                await keyboardCycle('.shift-stepper input');
+            }
             await control('.shift-editor footer button').click();
             await inspect();
             await capture('subtitles');
@@ -154,22 +235,13 @@ const scenarios = [
                 await control('#mediaAIBase').fill('https://example.invalid/v1');
                 await capture('settings');
                 if (scenario.scale) {
-                    await page.evaluate(() => {
-                        Object.assign(visualViewport, { height: 780, offsetTop: 120 });
-                        visualViewport.dispatchEvent(new Event('resize'));
-                    });
-                    await page.waitForTimeout(100);
-                    await inspect();
-                    await page.evaluate(() => {
-                        Object.assign(visualViewport, { height: 2100, offsetTop: 0 });
-                        visualViewport.dispatchEvent(new Event('resize'));
-                    });
-                    await page.waitForTimeout(100);
+                    await keyboardCycle('#mediaAIBase');
                 }
             }
             await control('#backToTools').click();
             await control('#searchButton').click();
             await control('#movieSearchQuery').fill('飞驰人生');
+            if (scenario.scale) await keyboardCycle('#movieSearchQuery');
             await inspect();
             await capture('search');
             await control('#openDiagnostics').click();
