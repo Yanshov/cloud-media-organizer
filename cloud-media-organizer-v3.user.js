@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         云盘媒体整理工具 v3.0
 // @namespace    local.cloud-media-organizer
-// @version      3.0.35
+// @version      3.0.36
 // @description  面向光鸭网盘的影视整理与字幕补齐工具。
 // @match        https://www.guangyapan.com/*
 // @match        https://guangyapan.com/*
@@ -262,7 +262,7 @@ END OF TERMS AND CONDITIONS
 */
 (() => {
 	'use strict';
-	const VERSION = '3.0.35';
+	const VERSION = '3.0.36';
 	const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
 	const nativeFetch = /* @__PURE__ */ page.fetch.bind(page);
 	const capture = { token: '' };
@@ -1163,7 +1163,7 @@ END OF TERMS AND CONDITIONS
 		pane.append(organizer);
 		return organizer;
 	}
-	function workspaceViewport(target) {
+	function workspaceViewport(target, initialLayoutHeight = target.innerHeight) {
 		const device = target.navigator;
 		const touch = device?.maxTouchPoints > 0;
 		const compact = !!(
@@ -1175,14 +1175,20 @@ END OF TERMS AND CONDITIONS
 		);
 		const viewport = compact ? target.visualViewport : null;
 		const positive = (value, fallback) => (Number.isFinite(value) && value > 0 ? value : fallback);
+		const top = Number.isFinite(viewport?.offsetTop) ? viewport.offsetTop : 0;
+		const layoutHeight = positive(target.innerHeight, positive(viewport?.height, 1));
+		const keyboardResizedLayout = compact && initialLayoutHeight - layoutHeight > 60;
 		const scale = compact ? 1 / Math.min(1, positive(viewport?.scale, 1)) : 1;
 		return {
 			compact,
 			scale,
 			width: positive(viewport?.width, target.innerWidth) / scale,
-			height: positive(viewport?.height, target.innerHeight) / scale,
+			height: Math.max(
+				1,
+				(keyboardResizedLayout ? layoutHeight - Math.min(top, layoutHeight) : positive(viewport?.height, layoutHeight)) / scale
+			),
 			left: Number.isFinite(viewport?.offsetLeft) ? viewport.offsetLeft : 0,
-			top: Number.isFinite(viewport?.offsetTop) ? viewport.offsetTop : 0,
+			top,
 		};
 	}
 	function revealWorkspaceInput(element, dialog) {
@@ -1827,11 +1833,12 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 			let position = Number.isFinite(saved?.left) && Number.isFinite(saved?.top) ? { left: saved.left, top: saved.top } : null;
 			let pinned = saved?.pinned === true,
 				drag = null;
+			const initialLayoutHeight = page.innerHeight;
 			const header = root.querySelector('.workspace-header'),
 				movieSearch = root.querySelector('#movieSearch'),
 				pin = root.querySelector('#pinWorkspace');
 			const place = (point) => {
-				const viewport = workspaceViewport(page);
+				const viewport = workspaceViewport(page, initialLayoutHeight);
 				dialog.toggleAttribute('data-compact', viewport.compact);
 				sizeSelect.disabled = viewport.compact;
 				pin.hidden = viewport.compact;
@@ -1907,7 +1914,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 			};
 			header.onpointerdown = (event) => {
 				if (
-					workspaceViewport(page).compact ||
+					workspaceViewport(page, initialLayoutHeight).compact ||
 					pinned ||
 					event.button !== 0 ||
 					event.target.closest('button, .workspace-movie-search')
@@ -1944,7 +1951,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
 			header.onlostpointercapture = finishDrag;
 			let viewportFrame = null;
 			const refreshViewport = () => {
-				const viewport = workspaceViewport(page);
+				const viewport = workspaceViewport(page, initialLayoutHeight);
 				if (viewport.compact) {
 					toggle.style.position = 'fixed';
 					toggle.style.transformOrigin = 'top left';

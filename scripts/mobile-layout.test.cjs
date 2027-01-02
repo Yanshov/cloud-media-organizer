@@ -11,6 +11,7 @@ const extraMarkup = subtitleSource.split('mediaOrganizerMarkup() +')[1].split('`
 const scenarios = [
     { name: 'phone', width: 390, height: 844, touch: true },
     { name: 'phone-keyboard', width: 390, height: 844, touch: true, scale: 1 },
+    { name: 'android-keyboard', width: 390, height: 844, touch: true, scale: 1, resizeLayout: true },
     { name: 'mobile-desktop-viewport', width: 390, height: 844, touch: true, mobile: true },
     { name: 'small-phone', width: 320, height: 568, touch: true },
     { name: 'landscape', width: 844, height: 390, touch: true },
@@ -44,6 +45,7 @@ const scenarios = [
             );
             await page.evaluate((scenario) => {
                 window.page = window;
+                window.fixtureInitialLayoutHeight = window.innerHeight;
                 window.VERSION = 'test';
                 window.GM_getValue = (_, fallback) => fallback;
                 window.GM_setValue = () => {};
@@ -96,7 +98,7 @@ const scenarios = [
                 const result = await page.evaluate(() => {
                     const dialog = fixtureRoot.querySelector('#toolDialog');
                     const rect = dialog.getBoundingClientRect();
-                    const viewport = workspaceViewport(window);
+                    const viewport = workspaceViewport(window, fixtureInitialLayoutHeight);
                     const visible = [...dialog.querySelectorAll('button,input,select')].filter(
                         (el) => el.getClientRects().length && !el.closest('[hidden]')
                     );
@@ -145,7 +147,12 @@ const scenarios = [
                 await control(selector).focus();
                 const initial = await page.evaluate(() => {
                     fixtureScrollIntoViewCalls = 0;
-                    return { height: visualViewport.height, scale: visualViewport.scale, scrollY };
+                    return {
+                        height: visualViewport.height,
+                        scale: visualViewport.scale,
+                        layoutHeight: innerHeight,
+                        scrollY,
+                    };
                 });
                 for (const change of [
                     { height: initial.height * 0.45, offsetTop: 0 },
@@ -153,11 +160,28 @@ const scenarios = [
                     { height: initial.height * 0.42, offsetTop: 70 },
                     { height: initial.height, offsetTop: 0 },
                 ]) {
-                    await page.evaluate((change) => {
-                        Object.assign(visualViewport, change);
-                        visualViewport.dispatchEvent(new Event('resize'));
-                        visualViewport.dispatchEvent(new Event('scroll'));
-                    }, change);
+                    await page.evaluate(
+                        (change) => {
+                            if (change.resizeLayout) {
+                                Object.defineProperty(window, 'innerHeight', {
+                                    configurable: true,
+                                    value: Math.max(
+                                        320,
+                                        Math.round(change.initialLayoutHeight * change.layoutRatio)
+                                    ),
+                                });
+                            }
+                            Object.assign(visualViewport, change);
+                            visualViewport.dispatchEvent(new Event('resize'));
+                            visualViewport.dispatchEvent(new Event('scroll'));
+                        },
+                        {
+                            ...change,
+                            layoutRatio: change.height / initial.height,
+                            resizeLayout: scenario.resizeLayout,
+                            initialLayoutHeight: initial.layoutHeight,
+                        }
+                    );
                     await page.waitForTimeout(60);
                     await inspect();
                     const state = await page.evaluate(() => {

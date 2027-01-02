@@ -193,7 +193,7 @@ function arrangeToolPane(pane) {
 }
 // Mobile desktop pages can have a 980px layout viewport scaled down to the screen.
 // Keep our own controls readable without changing the host page's viewport meta tag.
-function workspaceViewport(target) {
+function workspaceViewport(target, initialLayoutHeight = target.innerHeight) {
     const device = target.navigator;
     const touch = device?.maxTouchPoints > 0;
     const compact = !!(
@@ -205,15 +205,23 @@ function workspaceViewport(target) {
     );
     const viewport = compact ? target.visualViewport : null;
     const positive = (value, fallback) => (Number.isFinite(value) && value > 0 ? value : fallback);
+    const top = Number.isFinite(viewport?.offsetTop) ? viewport.offsetTop : 0;
+    const layoutHeight = positive(target.innerHeight, positive(viewport?.height, 1));
+    const keyboardResizedLayout = compact && initialLayoutHeight - layoutHeight > 60;
     // Compensate only automatic zoom-out. User zoom-in remains available.
     const scale = compact ? 1 / Math.min(1, positive(viewport?.scale, 1)) : 1;
     return {
         compact,
         scale,
         width: positive(viewport?.width, target.innerWidth) / scale,
-        height: positive(viewport?.height, target.innerHeight) / scale,
+        height: Math.max(
+            1,
+            (keyboardResizedLayout
+                ? layoutHeight - Math.min(top, layoutHeight)
+                : positive(viewport?.height, layoutHeight)) / scale
+        ),
         left: Number.isFinite(viewport?.offsetLeft) ? viewport.offsetLeft : 0,
-        top: Number.isFinite(viewport?.offsetTop) ? viewport.offsetTop : 0,
+        top,
     };
 }
 // Limit keyboard focus correction to scrollable content inside the workspace.
@@ -866,11 +874,12 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
                 : null;
         let pinned = saved?.pinned === true,
             drag = null;
+        const initialLayoutHeight = page.innerHeight;
         const header = root.querySelector('.workspace-header'),
             movieSearch = root.querySelector('#movieSearch'),
             pin = root.querySelector('#pinWorkspace');
         const place = (point) => {
-            const viewport = workspaceViewport(page);
+            const viewport = workspaceViewport(page, initialLayoutHeight);
             dialog.toggleAttribute('data-compact', viewport.compact);
             sizeSelect.disabled = viewport.compact;
             pin.hidden = viewport.compact;
@@ -954,7 +963,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         };
         header.onpointerdown = (event) => {
             if (
-                workspaceViewport(page).compact ||
+                workspaceViewport(page, initialLayoutHeight).compact ||
                 pinned ||
                 event.button !== 0 ||
                 event.target.closest('button, .workspace-movie-search')
@@ -991,7 +1000,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}details[open]>summary{margin-botto
         header.onlostpointercapture = finishDrag;
         let viewportFrame = null;
         const refreshViewport = () => {
-            const viewport = workspaceViewport(page);
+            const viewport = workspaceViewport(page, initialLayoutHeight);
             if (viewport.compact) {
                 toggle.style.position = 'fixed';
                 toggle.style.transformOrigin = 'top left';

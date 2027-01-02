@@ -287,6 +287,16 @@ test('workspace viewport compensates mobile desktop zoom-out and follows keyboar
     assert.equal(keyboard.height, 320);
     assert.equal(keyboard.top, 130);
     assert.equal(keyboard.left, 7);
+    const resizedLayout = workspaceViewport(
+        {
+            ...mobile,
+            innerHeight: 850,
+            visualViewport: { width: 390, height: 490, scale: 1, offsetLeft: 0, offsetTop: 0 },
+        },
+        2100
+    );
+    assert.equal(resizedLayout.height, 850, 'a keyboard-resized layout viewport is authoritative');
+    assert.equal(resizedLayout.height * resizedLayout.scale, 850);
     const zoomIn = workspaceViewport({ ...mobile, visualViewport: { width: 195, height: 300, scale: 2 } });
     assert.equal(zoomIn.scale, 1);
     assert.equal(zoomIn.width, 195);
